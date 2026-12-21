@@ -1,0 +1,13 @@
+[package]
+name = "core-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pro-grade Git engine (Commit Graph, 3-way Merge, Interactive Rebase, Changelists, AI Shadow Checkpoints)."
+
+[dependencies]
+core-bridge = { path = "../core-bridge" }
+# Stage 1+: gix = "0.70"
+
+[lints]
+workspace = true

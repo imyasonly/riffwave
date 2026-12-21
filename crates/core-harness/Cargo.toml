@@ -1,0 +1,13 @@
+[package]
+name = "core-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local AI protocol gateway and multi-CLI coding agent adapter (Claude Code, Codex, WorkBuddy)."
+
+[dependencies]
+core-bridge = { path = "../core-bridge" }
+# Stage 1+: axum = "0.8", reqwest = "0.12", portable-pty = "0.9", tokio = { version = "1", features = ["full"] }
+
+[lints]
+workspace = true
