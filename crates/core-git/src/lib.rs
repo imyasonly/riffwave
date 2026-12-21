@@ -1,52 +1,41 @@
 //! Pro-grade Git engine targeting Rebased / GitButler workflows.
 //!
-//! Uses fast read paths (`gix`) paired with system `git` write execution for
-//! 100% compatibility with SSH agents, GPG signing, LFS, and hooks.
+//! Provides repository discovery, rich porcelain-v2 status, multi-branch DAG
+//! commit graph layout, structured unified diff with hunk/line-level staging,
+//! visual 3-way merge conflict extraction & AI diagnostic handoff, interactive
+//! rebase, persisted changelists, and zero-pollution AI Shadow Checkpoints.
 
-/// Namespace for non-intrusive AI safety snapshots (`refs/riffwave/checkpoints/*`).
-pub const SHADOW_CHECKPOINT_PREFIX: &str = "refs/riffwave/checkpoints/";
+pub mod changelist;
+pub mod checkpoint;
+pub mod conflict;
+pub mod diff;
+pub mod error;
+pub mod graph;
+pub mod rebase;
+pub mod runner;
+pub mod status;
+pub mod workflow;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShadowCheckpoint {
-    pub ref_name: String,
-    pub created_unix: u64,
-    pub label: String,
-    pub tree_oid: String,
-}
+pub use changelist::{Changelist, CHANGELISTS_FILE_NAME, DEFAULT_CHANGELIST_ID};
+pub use checkpoint::{
+    checkpoint_ref_name, RestoreResult, ShadowCheckpoint, SHADOW_CHECKPOINT_PREFIX,
+};
+pub use conflict::{
+    conflict_to_diagnostic, conflict_to_diagnostic_entry, parse_conflict_hunks, ConflictFile,
+    ConflictHunk, ConflictKind,
+};
+pub use diff::{parse_unified_diff, DiffHunk, DiffLine, DiffLineKind, FileDiff};
+pub use error::{GitError, Result};
+pub use graph::{
+    CommitGraph, CommitGraphQuery, CommitNode, CommitRef, CommitRefKind, GraphEdge,
+    GraphIncomingEdge, GraphPassingLane,
+};
+pub use rebase::{RebaseAction, RebaseOutcome, RebaseOutcomeStatus, RebaseTodoItem};
+pub use runner::{CommandOutput, GitRepo};
+pub use status::{BranchInfo, FileChangeKind, FileStatusEntry, RepoOperationState, RepoStatus};
+pub use workflow::{CommitSummary, MergeOutcome, MergeOutcomeStatus, RemoteInfo, StashEntry};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Changelist {
-    pub id: String,
-    pub title: String,
-    pub files: Vec<String>,
-    pub is_default: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RebaseAction {
-    Pick,
-    Reword,
-    Squash,
-    Fixup,
-    Drop,
-}
-
-pub fn checkpoint_ref_name(timestamp_unix: u64, slug: &str) -> String {
-    let clean: String = slug
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect();
-    format!("{SHADOW_CHECKPOINT_PREFIX}{timestamp_unix}-{clean}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builds_isolated_shadow_ref() {
-        let r = checkpoint_ref_name(1_797_800_000, "Before AI Refactor");
-        assert!(r.starts_with(SHADOW_CHECKPOINT_PREFIX));
-        assert!(r.ends_with("before-ai-refactor"));
-    }
+/// Convenience entry point for discovering a Git repository from any path inside it.
+pub fn discover_repo(path: impl AsRef<std::path::Path>) -> Result<GitRepo> {
+    GitRepo::discover(path)
 }

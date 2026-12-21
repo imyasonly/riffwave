@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="rw-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#171E2A" />
+      <stop offset="100%" stop-color="#0B0F17" />
+    </linearGradient>
+    <linearGradient id="rw-wave" x1="12" y1="36" x2="53" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F97316" />
+      <stop offset="48%" stop-color="#FBBF24" />
+      <stop offset="72%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0EA5E9" />
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="15" fill="url(#rw-bg)" stroke="#334155" stroke-width="2" />
+  <path d="M12 35C15.5 35 16.5 20 21 20C25.5 20 26.8 45 31.5 45C36.2 45 37.5 19 42 19C46.5 19 47.8 44 52 44C54.5 44 55 34 56 34" stroke="url(#rw-wave)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="42" cy="19" r="3.4" fill="#E0F2FE" />
+</svg>

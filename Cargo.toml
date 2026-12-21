@@ -7,14 +7,13 @@ members = [
     "crates/core-code",
     "crates/core-http",
     "crates/core-ops",
+    "src-tauri",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/imyasonly/riffwave"
-homepage = "https://riffwave.top"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

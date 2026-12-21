@@ -1,0 +1,436 @@
+//! Fast `.gitignore`-aware workspace file tree builder and lazy directory lister.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::{Match, WalkBuilder};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CodeError, Result};
+use crate::path::{
+    detect_language, resolve_safe_path, resolve_workspace_root, strip_windows_verbatim_prefix,
+    to_relative_slash_path,
+};
+
+/// Configuration options for [`list_directory`] and [`build_file_tree`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TreeOptions {
+    /// Maximum directory recursion depth for [`build_file_tree`] (`None` = unlimited).
+    pub max_depth: Option<usize>,
+    /// When `true`, include entries ignored by `.gitignore` / `.ignore` (marked with `is_ignored: true`).
+    pub include_ignored: bool,
+    /// When `true`, include dotfiles/dotdirs such as `.github`, `.env`, `.gitignore`.
+    pub include_hidden: bool,
+    /// When `true`, include the `.git` metadata directory.
+    pub include_git_dir: bool,
+    /// Safety cap on total entries returned by [`build_file_tree`] (`None` = unlimited).
+    pub max_entries: Option<usize>,
+}
+
+impl Default for TreeOptions {
+    fn default() -> Self {
+        Self {
+            max_depth: Some(8),
+            include_ignored: false,
+            include_hidden: true,
+            include_git_dir: false,
+            max_entries: Some(20_000),
+        }
+    }
+}
+
+/// A single directory entry returned by lazy directory listing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub language: Option<String>,
+    pub is_ignored: bool,
+    pub is_hidden: bool,
+}
+
+/// A hierarchical node inside a workspace file tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTreeNode {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub language: Option<String>,
+    pub is_ignored: bool,
+    pub is_hidden: bool,
+    pub has_children: bool,
+    pub children: Vec<FileTreeNode>,
+}
+
+/// Full result returned by [`build_file_tree`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTreeResult {
+    pub root_name: String,
+    pub root_path: String,
+    pub total_entries: usize,
+    pub truncated: bool,
+    pub nodes: Vec<FileTreeNode>,
+}
+
+/// Lists direct children of a directory inside `workspace_root` lazily, respecting `.gitignore`.
+///
+/// Pass `relative_dir: None` (or `Some(Path::new(""))`) to list the workspace root itself.
+pub fn list_directory(
+    workspace_root: &Path,
+    relative_dir: Option<&Path>,
+    options: &TreeOptions,
+) -> Result<Vec<FileEntry>> {
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let target_dir = match relative_dir {
+        Some(rel) if !rel.as_os_str().is_empty() => resolve_safe_path(&canon_root, rel)?,
+        _ => canon_root.clone(),
+    };
+
+    if !target_dir.is_dir() {
+        return Err(CodeError::NotADirectory {
+            path: target_dir.display().to_string(),
+        });
+    }
+
+    let ignore_chain = IgnoreChain::for_directory(&canon_root, &target_dir);
+    let read_dir = fs::read_dir(&target_dir).map_err(|e| CodeError::io_path(&target_dir, e))?;
+
+    let mut entries = Vec::new();
+    for item in read_dir {
+        let entry = match item {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let entry_path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+
+        if name == ".git" && !options.include_git_dir {
+            continue;
+        }
+
+        let is_hidden = name.starts_with('.');
+        if is_hidden && !options.include_hidden {
+            continue;
+        }
+
+        // Use symlink_metadata to avoid following symlinks outside the workspace.
+        let metadata = match fs::symlink_metadata(&entry_path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+
+        let is_dir = metadata.is_dir();
+        let size_bytes = if is_dir { 0 } else { metadata.len() };
+        let is_ignored = ignore_chain.is_ignored(&entry_path, is_dir);
+
+        if is_ignored && !options.include_ignored {
+            continue;
+        }
+
+        let rel_path = to_relative_slash_path(&canon_root, &entry_path);
+        let language = if is_dir {
+            None
+        } else {
+            Some(detect_language(&entry_path))
+        };
+
+        entries.push(FileEntry {
+            name,
+            path: rel_path,
+            is_dir,
+            size_bytes,
+            language,
+            is_ignored,
+            is_hidden,
+        });
+    }
+
+    entries.sort_by(|a, b| compare_entries(a.is_dir, &a.name, b.is_dir, &b.name));
+    Ok(entries)
+}
+
+/// Builds a `.gitignore`-aware hierarchical file tree rooted at `workspace_root`.
+pub fn build_file_tree(workspace_root: &Path, options: &TreeOptions) -> Result<FileTreeResult> {
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let root_name = canon_root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| strip_windows_verbatim_prefix(&canon_root));
+    let root_path = strip_windows_verbatim_prefix(&canon_root);
+
+    if options.max_depth == Some(0) {
+        return Ok(FileTreeResult {
+            root_name,
+            root_path,
+            total_entries: 0,
+            truncated: false,
+            nodes: Vec::new(),
+        });
+    }
+
+    let include_git_dir = options.include_git_dir;
+    let include_hidden = options.include_hidden;
+    let include_ignored = options.include_ignored;
+    let max_depth = options.max_depth;
+    let max_entries = options.max_entries;
+
+    let mut builder = WalkBuilder::new(&canon_root);
+    builder
+        .standard_filters(false)
+        .hidden(!include_hidden)
+        .git_ignore(!include_ignored)
+        .git_exclude(!include_ignored)
+        .ignore(!include_ignored)
+        .parents(false)
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(max_depth)
+        .sort_by_file_name(|a, b| {
+            let a_lower = a.to_string_lossy().to_ascii_lowercase();
+            let b_lower = b.to_string_lossy().to_ascii_lowercase();
+            a_lower.cmp(&b_lower).then_with(|| a.cmp(b))
+        })
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            include_git_dir || name != ".git"
+        });
+
+    let mut ignore_cache: HashMap<PathBuf, IgnoreChain> = HashMap::new();
+    let mut children_by_parent: HashMap<PathBuf, Vec<FlatNode>> = HashMap::new();
+    let mut total_entries = 0usize;
+    let mut truncated = false;
+
+    for result in builder.build() {
+        let entry = match result {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+
+        if entry.depth() == 0 {
+            continue;
+        }
+
+        if let Some(limit) = max_entries {
+            if total_entries >= limit {
+                truncated = true;
+                break;
+            }
+        }
+
+        let path = entry.path().to_path_buf();
+        let parent = match path.parent() {
+            Some(p) => p.to_path_buf(),
+            None => continue,
+        };
+
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_hidden = name.starts_with('.');
+        let file_type = entry.file_type();
+        let is_dir = file_type.map(|ft| ft.is_dir()).unwrap_or(false);
+        let size_bytes = if is_dir {
+            0
+        } else {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        };
+
+        let is_ignored = if include_ignored {
+            let chain = ignore_cache
+                .entry(parent.clone())
+                .or_insert_with(|| IgnoreChain::for_directory(&canon_root, &parent));
+            chain.is_ignored(&path, is_dir)
+        } else {
+            false
+        };
+
+        let rel_path = to_relative_slash_path(&canon_root, &path);
+        let language = if is_dir {
+            None
+        } else {
+            Some(detect_language(&path))
+        };
+
+        let at_depth_limit = max_depth.is_some_and(|d| entry.depth() >= d);
+
+        children_by_parent.entry(parent).or_default().push(FlatNode {
+            abs_path: path,
+            name,
+            rel_path,
+            is_dir,
+            size_bytes,
+            language,
+            is_ignored,
+            is_hidden,
+            at_depth_limit,
+        });
+        total_entries += 1;
+    }
+
+    let nodes = assemble_nodes(&canon_root, &mut children_by_parent, options);
+
+    Ok(FileTreeResult {
+        root_name,
+        root_path,
+        total_entries,
+        truncated,
+        nodes,
+    })
+}
+
+struct FlatNode {
+    abs_path: PathBuf,
+    name: String,
+    rel_path: String,
+    is_dir: bool,
+    size_bytes: u64,
+    language: Option<String>,
+    is_ignored: bool,
+    is_hidden: bool,
+    at_depth_limit: bool,
+}
+
+fn assemble_nodes(
+    parent_abs: &Path,
+    children_by_parent: &mut HashMap<PathBuf, Vec<FlatNode>>,
+    options: &TreeOptions,
+) -> Vec<FileTreeNode> {
+    let mut flat = match children_by_parent.remove(parent_abs) {
+        Some(list) => list,
+        None => return Vec::new(),
+    };
+
+    flat.sort_by(|a, b| compare_entries(a.is_dir, &a.name, b.is_dir, &b.name));
+
+    flat.into_iter()
+        .map(|node| {
+            let children = if node.is_dir && !node.at_depth_limit {
+                assemble_nodes(&node.abs_path, children_by_parent, options)
+            } else {
+                Vec::new()
+            };
+
+            let has_children = if !node.is_dir {
+                false
+            } else if !children.is_empty() {
+                true
+            } else if node.at_depth_limit {
+                dir_has_any_entry(&node.abs_path, options)
+            } else {
+                false
+            };
+
+            FileTreeNode {
+                name: node.name,
+                path: node.rel_path,
+                is_dir: node.is_dir,
+                size_bytes: node.size_bytes,
+                language: node.language,
+                is_ignored: node.is_ignored,
+                is_hidden: node.is_hidden,
+                has_children,
+                children,
+            }
+        })
+        .collect()
+}
+
+fn dir_has_any_entry(dir: &Path, options: &TreeOptions) -> bool {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in read_dir.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".git" && !options.include_git_dir {
+            continue;
+        }
+        if name.starts_with('.') && !options.include_hidden {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn compare_entries(a_dir: bool, a_name: &str, b_dir: bool, b_name: &str) -> Ordering {
+    match (a_dir, b_dir) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => a_name
+            .to_ascii_lowercase()
+            .cmp(&b_name.to_ascii_lowercase())
+            .then_with(|| a_name.cmp(b_name)),
+    }
+}
+
+/// Ordered stack of `ignore::gitignore::Gitignore` matchers scoped strictly within `canon_root`.
+pub(crate) struct IgnoreChain {
+    /// Stored from outermost (`canon_root`) to innermost (`target_dir`).
+    matchers: Vec<Gitignore>,
+}
+
+impl IgnoreChain {
+    pub(crate) fn for_directory(canon_root: &Path, target_dir: &Path) -> Self {
+        let mut dirs = Vec::new();
+        let mut cursor = Some(target_dir);
+        while let Some(dir) = cursor {
+            dirs.push(dir.to_path_buf());
+            if dir == canon_root {
+                break;
+            }
+            cursor = dir.parent();
+        }
+        dirs.reverse();
+
+        let mut matchers = Vec::new();
+
+        // Include `.git/info/exclude` at workspace root if present.
+        let git_exclude = canon_root.join(".git").join("info").join("exclude");
+        if git_exclude.is_file() {
+            let mut builder = GitignoreBuilder::new(canon_root);
+            let _ = builder.add(&git_exclude);
+            if let Ok(gi) = builder.build() {
+                matchers.push(gi);
+            }
+        }
+
+        for dir in dirs {
+            let mut builder = GitignoreBuilder::new(&dir);
+            let mut added_any = false;
+            for ignore_file in [".gitignore", ".ignore"] {
+                let candidate = dir.join(ignore_file);
+                if candidate.is_file() {
+                    let _ = builder.add(&candidate);
+                    added_any = true;
+                }
+            }
+            if added_any {
+                if let Ok(gi) = builder.build() {
+                    matchers.push(gi);
+                }
+            }
+        }
+
+        Self { matchers }
+    }
+
+    pub(crate) fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        // Evaluate innermost ignore rules first so nested negations override parent rules.
+        for matcher in self.matchers.iter().rev() {
+            match matcher.matched_path_or_any_parents(path, is_dir) {
+                Match::Ignore(_) => return true,
+                Match::Whitelist(_) => return false,
+                Match::None => continue,
+            }
+        }
+        false
+    }
+}

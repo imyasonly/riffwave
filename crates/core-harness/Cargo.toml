@@ -3,11 +3,19 @@ name = "core-harness"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Local AI protocol gateway and multi-CLI coding agent adapter (Claude Code, Codex, WorkBuddy)."
+description = "Local AI protocol gateway, provider failover router, Direct Chat, and multi-CLI coding agent adapter."
 
 [dependencies]
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
 core-bridge = { path = "../core-bridge" }
-# Stage 1+: axum = "0.8", reqwest = "0.12", portable-pty = "0.9", tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
 
 [lints]
 workspace = true

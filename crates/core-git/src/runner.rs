@@ -1,0 +1,392 @@
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{GitError, Result};
+
+/// Captured output from a Git subprocess command (such as fetch/pull/push).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+}
+
+/// Raw bytes output from an internal Git invocation.
+#[derive(Debug, Clone)]
+pub(crate) struct RawCommandOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub exit_code: i32,
+}
+
+/// Handle to a discovered Git repository on disk.
+///
+/// All operations execute safe system `git` subprocesses rooted at `root`,
+/// preserving 100% compatibility with user SSH keys, GPG signing, LFS, and hooks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitRepo {
+    root: PathBuf,
+    git_dir: PathBuf,
+    git_common_dir: PathBuf,
+}
+
+impl GitRepo {
+    /// Discovers the enclosing Git repository starting from `path` (which may be
+    /// the repo root, any subdirectory, or a file inside the repo).
+    pub fn discover(path: impl AsRef<Path>) -> Result<Self> {
+        let input = path.as_ref();
+        let search_dir = if input.is_file() {
+            input.parent().unwrap_or(input)
+        } else {
+            input
+        };
+
+        if !search_dir.exists() {
+            return Err(GitError::NotARepository(input.display().to_string()));
+        }
+
+        let out = run_git_in_dir(
+            search_dir,
+            &[
+                "rev-parse",
+                "--show-toplevel",
+                "--git-dir",
+                "--git-common-dir",
+            ],
+            None,
+            &[],
+        )?;
+
+        if out.exit_code != 0 {
+            return Err(GitError::NotARepository(input.display().to_string()));
+        }
+
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        let toplevel_raw = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| GitError::NotARepository(input.display().to_string()))?;
+        let git_dir_raw = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| GitError::ParseError("missing --git-dir output".into()))?;
+        let git_common_raw = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(git_dir_raw);
+
+        let abs_search_dir = if search_dir.is_absolute() {
+            normalize_host_path(&search_dir.to_string_lossy())
+        } else {
+            let cwd = std::env::current_dir()?;
+            normalize_host_path(&cwd.join(search_dir).to_string_lossy())
+        };
+
+        let root = normalize_host_path(toplevel_raw);
+        let git_dir = resolve_git_meta_path(&abs_search_dir, git_dir_raw);
+        let git_common_dir = resolve_git_meta_path(&abs_search_dir, git_common_raw);
+
+        Ok(Self {
+            root,
+            git_dir,
+            git_common_dir,
+        })
+    }
+
+    /// Alias for [`GitRepo::discover`].
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::discover(path)
+    }
+
+    /// Initializes a new Git repository at `path` and returns a handle to it.
+    pub fn init(path: impl AsRef<Path>, default_branch: Option<&str>) -> Result<Self> {
+        let dir = path.as_ref();
+        std::fs::create_dir_all(dir)?;
+        let mut args = vec!["init"];
+        if let Some(branch) = default_branch {
+            let valid = validate_git_arg("default branch", branch)?;
+            args.push("-b");
+            args.push(valid);
+        }
+        let out = run_git_in_dir(dir, &args, None, &[])?;
+        if out.exit_code != 0 {
+            return Err(GitError::CommandFailed {
+                command: format!("git {}", args.join(" ")),
+                code: out.exit_code,
+                stderr: out.stderr.trim().to_string(),
+            });
+        }
+        Self::discover(dir)
+    }
+
+    /// Working tree root directory.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The repository's `.git` directory (or worktree-specific gitdir).
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    /// The shared `.git` directory across linked worktrees.
+    pub fn git_common_dir(&self) -> &Path {
+        &self.git_common_dir
+    }
+
+    /// Returns `true` if `HEAD` resolves to a valid commit (i.e. not an unborn repository).
+    pub fn has_head(&self) -> bool {
+        self.run_git_raw(&["rev-parse", "--verify", "--quiet", "HEAD"], None, &[])
+            .map(|o| o.exit_code == 0)
+            .unwrap_or(false)
+    }
+
+    /// Runs a git command and returns raw stdout bytes on success.
+    pub(crate) fn run_git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        self.run_git_with_options(args, None, &[])
+    }
+
+    /// Runs a git command and returns UTF-8 stdout on success.
+    pub(crate) fn run_git_text(&self, args: &[&str]) -> Result<String> {
+        let bytes = self.run_git(args)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Runs a git command with stdin data and returns UTF-8 stdout on success.
+    pub(crate) fn run_git_with_stdin(&self, args: &[&str], stdin: &[u8]) -> Result<String> {
+        let bytes = self.run_git_with_options(args, Some(stdin), &[])?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Runs a git command with extra environment variables and returns raw stdout bytes on success.
+    pub(crate) fn run_git_with_env(&self, args: &[&str], envs: &[(&str, &str)]) -> Result<Vec<u8>> {
+        self.run_git_with_options(args, None, envs)
+    }
+
+    /// Runs a git command with optional stdin and extra environment variables, failing on non-zero exit.
+    pub(crate) fn run_git_with_options(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+        envs: &[(&str, &str)],
+    ) -> Result<Vec<u8>> {
+        let out = self.run_git_raw(args, stdin, envs)?;
+        if out.exit_code != 0 {
+            return Err(GitError::CommandFailed {
+                command: format!("git {}", args.join(" ")),
+                code: out.exit_code,
+                stderr: out.stderr.trim().to_string(),
+            });
+        }
+        Ok(out.stdout)
+    }
+
+    /// Runs a git command and returns exit code + stdout + stderr without treating non-zero exit as error.
+    pub(crate) fn run_git_raw(
+        &self,
+        args: &[&str],
+        stdin: Option<&[u8]>,
+        envs: &[(&str, &str)],
+    ) -> Result<RawCommandOutput> {
+        run_git_in_dir(&self.root, args, stdin, envs)
+    }
+
+    /// Resolves a repository-relative path safely inside `self.root`, rejecting path traversal.
+    pub(crate) fn resolve_repo_path(&self, rel_path: &str) -> Result<PathBuf> {
+        let normalized = normalize_git_path(rel_path)?;
+        let mut full = self.root.clone();
+        for segment in normalized.split('/') {
+            full.push(segment);
+        }
+        Ok(full)
+    }
+}
+
+/// Validates a user-supplied Git ref, branch, remote, or OID argument to prevent
+/// CLI option injection (rejects empty strings, leading `-`, NUL, and line breaks).
+pub(crate) fn validate_git_arg<'a>(label: &str, value: &'a str) -> Result<&'a str> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.contains(['\0', '\r', '\n'])
+    {
+        return Err(GitError::InvalidOperation(format!(
+            "invalid {label}: `{value}`"
+        )));
+    }
+    Ok(trimmed)
+}
+
+/// Normalizes a repo-relative path to POSIX forward slashes and rejects traversal / absolute paths.
+pub(crate) fn normalize_git_path(path: &str) -> Result<String> {
+    if path.is_empty() || path.contains('\0') {
+        return Err(GitError::InvalidPath(path.to_string()));
+    }
+
+    let replaced = path.replace('\\', "/");
+    let trimmed = replaced.trim_end_matches('/');
+    if trimmed.is_empty() || trimmed.starts_with('/') {
+        return Err(GitError::InvalidPath(path.to_string()));
+    }
+
+    let mut parts = Vec::new();
+    for (idx, seg) in trimmed.split('/').enumerate() {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(GitError::InvalidPath(path.to_string()));
+        }
+        if idx == 0 && seg.len() == 2 && seg.as_bytes()[1] == b':' {
+            return Err(GitError::InvalidPath(path.to_string()));
+        }
+        parts.push(seg);
+    }
+
+    if parts.is_empty() {
+        return Err(GitError::InvalidPath(path.to_string()));
+    }
+
+    Ok(parts.join("/"))
+}
+
+/// Converts a Git-reported host path (e.g. `D:/foo/bar`) into a clean native `PathBuf`.
+pub(crate) fn normalize_host_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    #[cfg(windows)]
+    let cleaned = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+    #[cfg(not(windows))]
+    let cleaned = trimmed;
+
+    let path = Path::new(cleaned);
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(cleaned)
+    } else {
+        out
+    }
+}
+
+fn resolve_git_meta_path(base_dir: &Path, raw: &str) -> PathBuf {
+    let candidate = normalize_host_path(raw);
+    if candidate.is_absolute() {
+        candidate
+    } else {
+        normalize_host_path(&base_dir.join(candidate).to_string_lossy())
+    }
+}
+
+/// Formats a filesystem path using forward slashes for POSIX `sh` scripts on all platforms.
+pub(crate) fn path_to_posix_string(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    let raw = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    raw.replace('\\', "/")
+}
+
+/// Single-quotes a string for POSIX `/bin/sh`.
+pub(crate) fn sh_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+pub(crate) fn run_git_in_dir(
+    dir: &Path,
+    args: &[&str],
+    stdin_data: Option<&[u8]>,
+    envs: &[(&str, &str)],
+) -> Result<RawCommandOutput> {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(dir)
+        .arg("--no-pager")
+        .arg("-c")
+        .arg("core.quotepath=false")
+        .arg("-c")
+        .arg("color.ui=false")
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_MESSAGES", "C")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if stdin_data.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+
+    for (key, val) in envs {
+        cmd.env(key, val);
+    }
+
+    configure_platform_command(&mut cmd);
+
+    let mut child = cmd.spawn()?;
+    if let Some(bytes) = stdin_data {
+        if let Some(mut child_stdin) = child.stdin.take() {
+            child_stdin.write_all(bytes)?;
+        }
+    }
+
+    let output = child.wait_with_output()?;
+    let exit_code = output.status.code().unwrap_or(-1);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+
+    Ok(RawCommandOutput {
+        stdout: output.stdout,
+        stderr,
+        exit_code,
+    })
+}
+
+#[cfg(windows)]
+fn configure_platform_command(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn configure_platform_command(_cmd: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_and_validates_git_paths() {
+        assert_eq!(normalize_git_path(r"src\main.rs").unwrap(), "src/main.rs");
+        assert_eq!(normalize_git_path("./a/b/c.txt").unwrap(), "a/b/c.txt");
+        assert!(normalize_git_path("../secret.txt").is_err());
+        assert!(normalize_git_path("a/../b.txt").is_err());
+        assert!(normalize_git_path("/etc/passwd").is_err());
+        assert!(normalize_git_path(r"C:\Windows\win.ini").is_err());
+        assert!(normalize_git_path("").is_err());
+    }
+
+    #[test]
+    fn rejects_option_injection_git_args() {
+        assert_eq!(validate_git_arg("branch", "main").unwrap(), "main");
+        assert_eq!(
+            validate_git_arg("branch", "feat/ok-name").unwrap(),
+            "feat/ok-name"
+        );
+        assert!(validate_git_arg("remote", "--upload-pack=calc").is_err());
+        assert!(validate_git_arg("branch", "-D").is_err());
+        assert!(validate_git_arg("ref", "  --all  ").is_err());
+        assert!(validate_git_arg("ref", "").is_err());
+        assert!(validate_git_arg("ref", "main\n--all").is_err());
+    }
+}
