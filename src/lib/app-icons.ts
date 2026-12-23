@@ -31,7 +31,7 @@ export const APP_ICON_PRESETS: AppIconPreset[] = [
     name: "曜石黑",
     desc: "深邃石墨配金波",
     png: "/icons/obsidian.png",
-    svg: "/icons/obsidian.svg",
+    svg: "/icons/obsidian.png",
     swatch: "#1B1F27",
   },
   {
@@ -39,7 +39,7 @@ export const APP_ICON_PRESETS: AppIconPreset[] = [
     name: "奶霜白",
     desc: "柔和奶茶米白底",
     png: "/icons/cream.png",
-    svg: "/icons/cream.svg",
+    svg: "/icons/cream.png",
     swatch: "#F6EFE0",
   },
   {
@@ -47,7 +47,7 @@ export const APP_ICON_PRESETS: AppIconPreset[] = [
     name: "莓果粉",
     desc: "低饱和温柔粉棕",
     png: "/icons/sakura.png",
-    svg: "/icons/sakura.svg",
+    svg: "/icons/sakura.png",
     swatch: "#F0B1AD",
   },
   {
@@ -55,7 +55,7 @@ export const APP_ICON_PRESETS: AppIconPreset[] = [
     name: "鼠尾草",
     desc: "清透灰绿植感色",
     png: "/icons/sage.png",
-    svg: "/icons/sage.svg",
+    svg: "/icons/sage.png",
     swatch: "#B4D4BC",
   },
   {
@@ -63,7 +63,7 @@ export const APP_ICON_PRESETS: AppIconPreset[] = [
     name: "晴空蓝",
     desc: "清爽雾蓝牛仔调",
     png: "/icons/cobalt.png",
-    svg: "/icons/cobalt.svg",
+    svg: "/icons/cobalt.png",
     swatch: "#9EC4F3",
   },
 ];
