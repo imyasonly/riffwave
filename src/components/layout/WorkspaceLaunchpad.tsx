@@ -1,0 +1,540 @@
+import { useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Cpu,
+  FileText,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  MessageSquarePlus,
+  Pin,
+  Search,
+  Server,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useWorkbench } from "@/context/WorkbenchContext";
+import { getAppIconPreset } from "@/lib/app-icons";
+import { THEME_PRESETS } from "@/types/riffwave";
+
+function formatRelativeDate(iso: string): string {
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 60_000) return "刚刚";
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `${mins} 分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} 小时前`;
+  const days = Math.floor(hrs / 24);
+  return `${days} 天前`;
+}
+
+export function WorkspaceLaunchpad() {
+  const {
+    workspacePath,
+    hasWorkspace,
+    requestOpenWorkspace,
+    pickWorkspace,
+    pickAndOpenFiles,
+    recentWorkspaces,
+    togglePinWorkspace,
+    removeRecentWorkspace,
+    setLaunchpadOpen,
+    enterScratchpad,
+    themePreset,
+    setThemePreset,
+    preferences,
+    isTauri,
+    providers,
+    clis,
+    gatewayStatus,
+    openModelHub,
+    notify,
+  } = useWorkbench();
+
+  const [manualOpen, setManualOpen] = useState(false);
+  const [pathDraft, setPathDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const activeAppIcon = getAppIconPreset(preferences.appIcon);
+
+  const readyProviders = useMemo(
+    () =>
+      providers.filter(
+        (p) => p.enabled && (p.hasApiKey || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(p.baseUrl))
+      ),
+    [providers]
+  );
+
+  const installedClis = useMemo(() => clis.filter((c) => c.installed), [clis]);
+
+  const sortedRecent = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...recentWorkspaces]
+      .filter((w) => !q || w.name.toLowerCase().includes(q) || w.path.toLowerCase().includes(q))
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [recentWorkspaces, search]);
+
+  const handleOpenFolder = async () => {
+    const picked = await pickWorkspace();
+    if (!picked && !isTauri) {
+      setManualOpen(true);
+    }
+  };
+
+  const handleSubmitManualPath = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = pathDraft.trim();
+    if (!trimmed) {
+      notify("warn", "请输入有效的本地项目路径");
+      return;
+    }
+    void requestOpenWorkspace(trimmed);
+    setPathDraft("");
+    setManualOpen(false);
+  };
+
+  return (
+    <div
+      className="flex-1 min-h-0 overflow-y-auto rw-scroll px-6 py-8 md:px-12 md:py-10"
+      style={{ backgroundColor: "var(--bg-canvas)" }}
+    >
+      <div className="max-w-[1060px] mx-auto space-y-8">
+        {/* Top Row: Brand Identity + Back to Active Project if any */}
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5">
+              <img
+                src={activeAppIcon.png}
+                alt="RiffWave"
+                className="w-9 h-9 shrink-0"
+                style={{ filter: "drop-shadow(0 2px 6px rgba(0,0,0,0.10))" }}
+              />
+              <h1 className="font-display text-display font-semibold tracking-tight text-[var(--text-primary)] m-0">
+                RiffWave
+              </h1>
+              <span
+                className="rw-badge font-mono-code text-caption"
+                style={{
+                  backgroundColor: isTauri ? "var(--status-ok-soft)" : "var(--bg-elevated)",
+                  color: isTauri ? "var(--status-ok)" : "var(--text-muted)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                {isTauri ? "Rust 原生桌面端" : "浏览器预览模式"}
+              </span>
+            </div>
+            <p className="text-body-sm text-[var(--text-secondary)] m-0 max-w-[56ch]">
+              面向 Vibe Coder 与现代开发者的原生轻量工作台。先打开一个本地项目，或直接进入无项目对话模式。
+            </p>
+          </div>
+
+          {hasWorkspace && (
+            <button
+              type="button"
+              onClick={() => setLaunchpadOpen(false)}
+              className="rw-btn"
+            >
+              返回当前项目：{workspacePath.split(/[\\/]/).filter(Boolean).pop()}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Asymmetric 2-Column Main Hub */}
+        <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-6 items-start">
+          {/* LEFT: Primary Actions + Real Recent Workspaces */}
+          <div className="space-y-5 min-w-0">
+            {/* Primary Launch Actions */}
+            <div
+              className="rounded-[var(--radius-lg)] border p-5 space-y-4"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+                boxShadow: "var(--shadow-card)",
+              }}
+            >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenFolder()}
+                  className="rw-btn rw-btn-primary h-9 px-4 text-body-sm"
+                >
+                  <FolderOpen className="w-4 h-4" />
+                  打开本地项目目录
+                </button>
+                {isTauri && (
+                  <button
+                    type="button"
+                    onClick={() => void pickAndOpenFiles()}
+                    className="rw-btn h-9 px-3.5 text-body-sm"
+                  >
+                    <FileText className="w-4 h-4 text-[var(--accent-primary)]" />
+                    打开本地文件
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={enterScratchpad}
+                  className="rw-btn h-9 px-3.5 text-body-sm"
+                >
+                  <MessageSquarePlus className="w-4 h-4 text-[var(--accent-primary)]" />
+                  无项目快速对话
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openModelHub("providers")}
+                  className="rw-btn h-9 px-3.5 text-body-sm"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  配置模型与网关
+                </button>
+              </div>
+
+              {/* Manual path input drawer (instant, no fake path prefill) */}
+              {manualOpen && (
+                <form
+                  onSubmit={handleSubmitManualPath}
+                  className="pt-3 border-t space-y-2 rw-msg-enter"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="launchpad-path-input"
+                      className="text-footnote font-medium text-[var(--text-secondary)]"
+                    >
+                      输入本机项目绝对路径（浏览器模式不支持原生目录弹窗，Tauri 桌面端会自动拉起系统选择器）
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setManualOpen(false)}
+                      className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-0.5"
+                      aria-label="收起路径输入"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      id="launchpad-path-input"
+                      autoFocus
+                      type="text"
+                      value={pathDraft}
+                      onChange={(e) => setPathDraft(e.target.value)}
+                      placeholder="例如：D:\Desktop\riffwave 或 /Users/you/projects/app"
+                      className="rw-input flex-1 font-mono-code text-footnote"
+                    />
+                    <button type="submit" className="rw-btn rw-btn-primary">
+                      打开
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {!manualOpen && !isTauri && (
+                <div className="text-footnote text-[var(--text-muted)] flex items-center justify-between gap-2 pt-1">
+                  <span>当前运行于浏览器预览环境；点击「打开本地项目目录」可手动绑定路径，或运行 `pnpm tauri dev` 连接本机文件系统。</span>
+                  <button
+                    type="button"
+                    onClick={() => setManualOpen(true)}
+                    className="text-[var(--accent-primary)] font-medium hover:underline shrink-0 cursor-pointer"
+                  >
+                    手动输入路径
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Real Recent Projects */}
+            <section
+              className="rounded-[var(--radius-lg)] border overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-panel)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div
+                className="px-4 py-3 border-b flex items-center justify-between gap-3"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-body-sm font-semibold text-[var(--text-primary)]">最近打开的项目</span>
+                  <span className="text-footnote font-mono-code text-[var(--text-muted)]">
+                    {recentWorkspaces.length}
+                  </span>
+                </div>
+                {recentWorkspaces.length > 3 && (
+                  <div className="relative w-[190px]">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="筛选最近项目..."
+                      className="rw-input w-full pl-7 py-1 text-footnote"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {sortedRecent.length === 0 ? (
+                <div className="px-5 py-10 text-center space-y-2">
+                  <div
+                    className="w-10 h-10 rounded-[10px] mx-auto flex items-center justify-center border"
+                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                  >
+                    <FolderPlus className="w-5 h-5 text-[var(--text-muted)]" />
+                  </div>
+                  <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                    {recentWorkspaces.length === 0 ? "还没有最近项目记录" : "未找到匹配的最近项目"}
+                  </div>
+                  <p className="text-footnote text-[var(--text-muted)] m-0 max-w-[38ch] mx-auto">
+                    {recentWorkspaces.length === 0
+                      ? "点击上方「打开本地项目目录」选择你的代码仓库；或者直接进入「无项目快速对话」随时与模型协作。"
+                      : "请清空搜索关键词，或打开新的本地目录。"}
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+                  {sortedRecent.map((ws) => (
+                    <div
+                      key={ws.path}
+                      className="group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void requestOpenWorkspace(ws.path)}
+                        className="flex-1 min-w-0 text-left flex items-center gap-3 cursor-pointer"
+                      >
+                        <div
+                          className="w-8 h-8 rounded-[7px] shrink-0 flex items-center justify-center border"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <FolderOpen className="w-4 h-4 text-[var(--accent-primary)]" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-body-sm font-medium text-[var(--text-primary)] truncate">
+                              {ws.name}
+                            </span>
+                            {ws.branch && (
+                              <span
+                                className="rw-badge font-mono-code text-caption"
+                                style={{
+                                  backgroundColor: "var(--bg-inset)",
+                                  color: "var(--text-muted)",
+                                }}
+                              >
+                                <GitBranch className="w-2.5 h-2.5" />
+                                {ws.branch}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-footnote font-mono-code text-[var(--text-muted)] truncate">
+                            {ws.path}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-caption text-[var(--text-muted)] mr-1">
+                          {formatRelativeDate(ws.lastOpenedAt)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => togglePinWorkspace(ws.path)}
+                          className={`p-1.5 rounded-[6px] transition-colors cursor-pointer ${
+                            ws.pinned
+                              ? "text-[var(--accent-primary)] bg-[var(--accent-primary-soft)]"
+                              : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)]"
+                          }`}
+                          title={ws.pinned ? "取消置顶" : "置顶项目"}
+                          aria-label={ws.pinned ? "取消置顶" : "置顶项目"}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeRecentWorkspace(ws.path)}
+                          className="p-1.5 rounded-[6px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] transition-colors cursor-pointer"
+                          title="从最近记录移除"
+                          aria-label="从最近记录移除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* RIGHT: Real Readiness + 4-Theme Live Switcher */}
+          <div className="space-y-5 min-w-0">
+            {/* Real Environment Readiness */}
+            <section
+              className="rounded-[var(--radius-lg)] border p-4 space-y-3"
+              style={{
+                backgroundColor: "var(--bg-panel)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-body-sm font-semibold text-[var(--text-primary)]">
+                  模型与引擎就绪状态
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openModelHub("providers")}
+                  className="text-footnote font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
+                >
+                  管理配置
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => openModelHub("providers")}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--radius-sm)] border text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Cpu className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">模型供应商</div>
+                      <div className="text-footnote text-[var(--text-muted)] truncate">
+                        {readyProviders.length > 0
+                          ? `已就绪 ${readyProviders.length} 个（主模型 ${readyProviders[0].defaultModel}）`
+                          : "尚未配置 API Key 或本地模型端点"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="rw-badge font-mono-code"
+                    style={
+                      readyProviders.length > 0
+                        ? { backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }
+                        : { backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }
+                    }
+                  >
+                    {readyProviders.length > 0 ? "就绪" : "待配置"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openModelHub("gateway")}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--radius-sm)] border text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Server className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">本地多协议网关</div>
+                      <div className="text-footnote font-mono-code text-[var(--text-muted)] truncate">
+                        {gatewayStatus?.endpointUrl ?? "http://127.0.0.1:17425"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="rw-badge font-mono-code border"
+                    style={
+                      gatewayStatus?.running
+                        ? { backgroundColor: "var(--status-ok-soft)", borderColor: "transparent", color: "var(--status-ok)" }
+                        : { backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }
+                    }
+                  >
+                    {gatewayStatus?.running ? "运行中" : isTauri ? "已停止" : "需桌面端"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openModelHub("clis")}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-[var(--radius-sm)] border text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Terminal className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">本机编码 CLI</div>
+                      <div className="text-footnote text-[var(--text-muted)] truncate">
+                        {installedClis.length > 0
+                          ? installedClis.map((c) => c.name).join(" · ")
+                          : isTauri
+                            ? "未检测到 claude / codex / codebuddy，可直连 API 使用"
+                            : "在 Tauri 桌面端自动探测本机 Claude Code / Codex"}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className="rw-badge font-mono-code"
+                    style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
+                  >
+                    {installedClis.length} / {clis.length || 3}
+                  </span>
+                </button>
+              </div>
+            </section>
+
+            {/* Four Built-in Switchable Theme Presets */}
+            <section
+              className="rounded-[var(--radius-lg)] border p-4 space-y-2.5"
+              style={{
+                backgroundColor: "var(--bg-panel)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="text-body-sm font-semibold text-[var(--text-primary)]">
+                外观主题（4 套内置预设）
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {THEME_PRESETS.map((preset) => {
+                  const active = themePreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setThemePreset(preset.id)}
+                      className="rounded-[var(--radius-sm)] border px-2.5 py-2 text-left transition-colors cursor-pointer flex items-center justify-between gap-2"
+                      style={{
+                        backgroundColor: active ? "var(--bg-selected)" : "var(--bg-elevated)",
+                        borderColor: active ? "var(--accent-primary)" : "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-footnote font-medium text-[var(--text-primary)] truncate">
+                          {preset.name}
+                        </div>
+                        <div className="text-caption text-[var(--text-muted)] truncate">
+                          {preset.subtitle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {preset.swatches.map((hex, i) => (
+                          <span
+                            key={i}
+                            className="w-3 h-3 rounded-full border"
+                            style={{
+                              backgroundColor: hex,
+                              borderColor: "rgba(128,128,128,0.35)",
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

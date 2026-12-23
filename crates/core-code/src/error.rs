@@ -43,6 +43,27 @@ pub enum CodeError {
     #[error("invalid glob pattern '{pattern}': {message}")]
     InvalidGlob { pattern: String, message: String },
 
+    #[error("path already exists: '{path}'")]
+    AlreadyExists { path: String },
+
+    #[error("cannot delete workspace root '{path}'")]
+    CannotDeleteRoot { path: String },
+
+    #[error("no formatter available for '{language}': {message}")]
+    FormatterUnavailable { language: String, message: String },
+
+    #[error("formatter '{formatter}' failed: {message}")]
+    FormatterFailed { formatter: String, message: String },
+
+    #[error("formatter '{formatter}' timed out after {timeout_secs}s")]
+    FormatterTimeout {
+        formatter: String,
+        timeout_secs: u64,
+    },
+
+    #[error("git error: {message}")]
+    GitError { message: String },
+
     #[error("I/O error{}: {source}", path.as_deref().map(|p| format!(" on '{p}'")).unwrap_or_default())]
     Io {
         path: Option<String>,

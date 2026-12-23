@@ -19,12 +19,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
+portable-pty = "0.9"
 core-bridge = { path = "../crates/core-bridge" }
 core-harness = { path = "../crates/core-harness" }
 core-git = { path = "../crates/core-git" }
 core-code = { path = "../crates/core-code" }
 core-http = { path = "../crates/core-http" }
 core-ops = { path = "../crates/core-ops" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+window-vibrancy = "0.6"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [lints]
 workspace = true

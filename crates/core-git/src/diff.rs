@@ -111,13 +111,34 @@ impl GitRepo {
     /// Returns the structured diff for a single file (staged or unstaged).
     /// When `staged == false` and the file is untracked, synthesizes an `Added` file diff.
     pub fn diff_file(&self, path: &str, staged: bool) -> Result<Option<FileDiff>> {
+        self.diff_file_with_options(path, staged, false, 3)
+    }
+
+    /// Returns the structured diff for a single file with configurable whitespace ignoring and context lines.
+    pub fn diff_file_with_options(
+        &self,
+        path: &str,
+        staged: bool,
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<Option<FileDiff>> {
         let norm = normalize_git_path(path)?;
-        let diffs = if staged {
-            self.diff_staged(Some(&norm))?
-        } else {
-            self.diff_working_tree(Some(&norm))?
-        };
-        if let Some(first) = diffs.into_iter().next() {
+        let u_arg = format!("-U{}", context_lines.min(10_000));
+        let mut args: Vec<String> = vec!["diff".into()];
+        if staged {
+            args.push("--cached".into());
+        }
+        args.push("--no-ext-diff".into());
+        if ignore_whitespace {
+            args.push("-w".into());
+        }
+        args.push(u_arg);
+        args.push("--".into());
+        args.push(norm.clone());
+
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let raw = self.run_git(&arg_refs)?;
+        if let Some(first) = parse_unified_diff(&raw).into_iter().next() {
             return Ok(Some(first));
         }
 
@@ -129,6 +150,28 @@ impl GitRepo {
             }
         }
         Ok(None)
+    }
+
+    /// Reads a file's UTF-8 text from a Git revision (`Some("HEAD")`, `Some("<oid>")`,
+    /// or `None` / `Some("")` / `Some(":0")` for the Git staging index).
+    /// Returns `Ok(None)` if the file does not exist at that revision or appears binary.
+    pub fn show_file_at_ref(&self, rev: Option<&str>, path: &str) -> Result<Option<String>> {
+        let norm = normalize_git_path(path)?;
+        let spec = match rev.map(str::trim) {
+            None | Some("") | Some(":") | Some(":0") => format!(":{norm}"),
+            Some(r) => {
+                let valid_rev = validate_git_arg("revision", r)?;
+                format!("{valid_rev}:{norm}")
+            }
+        };
+        let out = self.run_git_raw(&["show", &spec], None, &[])?;
+        if out.exit_code != 0 {
+            return Ok(None);
+        }
+        if out.stdout.iter().take(8192).any(|&b| b == 0) {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
     }
 
     /// Returns structured diffs introduced by a specific commit OID (including root commits).
@@ -196,8 +239,19 @@ impl GitRepo {
 
     /// Stages a single hunk (`hunk_index`) from the unstaged working-tree diff of `path`.
     pub fn stage_hunk(&self, path: &str, hunk_index: usize) -> Result<()> {
+        self.stage_hunk_with_options(path, hunk_index, false, 3)
+    }
+
+    /// Stages a single hunk (`hunk_index`) matching the caller's diff options (`-w`, `-U<n>`).
+    pub fn stage_hunk_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
         let norm = normalize_git_path(path)?;
-        let raw = self.run_git(&["diff", "--no-ext-diff", "-U3", "--", &norm])?;
+        let raw = self.run_raw_diff(&norm, false, ignore_whitespace, context_lines)?;
         let patches = parse_raw_patches(&raw);
         let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
             path: norm.clone(),
@@ -221,8 +275,19 @@ impl GitRepo {
 
     /// Unstages a single hunk (`hunk_index`) from the staged (`--cached`) diff of `path`.
     pub fn unstage_hunk(&self, path: &str, hunk_index: usize) -> Result<()> {
+        self.unstage_hunk_with_options(path, hunk_index, false, 3)
+    }
+
+    /// Unstages a single hunk (`hunk_index`) matching the caller's diff options (`-w`, `-U<n>`).
+    pub fn unstage_hunk_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
         let norm = normalize_git_path(path)?;
-        let raw = self.run_git(&["diff", "--cached", "--no-ext-diff", "-U3", "--", &norm])?;
+        let raw = self.run_raw_diff(&norm, true, ignore_whitespace, context_lines)?;
         let patches = parse_raw_patches(&raw);
         let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
             path: norm.clone(),
@@ -251,11 +316,23 @@ impl GitRepo {
         hunk_index: usize,
         line_indices: &[usize],
     ) -> Result<()> {
+        self.stage_lines_with_options(path, hunk_index, line_indices, false, 3)
+    }
+
+    /// Stages selected line indices matching the caller's diff options (`-w`, `-U<n>`).
+    pub fn stage_lines_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        line_indices: &[usize],
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
         if line_indices.is_empty() {
             return Ok(());
         }
         let norm = normalize_git_path(path)?;
-        let raw = self.run_git(&["diff", "--no-ext-diff", "-U3", "--", &norm])?;
+        let raw = self.run_raw_diff(&norm, false, ignore_whitespace, context_lines)?;
         let patches = parse_raw_patches(&raw);
         let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
             path: norm.clone(),
@@ -289,11 +366,23 @@ impl GitRepo {
         hunk_index: usize,
         line_indices: &[usize],
     ) -> Result<()> {
+        self.unstage_lines_with_options(path, hunk_index, line_indices, false, 3)
+    }
+
+    /// Unstages selected line indices matching the caller's diff options (`-w`, `-U<n>`).
+    pub fn unstage_lines_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        line_indices: &[usize],
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
         if line_indices.is_empty() {
             return Ok(());
         }
         let norm = normalize_git_path(path)?;
-        let raw = self.run_git(&["diff", "--cached", "--no-ext-diff", "-U3", "--", &norm])?;
+        let raw = self.run_raw_diff(&norm, true, ignore_whitespace, context_lines)?;
         let patches = parse_raw_patches(&raw);
         let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
             path: norm.clone(),
@@ -318,6 +407,106 @@ impl GitRepo {
             &patch_bytes,
         )?;
         Ok(())
+    }
+
+    /// Discards a single unstaged hunk (`hunk_index`) from the working tree of `path`.
+    pub fn discard_hunk(&self, path: &str, hunk_index: usize) -> Result<()> {
+        self.discard_hunk_with_options(path, hunk_index, false, 3)
+    }
+
+    /// Discards a single unstaged hunk matching the caller's diff options (`-w`, `-U<n>`).
+    pub fn discard_hunk_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
+        let norm = normalize_git_path(path)?;
+        let raw = self.run_raw_diff(&norm, false, ignore_whitespace, context_lines)?;
+        let patches = parse_raw_patches(&raw);
+        let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
+            path: norm.clone(),
+            index: hunk_index,
+        })?;
+        let hunk = file_patch
+            .hunks
+            .get(hunk_index)
+            .ok_or_else(|| GitError::HunkNotFound {
+                path: norm.clone(),
+                index: hunk_index,
+            })?;
+
+        let patch_bytes = assemble_single_hunk_patch(&file_patch.header_lines, hunk);
+        self.run_git_with_stdin(
+            &["apply", "--reverse", "--whitespace=nowarn", "-"],
+            &patch_bytes,
+        )?;
+        Ok(())
+    }
+
+    /// Discards only the selected line indices (e.g. a single change block in Split Diff `»` replace)
+    /// from the unstaged working tree of `path`, leaving all other changes in the file intact.
+    pub fn discard_lines_with_options(
+        &self,
+        path: &str,
+        hunk_index: usize,
+        line_indices: &[usize],
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<()> {
+        if line_indices.is_empty() {
+            return Ok(());
+        }
+        let norm = normalize_git_path(path)?;
+        let raw = self.run_raw_diff(&norm, false, ignore_whitespace, context_lines)?;
+        let patches = parse_raw_patches(&raw);
+        let file_patch = patches.first().ok_or_else(|| GitError::HunkNotFound {
+            path: norm.clone(),
+            index: hunk_index,
+        })?;
+        let hunk = file_patch
+            .hunks
+            .get(hunk_index)
+            .ok_or_else(|| GitError::HunkNotFound {
+                path: norm.clone(),
+                index: hunk_index,
+            })?;
+
+        let selected: HashSet<usize> = line_indices.iter().copied().collect();
+        let Some(patch_bytes) =
+            assemble_partial_hunk_patch(&norm, &file_patch.header_lines, hunk, &selected, true)
+        else {
+            return Ok(());
+        };
+        self.run_git_with_stdin(
+            &["apply", "--reverse", "--whitespace=nowarn", "-"],
+            &patch_bytes,
+        )?;
+        Ok(())
+    }
+
+    fn run_raw_diff(
+        &self,
+        norm_path: &str,
+        staged: bool,
+        ignore_whitespace: bool,
+        context_lines: u32,
+    ) -> Result<Vec<u8>> {
+        let u_arg = format!("-U{}", context_lines.min(10_000));
+        let mut args: Vec<String> = vec!["diff".into()];
+        if staged {
+            args.push("--cached".into());
+        }
+        args.push("--no-ext-diff".into());
+        if ignore_whitespace {
+            args.push("-w".into());
+        }
+        args.push(u_arg);
+        args.push("--".into());
+        args.push(norm_path.to_string());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_git(&arg_refs)
     }
 
     /// Discards unstaged working tree changes for `path`.

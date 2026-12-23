@@ -1,25 +1,35 @@
-//! Local AI Harness, Multi-Protocol Gateway & Multi-CLI Coding Agent Orchestrator for RiffWave.
-//!
-//! Inspired by local protocol proxies and multi-agent workbenches:
-//! - [`config`]: JSON-persisted provider profiles (masked in UI DTOs), model aliases,
-//!   priority-ordered failover groups, and token/latency usage telemetry.
-//! - [`protocol`]: Bidirectional Anthropic Messages <-> OpenAI Chat translation (JSON + SSE),
-//!   plus outbound OpenAI Responses and Gemini GenerateContent adapters.
-//! - [`gateway`]: Local `axum` HTTP server (`127.0.0.1:17425` default, port `0` supported)
-//!   with `/health`, `/v1/models`, `/v1/messages`, `/v1/chat/completions`, and automatic 429/5xx failover.
-//! - [`cli`]: Cross-platform coding CLI discovery (`claude`, `codex`, `codebuddy`/`cbc`, custom)
-//!   and streaming process runner with automatic gateway env injection and cancellation.
-//! - [`worktree`]: Git worktree isolation helper for parallel agent sessions.
-//! - [`direct_chat`]: Direct `reqwest` SSE chat runner requiring zero local CLI installations.
+//! Local AI Harness, Native Coding Agent Runtime, Extensible Plugins/MCP/Skills,
+//! Multi-Protocol Gateway & Multi-Agent CLI/ACP Orchestrator for RiffWave.
 
+pub mod acp;
+pub mod agent;
 pub mod cli;
+pub mod cmd_resolve;
 pub mod config;
 pub mod direct_chat;
 pub mod error;
 pub mod gateway;
+pub mod guard;
+pub mod launch_scripts;
+pub mod plugins;
 pub mod protocol;
 pub mod worktree;
 
+pub use acp::{
+    builtin_acp_agents, compact_description, format_exit_code, parse_acp_config_options,
+    run_acp_session, start_hint, strip_outer_fence, AcpAgentOptions, AcpAgentProfile,
+    AcpAgentStatus, AcpLiveSessionStatus, AcpOptionItem, AcpOptionList, AcpSessionManager,
+    AcpSessionResult, AcpSessionSpec, AcpTurnRequest,
+};
+pub use cmd_resolve::{build_clean_command, resolve_npx_cache, unwrap_windows_cmd_shim, ResolvedCommand};
+pub use agent::{
+    builtin_tool_metas, evaluate_tool_permission, is_safe_readonly_shell_command,
+    prune_old_tool_results, AgentRunRequest, AgentRunResult, ApprovalDecision, ApprovalGate,
+    BackgroundJobInfo, JobRegistry, LoopGuardAction, NativeAgentRunner, PermissionAction,
+    PermissionMode, RepeatToolGuard, SessionEvent, SessionStore, SessionSummary, SpillResult,
+    TodoItem, ToolCallRecord, ToolCategory, ToolDiffPreview, ToolExecContext, ToolExecResult,
+    ToolMeta, ToolRegistry, DEFAULT_MAX_AGENT_STEPS, DEFAULT_SPILL_THRESHOLD_CHARS,
+};
 pub use cli::{
     build_diagnostic_handoff, build_diagnostic_handoff_localized, build_gateway_env,
     create_diagnostic_handoff_payload, detect_single_cli, discover_local_clis,
@@ -40,6 +50,21 @@ pub use direct_chat::{
 pub use error::{HarnessError, Result};
 pub use gateway::{
     start_local_gateway, start_local_gateway_on, GatewayHandle, GatewayHealth, GatewayStatus,
+    HttpClientPair,
+};
+pub use guard::{
+    classify_http_error, classify_network_error, key_fingerprint, ClassifiedUpstreamError,
+    KeyHealthState, KeyHealthView, ProviderHealthView, RedactionMatchInfo, RedactionPreview,
+    RouteHealthRegistry, SecretRedactor, StreamRestorer, UpstreamErrorKind,
+};
+pub use launch_scripts::{
+    inspect_workspace_manifests, parse_suggested_scripts_json, suggest_launch_scripts,
+    LaunchScriptSuggestionResult, SuggestedLaunchScript, WorkspaceManifestSnapshot,
+};
+pub use plugins::{
+    mcp_qualified_name, parse_skill_markdown, plugin_tool_name, CustomToolPlugin, McpManager,
+    McpServerConfig, McpServerStatus, McpToolInfo, McpTransport, PluginExecutionKind, PluginStore,
+    SkillDocument, SkillRegistry, SkillSummary,
 };
 pub use protocol::{
     build_anthropic_request, build_gemini_request, build_openai_chat_request,

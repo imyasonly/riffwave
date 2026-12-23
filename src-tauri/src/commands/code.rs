@@ -1,22 +1,32 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use core_code::{
-    build_file_tree, compute_text_diff, read_file_text, write_file_atomic, DiffLineKind,
-    LineIndexCache, SearchOptions, TreeOptions,
+    build_file_tree, compute_text_diff_with_options, create_dir, create_file, delete_path,
+    detect_formatters, extract_file_symbols, find_symbol_definitions_with_context,
+    find_symbol_usages, format_code_with_options, git_file_head, inspect_binary_file,
+    inspect_document, list_directory, list_workspace_files, read_file_text, read_hex_window,
+    rename_path, replace_in_workspace, write_file_atomic, BinaryInspection, DiffLineKind,
+    DiffOptions, DocumentInspection, FormatOptions, FormatterProbeEntry, HexWindow, LineIndexCache,
+    ReplaceOptions, SearchOptions, SymbolKind, TreeOptions, DEFAULT_MAX_SEARCH_RESULTS,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 pub struct CodeEngineState {
-    pub line_cache: LineIndexCache,
+    pub line_cache: Arc<LineIndexCache>,
 }
 
 impl Default for CodeEngineState {
     fn default() -> Self {
         Self {
-            line_cache: LineIndexCache::new(64),
+            line_cache: Arc::new(LineIndexCache::new(64)),
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +38,7 @@ pub struct UiFileTreeNode {
     pub size: u64,
     pub language: Option<String>,
     pub ignored: bool,
+    pub has_children: bool,
     pub children: Option<Vec<UiFileTreeNode>>,
 }
 
@@ -45,9 +56,34 @@ impl From<core_code::FileTreeNode> for UiFileTreeNode {
             size: node.size_bytes,
             language: node.language,
             ignored: node.is_ignored,
+            has_children: node.has_children,
             children,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiFlatFileEntry {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiFsOpResult {
+    pub path: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiFsRenameResult {
+    pub old_path: String,
+    pub new_path: String,
+    pub is_dir: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +106,107 @@ pub struct UiSearchMatchItem {
     pub line_number: usize,
     pub line_text: String,
     pub match_ranges: Vec<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSearchRequest {
+    pub query: String,
+    #[serde(default)]
+    pub is_regex: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub include_globs: Vec<String>,
+    #[serde(default)]
+    pub exclude_globs: Vec<String>,
+    #[serde(default)]
+    pub scope_path: Option<String>,
+    #[serde(default = "default_true")]
+    pub respect_gitignore: bool,
+    #[serde(default)]
+    pub include_hidden: bool,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
+impl From<UiSearchRequest> for SearchOptions {
+    fn from(req: UiSearchRequest) -> Self {
+        Self {
+            query: req.query,
+            is_regex: req.is_regex,
+            case_sensitive: req.case_sensitive,
+            whole_word: req.whole_word,
+            include_globs: req.include_globs,
+            exclude_globs: req.exclude_globs,
+            scope_path: req.scope_path,
+            respect_gitignore: req.respect_gitignore,
+            include_hidden: req.include_hidden,
+            max_results: req.max_results.unwrap_or(DEFAULT_MAX_SEARCH_RESULTS),
+            ..SearchOptions::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSearchWorkspaceResult {
+    pub query: String,
+    pub matches: Vec<UiSearchMatchItem>,
+    pub total_matches: usize,
+    pub files_searched: usize,
+    pub files_with_matches: usize,
+    pub truncated: bool,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSkippedFile {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiReplaceWorkspaceResult {
+    pub files_changed: usize,
+    pub replacements: usize,
+    pub changed_paths: Vec<String>,
+    pub skipped_files: Vec<UiSkippedFile>,
+    pub dry_run: bool,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSymbolItem {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub line: usize,
+    pub col: usize,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSymbolLocation {
+    pub path: String,
+    pub line: usize,
+    pub col: usize,
+    pub line_text: String,
+    pub kind: Option<SymbolKind>,
+    pub is_current_file: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiFormatResult {
+    pub formatted: String,
+    pub formatter: String,
+    pub changed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,33 +249,176 @@ pub fn code_build_file_tree(
     max_depth: Option<usize>,
 ) -> Result<Vec<UiFileTreeNode>, String> {
     let options = TreeOptions {
-        max_depth: max_depth.or(Some(6)),
+        max_depth: max_depth.or(Some(20)),
         include_ignored,
         include_hidden: true,
         include_git_dir: false,
-        max_entries: Some(15_000),
+        max_entries: Some(50_000),
     };
     let result = build_file_tree(Path::new(&workspace_path), &options).map_err(|e| e.to_string())?;
     Ok(result.nodes.into_iter().map(UiFileTreeNode::from).collect())
 }
 
 #[tauri::command]
-pub fn code_read_window(
+pub fn code_list_dir(
+    workspace_path: String,
+    relative_dir: String,
+    include_ignored: bool,
+) -> Result<Vec<UiFileTreeNode>, String> {
+    let options = TreeOptions {
+        include_ignored,
+        include_hidden: true,
+        include_git_dir: false,
+        ..TreeOptions::default()
+    };
+    let entries = list_directory(
+        Path::new(&workspace_path),
+        Some(Path::new(&relative_dir)),
+        &options,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|e| UiFileTreeNode {
+            name: e.name,
+            path: e.path,
+            is_dir: e.is_dir,
+            size: e.size_bytes,
+            language: e.language,
+            ignored: e.is_ignored,
+            has_children: e.is_dir,
+            children: if e.is_dir { Some(Vec::new()) } else { None },
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn code_list_files(
+    workspace_path: String,
+    max_files: Option<usize>,
+    include_ignored: Option<bool>,
+) -> Result<Vec<UiFlatFileEntry>, String> {
+    let entries = list_workspace_files(
+        Path::new(&workspace_path),
+        max_files,
+        include_ignored.unwrap_or(false),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|e| UiFlatFileEntry {
+            path: e.path,
+            name: e.name,
+            size: e.size,
+            language: e.language,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn code_create_file(
+    workspace_path: String,
+    relative_path: String,
+    content: Option<String>,
+) -> Result<UiFsOpResult, String> {
+    let res = create_file(
+        Path::new(&workspace_path),
+        Path::new(&relative_path),
+        content.as_deref().unwrap_or(""),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(UiFsOpResult {
+        path: res.path,
+        is_dir: res.is_dir,
+    })
+}
+
+#[tauri::command]
+pub fn code_create_dir(
+    workspace_path: String,
+    relative_path: String,
+) -> Result<UiFsOpResult, String> {
+    let res = create_dir(Path::new(&workspace_path), Path::new(&relative_path))
+        .map_err(|e| e.to_string())?;
+    Ok(UiFsOpResult {
+        path: res.path,
+        is_dir: res.is_dir,
+    })
+}
+
+#[tauri::command]
+pub fn code_rename_path(
+    state: State<'_, CodeEngineState>,
+    workspace_path: String,
+    old_relative_path: String,
+    new_relative_path: String,
+) -> Result<UiFsRenameResult, String> {
+    let res = rename_path(
+        Path::new(&workspace_path),
+        Path::new(&old_relative_path),
+        Path::new(&new_relative_path),
+    )
+    .map_err(|e| e.to_string())?;
+    if res.is_dir {
+        state.line_cache.clear();
+    } else {
+        state
+            .line_cache
+            .invalidate(Path::new(&workspace_path), Path::new(&old_relative_path));
+        state
+            .line_cache
+            .invalidate(Path::new(&workspace_path), Path::new(&new_relative_path));
+    }
+    Ok(UiFsRenameResult {
+        old_path: res.old_path,
+        new_path: res.new_path,
+        is_dir: res.is_dir,
+    })
+}
+
+#[tauri::command]
+pub fn code_delete_path(
+    state: State<'_, CodeEngineState>,
+    workspace_path: String,
+    relative_path: String,
+) -> Result<UiFsOpResult, String> {
+    let res = delete_path(Path::new(&workspace_path), Path::new(&relative_path))
+        .map_err(|e| e.to_string())?;
+    if res.is_dir {
+        state.line_cache.clear();
+    } else {
+        state
+            .line_cache
+            .invalidate(Path::new(&workspace_path), Path::new(&relative_path));
+    }
+    Ok(UiFsOpResult {
+        path: res.path,
+        is_dir: res.is_dir,
+    })
+}
+
+#[tauri::command]
+pub async fn code_read_window(
     state: State<'_, CodeEngineState>,
     workspace_path: String,
     relative_path: String,
     start_line: usize,
     limit: usize,
 ) -> Result<UiWindowedFileContent, String> {
-    let window = state
-        .line_cache
-        .read_line_window(
+    let cache = Arc::clone(&state.line_cache);
+    let clamped_start = start_line.max(1);
+    let clamped_limit = limit.clamp(1, 2000);
+    let window = tokio::task::spawn_blocking(move || {
+        cache.read_line_window(
             Path::new(&workspace_path),
             Path::new(&relative_path),
-            start_line.max(1),
-            limit.clamp(1, 2000),
+            clamped_start,
+            clamped_limit,
         )
-        .map_err(|e| e.to_string())?;
+    })
+    .await
+    .map_err(|e| format!("read window task failed: {e}"))?
+    .map_err(|e| e.to_string())?;
     Ok(UiWindowedFileContent {
         path: window.path,
         total_lines: window.total_lines,
@@ -221,25 +501,156 @@ pub fn code_search_workspace(
     };
     let res = core_code::search_workspace(Path::new(&workspace_path), &options)
         .map_err(|e| e.to_string())?;
-    Ok(res
-        .matches
-        .into_iter()
-        .map(|m| UiSearchMatchItem {
-            path: m.path,
-            line_number: m.line_number,
-            line_text: m.line_text,
-            match_ranges: m
-                .match_ranges
-                .into_iter()
-                .map(|r| (r.utf16_start, r.utf16_end))
-                .collect(),
-        })
-        .collect())
+    Ok(map_search_matches(res.matches))
 }
 
 #[tauri::command]
-pub fn code_compute_diff(old_text: String, new_text: String) -> UiWordDiffResult {
-    let diff = compute_text_diff(&old_text, &new_text);
+pub fn code_search_workspace_v2(
+    workspace_path: String,
+    options: UiSearchRequest,
+) -> Result<UiSearchWorkspaceResult, String> {
+    let search_opts: SearchOptions = options.into();
+    let res = core_code::search_workspace(Path::new(&workspace_path), &search_opts)
+        .map_err(|e| e.to_string())?;
+    Ok(UiSearchWorkspaceResult {
+        query: res.query,
+        matches: map_search_matches(res.matches),
+        total_matches: res.total_matches,
+        files_searched: res.files_searched,
+        files_with_matches: res.files_with_matches,
+        truncated: res.truncated,
+        elapsed_ms: res.elapsed_ms,
+    })
+}
+
+#[tauri::command]
+pub fn code_replace_in_workspace(
+    state: State<'_, CodeEngineState>,
+    workspace_path: String,
+    options: UiSearchRequest,
+    replacement: String,
+    dry_run: bool,
+    target_files: Option<Vec<String>>,
+) -> Result<UiReplaceWorkspaceResult, String> {
+    let replace_opts = ReplaceOptions {
+        search: options.into(),
+        replacement,
+        dry_run,
+        target_files,
+    };
+    let res = replace_in_workspace(Path::new(&workspace_path), &replace_opts)
+        .map_err(|e| e.to_string())?;
+    if !res.dry_run {
+        let ws = Path::new(&workspace_path);
+        for rel in &res.changed_paths {
+            state.line_cache.invalidate(ws, Path::new(rel));
+        }
+    }
+    Ok(UiReplaceWorkspaceResult {
+        files_changed: res.files_changed,
+        replacements: res.replacements,
+        changed_paths: res.changed_paths,
+        skipped_files: res
+            .skipped_files
+            .into_iter()
+            .map(|s| UiSkippedFile {
+                path: s.path,
+                reason: s.reason,
+            })
+            .collect(),
+        dry_run: res.dry_run,
+        elapsed_ms: res.elapsed_ms,
+    })
+}
+
+#[tauri::command]
+pub fn code_file_symbols(content: String, language: String) -> Vec<UiSymbolItem> {
+    extract_file_symbols(&content, &language)
+        .into_iter()
+        .map(|s| UiSymbolItem {
+            name: s.name,
+            kind: s.kind,
+            line: s.line,
+            col: s.col,
+            detail: s.detail,
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn code_find_definitions(
+    workspace_path: String,
+    symbol: String,
+    current_file: Option<String>,
+    qualifier: Option<String>,
+) -> Result<Vec<UiSymbolLocation>, String> {
+    let locations = find_symbol_definitions_with_context(
+        Path::new(&workspace_path),
+        &symbol,
+        current_file.as_deref().map(Path::new),
+        qualifier.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(map_symbol_locations(locations))
+}
+
+#[tauri::command]
+pub fn code_find_usages(
+    workspace_path: String,
+    symbol: String,
+    max_results: Option<usize>,
+) -> Result<Vec<UiSymbolLocation>, String> {
+    let locations = find_symbol_usages(Path::new(&workspace_path), &symbol, max_results)
+        .map_err(|e| e.to_string())?;
+    Ok(map_symbol_locations(locations))
+}
+
+#[tauri::command]
+pub fn code_detect_formatters(workspace_path: String) -> Vec<FormatterProbeEntry> {
+    detect_formatters(Path::new(&workspace_path))
+}
+
+#[tauri::command]
+pub async fn code_format_document(
+    workspace_path: String,
+    relative_path: String,
+    content: String,
+    language: String,
+    options: Option<FormatOptions>,
+) -> Result<UiFormatResult, String> {
+    let res = tokio::task::spawn_blocking(move || {
+        format_code_with_options(
+            Path::new(&workspace_path),
+            Path::new(&relative_path),
+            &content,
+            &language,
+            options.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("formatter task failed: {e}"))?
+    .map_err(|e| e.to_string())?;
+
+    Ok(UiFormatResult {
+        formatted: res.formatted,
+        formatter: res.formatter,
+        changed: res.changed,
+    })
+}
+
+#[tauri::command]
+pub fn code_compute_diff(
+    old_text: String,
+    new_text: String,
+    ignore_whitespace: Option<bool>,
+    context_lines: Option<usize>,
+) -> UiWordDiffResult {
+    let options = DiffOptions {
+        context_lines: context_lines.unwrap_or(3),
+        ignore_whitespace: ignore_whitespace.unwrap_or(false),
+        ..DiffOptions::default()
+    };
+    let diff = compute_text_diff_with_options(&old_text, &new_text, &options);
     UiWordDiffResult {
         additions: diff.added_lines,
         deletions: diff.removed_lines,
@@ -274,4 +685,77 @@ pub fn code_compute_diff(old_text: String, new_text: String) -> UiWordDiffResult
             })
             .collect(),
     }
+}
+
+#[tauri::command]
+pub fn code_git_file_head(
+    workspace_path: String,
+    relative_path: String,
+) -> Result<String, String> {
+    git_file_head(Path::new(&workspace_path), Path::new(&relative_path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn code_inspect_document(content: String, language: String) -> DocumentInspection {
+    inspect_document(&content, &language)
+}
+
+#[tauri::command]
+pub fn code_read_hex_window(
+    workspace_path: String,
+    relative_path: String,
+    offset: u64,
+    length: Option<usize>,
+) -> Result<HexWindow, String> {
+    read_hex_window(
+        Path::new(&workspace_path),
+        Path::new(&relative_path),
+        offset,
+        length,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn code_inspect_binary(
+    workspace_path: String,
+    relative_path: String,
+) -> Result<BinaryInspection, String> {
+    tokio::task::spawn_blocking(move || {
+        inspect_binary_file(Path::new(&workspace_path), Path::new(&relative_path))
+    })
+    .await
+    .map_err(|e| format!("binary inspect task failed: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+fn map_search_matches(matches: Vec<core_code::SearchMatch>) -> Vec<UiSearchMatchItem> {
+    matches
+        .into_iter()
+        .map(|m| UiSearchMatchItem {
+            path: m.path,
+            line_number: m.line_number,
+            line_text: m.line_text,
+            match_ranges: m
+                .match_ranges
+                .into_iter()
+                .map(|r| (r.utf16_start, r.utf16_end))
+                .collect(),
+        })
+        .collect()
+}
+
+fn map_symbol_locations(locations: Vec<core_code::SymbolLocation>) -> Vec<UiSymbolLocation> {
+    locations
+        .into_iter()
+        .map(|loc| UiSymbolLocation {
+            path: loc.path,
+            line: loc.line,
+            col: loc.col,
+            line_text: loc.line_text,
+            kind: loc.kind,
+            is_current_file: loc.is_current_file,
+        })
+        .collect()
 }

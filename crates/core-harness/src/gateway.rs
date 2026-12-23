@@ -23,6 +23,7 @@ use crate::config::{
     WireProtocol,
 };
 use crate::error::{HarnessError, Result};
+use crate::guard::{classify_http_error, classify_network_error, SecretRedactor, StreamRestorer};
 use crate::protocol::{
     build_upstream_request, parse_anthropic_request, parse_openai_chat_request,
     parse_upstream_response, render_anthropic_response, render_openai_chat_response,
@@ -61,13 +62,13 @@ pub struct GatewayHealth {
 /// Dual HTTP client pair that bypasses system HTTP proxies for loopback targets
 /// (`127.0.0.1`, `localhost`, `::1`) while honoring system proxy settings for remote APIs.
 #[derive(Debug, Clone)]
-pub(crate) struct HttpClientPair {
+pub struct HttpClientPair {
     remote: reqwest::Client,
     loopback: reqwest::Client,
 }
 
 impl HttpClientPair {
-    pub(crate) fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let remote = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .build()?;
@@ -78,7 +79,7 @@ impl HttpClientPair {
         Ok(Self { remote, loopback })
     }
 
-    pub(crate) fn for_url(&self, url: &str) -> &reqwest::Client {
+    pub fn for_url(&self, url: &str) -> &reqwest::Client {
         if is_loopback_url(url) {
             &self.loopback
         } else {
@@ -391,6 +392,17 @@ async fn execute_with_failover(
     client_protocol: WireProtocol,
     candidates: Vec<ResolvedRouteCandidate>,
 ) -> Response {
+    let candidates = state.store.prioritize_candidates(candidates);
+    let enable_redaction = state.store.snapshot().gateway.enable_secret_redaction;
+    let mut redactor = SecretRedactor::default();
+    let outbound_canonical = if enable_redaction {
+        let redacted = redactor.redact_canonical_request(&canonical);
+        state.store.add_redactions(redactor.match_count());
+        redacted
+    } else {
+        canonical.clone()
+    };
+
     let mut last_status = StatusCode::BAD_GATEWAY;
     let mut last_error = String::from("upstream request failed");
     let total_candidates = candidates.len();
@@ -401,10 +413,13 @@ async fn execute_with_failover(
             &candidate.provider.base_url,
             candidate.provider.protocol,
             &candidate.upstream_model,
-            canonical.stream,
+            outbound_canonical.stream,
         );
-        let upstream_body =
-            build_upstream_request(candidate.provider.protocol, &canonical, &candidate.upstream_model);
+        let upstream_body = build_upstream_request(
+            candidate.provider.protocol,
+            &outbound_canonical,
+            &candidate.upstream_model,
+        );
 
         let mut req_builder = state
             .clients
@@ -425,8 +440,15 @@ async fn execute_with_failover(
             Ok(resp) => resp,
             Err(err) => {
                 let latency_ms = started.elapsed().as_millis() as u64;
+                let classified = classify_network_error(&err.to_string());
+                state
+                    .store
+                    .record_route_failure(&candidate.provider.id, &candidate.api_key, &classified);
                 last_status = StatusCode::BAD_GATEWAY;
-                last_error = format!("network error calling `{}`: {err}", candidate.provider.id);
+                last_error = format!(
+                    "{}（{}）: {err}",
+                    classified.summary_zh, candidate.provider.id
+                );
                 state.store.record_usage(UsageRecord::new(
                     &candidate.provider.id,
                     &candidate.provider.label,
@@ -448,11 +470,22 @@ async fn execute_with_failover(
         let status = response.status();
         if !status.is_success() {
             let latency_ms = started.elapsed().as_millis() as u64;
+            let retry_after_hdr = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .map(ToString::to_string);
             let body_text = response.text().await.unwrap_or_default();
+            let classified =
+                classify_http_error(status.as_u16(), &body_text, retry_after_hdr.as_deref());
+            state
+                .store
+                .record_route_failure(&candidate.provider.id, &candidate.api_key, &classified);
             let excerpt: String = body_text.chars().take(400).collect();
             last_status = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
             last_error = format!(
-                "provider `{}` returned HTTP {}: {}",
+                "{} | provider `{}` HTTP {}: {}",
+                classified.summary_zh,
                 candidate.provider.id,
                 status.as_u16(),
                 excerpt
@@ -473,7 +506,7 @@ async fn execute_with_failover(
                 Some(last_error.clone()),
             ));
 
-            if candidate.should_failover_status(status.as_u16())
+            if (candidate.should_failover_status(status.as_u16()) || classified.should_failover)
                 && attempt_idx + 1 < total_candidates
             {
                 continue;
@@ -486,7 +519,12 @@ async fn execute_with_failover(
             );
         }
 
-        // Upstream succeeded! Handle streaming vs non-streaming.
+        // Upstream succeeded! Clear any previous tripped circuit breaker state.
+        state
+            .store
+            .record_route_success(&candidate.provider.id, &candidate.api_key);
+
+        // Handle streaming vs non-streaming.
         if canonical.stream {
             return build_streaming_response(
                 state.store.clone(),
@@ -496,6 +534,7 @@ async fn execute_with_failover(
                 canonical.model.clone(),
                 attempt_idx as u32,
                 started,
+                redactor,
             );
         }
 
@@ -550,7 +589,7 @@ async fn execute_with_failover(
             }
         };
 
-        let parsed = match parse_upstream_response(
+        let mut parsed = match parse_upstream_response(
             candidate.provider.protocol,
             &upstream_json,
             &candidate.upstream_model,
@@ -582,6 +621,7 @@ async fn execute_with_failover(
             }
         };
 
+        parsed.blocks = redactor.restore_blocks(parsed.blocks);
         let latency_ms = started.elapsed().as_millis() as u64;
         state.store.record_usage(UsageRecord::new(
             &candidate.provider.id,
@@ -634,6 +674,7 @@ fn build_streaming_response(
     requested_model: String,
     failover_attempt: u32,
     started: Instant,
+    redactor: SecretRedactor,
 ) -> Response {
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, Infallible>>(64);
     let provider_id = candidate.provider.id.clone();
@@ -651,6 +692,7 @@ fn build_streaming_response(
         let mut utf8_buf = Vec::<u8>::new();
         let mut sse_parser = SseParser::default();
         let mut decoder = UpstreamStreamDecoder::new(upstream_protocol, &upstream_model);
+        let mut restorer = StreamRestorer::new(redactor);
         let mut anthropic_enc = AnthropicStreamEncoder::new(&client_model);
         let mut openai_enc = OpenAiStreamEncoder::new(&client_model);
         let mut stream_err: Option<String> = None;
@@ -666,6 +708,7 @@ fn build_streaming_response(
                     }
                     for frame in sse_parser.push_str(&valid_str) {
                         for ev in decoder.decode_frame(&frame) {
+                            let ev = restorer.restore_event(ev);
                             let encoded = match client_protocol {
                                 WireProtocol::AnthropicMessages => anthropic_enc.encode(&ev),
                                 _ => openai_enc.encode(&ev),
@@ -698,6 +741,7 @@ fn build_streaming_response(
                 let tail = String::from_utf8_lossy(&utf8_buf).to_string();
                 for frame in sse_parser.push_str(&tail) {
                     for ev in decoder.decode_frame(&frame) {
+                        let ev = restorer.restore_event(ev);
                         let encoded = match client_protocol {
                             WireProtocol::AnthropicMessages => anthropic_enc.encode(&ev),
                             _ => openai_enc.encode(&ev),
@@ -710,6 +754,7 @@ fn build_streaming_response(
             }
             for frame in sse_parser.finish() {
                 for ev in decoder.decode_frame(&frame) {
+                    let ev = restorer.restore_event(ev);
                     let encoded = match client_protocol {
                         WireProtocol::AnthropicMessages => anthropic_enc.encode(&ev),
                         _ => openai_enc.encode(&ev),
@@ -719,7 +764,19 @@ fn build_streaming_response(
                     }
                 }
             }
+            let tail_text = restorer.finish();
+            if !tail_text.is_empty() {
+                let ev = crate::protocol::CanonicalStreamEvent::TextDelta(tail_text);
+                let encoded = match client_protocol {
+                    WireProtocol::AnthropicMessages => anthropic_enc.encode(&ev),
+                    _ => openai_enc.encode(&ev),
+                };
+                if !encoded.is_empty() {
+                    let _ = tx.send(Ok(Bytes::from(encoded))).await;
+                }
+            }
             for ev in decoder.finish() {
+                let ev = restorer.restore_event(ev);
                 let encoded = match client_protocol {
                     WireProtocol::AnthropicMessages => anthropic_enc.encode(&ev),
                     _ => openai_enc.encode(&ev),

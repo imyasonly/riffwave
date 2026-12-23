@@ -1,879 +1,1490 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import {
-  Activity,
-  AlertCircle,
-  Bot,
-  Check,
-  Copy,
-  FileCode2,
-  GitFork,
-  KeyRound,
-  Play,
-  Plus,
-  RefreshCw,
-  Send,
-  ShieldCheck,
-  Sparkles,
-  Square,
-  Terminal,
-  Wrench,
-  X,
-} from "lucide-react";
+import { Check, Copy, HelpCircle, PanelLeft, PanelRight, ShieldAlert, SlidersHorizontal, Unplug, Upload } from "lucide-react";
+import { Kbd, Presence, Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
-import { MOCK_CHAT_MESSAGES, MOCK_SESSION_CHANGED_FILES } from "@/lib/mock-data";
 import { isTauriRuntime, riffwaveApi } from "@/lib/riffwave-api";
-import { tokenizeCodeLine } from "@/lib/syntax";
+import { CommandComposer } from "./ai-studio/CommandComposer";
+import { InspectorDrawer } from "./ai-studio/InspectorDrawer";
+import { MessageFeed, type LiveActiveToolCall } from "./ai-studio/MessageFeed";
+import {
+  createEmptyThread,
+  deriveThreadTitle,
+  loadDrafts,
+  loadInspectorWidth,
+  loadThreads,
+  saveDraft,
+  saveInspectorWidth,
+  saveThreads,
+} from "./ai-studio/storage";
+import { ThreadSidebar } from "./ai-studio/ThreadSidebar";
 import type {
+  AcpAgentOptionsDto,
+  AgentTodoItem,
+  AiSessionThread,
+  AttachedContextChip,
   ChatMessage,
-  DetectedCliDto,
-  ProviderConfigDto,
-  ProviderProtocol,
-  SessionChangedFile,
+  PendingApprovalDto,
+  PendingQuestionDto,
+  ToolCallRecord,
 } from "@/types/riffwave";
 
-function renderMessageBody(content: string, onCopy: (code: string) => void) {
-  const parts = content.split(/(```[\s\S]*?```)/g);
-  return parts.map((segment, idx) => {
-    if (segment.startsWith("```") && segment.endsWith("```")) {
-      const firstNewline = segment.indexOf("\n");
-      const lang = firstNewline > 3 ? segment.slice(3, firstNewline).trim() : "text";
-      const code = firstNewline > -1 ? segment.slice(firstNewline + 1, -3) : segment.slice(3, -3);
-      return (
-        <div
-          key={idx}
-          className="my-2.5 rounded-lg border overflow-hidden"
-          style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-default)" }}
-        >
-          <div
-            className="flex items-center justify-between px-3 py-1 border-b text-[11px] font-mono-code"
-            style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-          >
-            <span className="text-[var(--accent-cyan)]">{lang || "code"}</span>
-            <button
-              type="button"
-              onClick={() => onCopy(code)}
-              className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <Copy className="w-3 h-3" />
-              复制
-            </button>
-          </div>
-          <pre className="p-3 text-[12px] font-mono-code overflow-x-auto leading-[1.55] selectable">
-            {code.split("\n").map((line, li) => (
-              <div key={li}>
-                {tokenizeCodeLine(line, lang).map((tok, ti) => (
-                  <span key={ti} className={tok.cls}>
-                    {tok.text}
-                  </span>
-                ))}
-              </div>
-            ))}
-          </pre>
-        </div>
-      );
-    }
-
-    return (
-      <div key={idx} className="whitespace-pre-wrap leading-[1.6] text-[12.5px] selectable">
-        {segment.split("\n").map((line, li) => {
-          if (line.startsWith("### ")) {
-            return (
-              <h4 key={li} className="text-[12.5px] font-semibold text-[var(--text-primary)] mt-2.5 mb-1">
-                {line.slice(4)}
-              </h4>
-            );
-          }
-          if (line.startsWith("> ")) {
-            return (
-              <div
-                key={li}
-                className="my-1.5 pl-2.5 border-l-2 text-[12px] text-[var(--accent-teal)]"
-                style={{ borderColor: "var(--accent-teal)" }}
-              >
-                {line.slice(2)}
-              </div>
-            );
-          }
-          return <div key={li}>{renderInlineMarkdown(line)}</div>;
-        })}
-      </div>
-    );
-  });
-}
-
-function renderInlineMarkdown(line: string) {
-  const chunks = line.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return chunks.map((c, i) => {
-    if (c.startsWith("`") && c.endsWith("`")) {
-      return (
-        <code
-          key={i}
-          className="px-1 py-0.5 rounded font-mono-code text-[11.5px]"
-          style={{ backgroundColor: "var(--bg-hover)", color: "var(--accent-cyan)" }}
-        >
-          {c.slice(1, -1)}
-        </code>
-      );
-    }
-    if (c.startsWith("**") && c.endsWith("**")) {
-      return (
-        <strong key={i} className="font-semibold text-[var(--text-primary)]">
-          {c.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <span key={i}>{c}</span>;
-  });
+interface StreamEventPayload {
+  session_id?: string;
+  text?: string;
+  line?: string;
+  step?: number;
+  max_steps?: number;
+  phase?: string;
+  call_id?: string;
+  name?: string;
+  category?: string;
+  summary?: string;
+  chunk?: string;
+  record?: ToolCallRecord;
+  request_id?: string;
+  tool_name?: string;
+  args_preview?: string;
+  risk_level?: string;
+  question_id?: string;
+  question?: string;
+  options?: string[] | AcpAgentOptionsDto;
+  allow_freeform?: boolean;
+  todos?: AgentTodoItem[];
+  ref_name?: string;
+  label?: string;
+  external_session_id?: string;
+  agent_id?: string;
 }
 
 export function AiStudioWorkspace() {
   const {
     workspacePath,
-    mode,
-    gatewayStatus,
+    hasWorkspace,
+    providers,
+    clis,
+    acpAgents,
+    acpOptionsMap,
+    probeAcpAgent,
+    updateAcpOptionsCache,
+    gitStatus,
     refreshGatewayStatus,
+    refreshGitStatus,
+    refreshCheckpoints,
     activeDiagnostic,
     clearActiveDiagnostic,
-    createQuickCheckpoint,
-    setActiveTab,
+    markAgentEditing,
+    clearAgentEditing,
+    openModelHub,
+    sidebarOpen,
+    setSidebarOpen,
+    inspectorOpen,
+    setInspectorOpen,
     notify,
   } = useWorkbench();
 
-  const [providers, setProviders] = useState<ProviderConfigDto[]>([]);
-  const [clis, setClis] = useState<DetectedCliDto[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>(MOCK_CHAT_MESSAGES);
-  const [changedFiles] = useState<SessionChangedFile[]>(MOCK_SESSION_CHANGED_FILES);
+  const [threads, setThreads] = useState<AiSessionThread[]>(() => {
+    const existing = loadThreads();
+    if (existing.length > 0) return existing;
+    return [createEmptyThread(workspacePath || null)];
+  });
 
-  const [selectedProviderId, setSelectedProviderId] = useState<string>("");
-  const [selectedCliId, setSelectedCliId] = useState<string>("direct");
-  const [useWorktree, setUseWorktree] = useState<boolean>(true);
-  const [prompt, setPrompt] = useState("");
-  const [sending, setSending] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState<string>(() => {
+    const initial = loadThreads();
+    const match = initial.find((t) =>
+      workspacePath ? t.workspacePath === workspacePath : t.workspacePath === null
+    );
+    return match?.id ?? initial[0]?.id ?? "";
+  });
+
+  const [prompt, setPrompt] = useState(() => {
+    const initial = loadThreads();
+    const match = initial.find((t) =>
+      workspacePath ? t.workspacePath === workspacePath : t.workspacePath === null
+    );
+    const tid = match?.id ?? initial[0]?.id ?? "";
+    return loadDrafts()[tid] ?? "";
+  });
+  const [attachments, setAttachments] = useState<AttachedContextChip[]>([]);
+  const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
+  const sendingThreadRef = useRef<string | null>(null);
+  sendingThreadRef.current = sendingThreadId;
   const [streamPreview, setStreamPreview] = useState("");
+  const [thinkingPreview, setThinkingPreview] = useState("");
+  const [thinkingDurationMs, setThinkingDurationMs] = useState<number | undefined>(undefined);
+  const thinkingStartRef = useRef<number | null>(null);
+  const thinkingEndRef = useRef<number | null>(null);
+  const [stepStatus, setStepStatus] = useState("");
+  const [activeToolCalls, setActiveToolCalls] = useState<LiveActiveToolCall[]>([]);
+  const [completedLiveCalls, setCompletedLiveCalls] = useState<ToolCallRecord[]>([]);
+  const [liveCheckpointRef, setLiveCheckpointRef] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApprovalDto | null>(null);
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestionDto | null>(null);
+  const [rejectDraft, setRejectDraft] = useState("");
+  const [questionDraft, setQuestionDraft] = useState("");
+  const [copiedArgs, setCopiedArgs] = useState(false);
+  const [dragOverStage, setDragOverStage] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [inspectorWidth, setInspectorWidth] = useState<number>(loadInspectorWidth);
 
-  // Add Provider modal state
-  const [addingProvider, setAddingProvider] = useState(false);
-  const [newProvName, setNewProvName] = useState("");
-  const [newProvProtocol, setNewProvProtocol] = useState<ProviderProtocol>("openai_chat");
-  const [newProvBaseUrl, setNewProvBaseUrl] = useState("https://api.openai.com/v1");
-  const [newProvModel, setNewProvModel] = useState("gpt-4.1");
-  const [newProvKey, setNewProvKey] = useState("");
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const refreshCheckpointsRef = useRef(refreshCheckpoints);
+  refreshCheckpointsRef.current = refreshCheckpoints;
+  const updateAcpOptionsCacheRef = useRef(updateAcpOptionsCache);
+  updateAcpOptionsCacheRef.current = updateAcpOptionsCache;
+  const markAgentEditingRef = useRef(markAgentEditing);
+  markAgentEditingRef.current = markAgentEditing;
+  const clearAgentEditingRef = useRef(clearAgentEditing);
+  clearAgentEditingRef.current = clearAgentEditing;
 
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  // Batched streaming buffers (flushed at most once per animation frame)
+  const pendingStreamChunksRef = useRef<Array<{ kind: "text" | "line"; v: string }>>([]);
+  const pendingThinkingRef = useRef("");
+  const pendingToolOutRef = useRef<Map<string, string>>(new Map());
+  const flushRafRef = useRef<number | null>(null);
 
-  useEffect(() => {
-    void (async () => {
-      const [provList, cliList] = await Promise.all([
-        riffwaveApi.listProviders(),
-        riffwaveApi.detectLocalClis(),
-      ]);
-      setProviders(provList);
-      setClis(cliList);
-      if (provList.length > 0) setSelectedProviderId(provList[0].id);
-    })();
+  const flushStreamBuffers = useCallback(() => {
+    if (flushRafRef.current !== null) {
+      cancelAnimationFrame(flushRafRef.current);
+      flushRafRef.current = null;
+    }
+    const chunks = pendingStreamChunksRef.current;
+    if (chunks.length > 0) {
+      pendingStreamChunksRef.current = [];
+      setStreamPreview((prev) => {
+        let next = prev;
+        for (const c of chunks) {
+          if (c.kind === "text") {
+            next += c.v;
+          } else {
+            next = next ? `${next}\n${c.v}` : c.v;
+          }
+        }
+        return next;
+      });
+    }
+    const think = pendingThinkingRef.current;
+    if (think) {
+      pendingThinkingRef.current = "";
+      setThinkingPreview((prev) => prev + think);
+      if (thinkingStartRef.current !== null && thinkingEndRef.current !== null) {
+        setThinkingDurationMs(Math.max(100, thinkingEndRef.current - thinkingStartRef.current));
+      }
+    }
+    if (pendingToolOutRef.current.size > 0) {
+      const updates = new Map(pendingToolOutRef.current);
+      pendingToolOutRef.current.clear();
+      setActiveToolCalls((prev) =>
+        prev.map((c) => {
+          const extra = updates.get(c.callId);
+          if (!extra) return c;
+          const nextOut = `${c.liveOutput ?? ""}${extra}`;
+          return { ...c, liveOutput: nextOut.slice(-4000) };
+        })
+      );
+    }
   }, []);
 
+  const scheduleFlush = useCallback(() => {
+    if (flushRafRef.current !== null) return;
+    flushRafRef.current = requestAnimationFrame(() => {
+      flushRafRef.current = null;
+      flushStreamBuffers();
+    });
+  }, [flushStreamBuffers]);
+
+  const resetLiveRunState = useCallback(() => {
+    if (flushRafRef.current !== null) {
+      cancelAnimationFrame(flushRafRef.current);
+      flushRafRef.current = null;
+    }
+    pendingStreamChunksRef.current = [];
+    pendingThinkingRef.current = "";
+    pendingToolOutRef.current.clear();
+    setStreamPreview("");
+    setThinkingPreview("");
+    setThinkingDurationMs(undefined);
+    thinkingStartRef.current = null;
+    thinkingEndRef.current = null;
+    setStepStatus("");
+    setActiveToolCalls([]);
+    setCompletedLiveCalls([]);
+    setLiveCheckpointRef(null);
+    setPendingApproval(null);
+    setPendingQuestion(null);
+    setRejectDraft("");
+    setQuestionDraft("");
+  }, []);
+
+  const prevWorkspaceRef = useRef<string>(workspacePath.trim());
+
+  // Sync activeThreadId cleanly whenever the user switches workspaces (still allowing browsing "All" threads)
+  useEffect(() => {
+    const targetWs = workspacePath.trim() || null;
+    const workspaceChanged = prevWorkspaceRef.current !== (targetWs ?? "");
+    prevWorkspaceRef.current = targetWs ?? "";
+
+    setThreads((prev) => {
+      const current = prev.find((t) => t.id === activeThreadId);
+      if (current && !workspaceChanged) return prev;
+      if (current && current.workspacePath === targetWs) return prev;
+      const existingForWs = prev.find((t) => t.workspacePath === targetWs);
+      if (existingForWs) {
+        setActiveThreadId(existingForWs.id);
+        return prev;
+      }
+      const created = createEmptyThread(targetWs);
+      setActiveThreadId(created.id);
+      return [created, ...prev];
+    });
+  }, [activeThreadId, workspacePath]);
+
+  // Persist real threads to localStorage
+  useEffect(() => {
+    saveThreads(threads);
+  }, [threads]);
+
+  // Listen to Tauri real streaming events (subscribe once; read latest refs)
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let active = true;
+    let mounted = true;
     let unlisten: (() => void) | undefined;
-    void listen<{ kind: string; payload?: { text?: string; line?: string } }>(
+    void listen<{ kind: string; payload?: StreamEventPayload }>(
       "riffwave:ai-stream",
       (event) => {
-        if (!active) return;
+        if (!mounted) return;
         const { kind, payload } = event.payload;
-        if (kind === "text_delta" && payload?.text) {
-          setStreamPreview((prev) => prev + payload.text);
-        } else if ((kind === "stdout_line" || kind === "stderr_line") && payload?.line) {
-          setStreamPreview((prev) => (prev ? `${prev}\n${payload.line}` : payload.line ?? ""));
-        } else if (kind === "completed" || kind === "cancelled" || kind === "error") {
-          setStreamPreview("");
+        const liveSid = sendingThreadRef.current ?? activeThreadIdRef.current;
+        if (payload?.session_id && payload.session_id !== liveSid) return;
+        const targetSid = payload?.session_id || liveSid;
+
+        switch (kind) {
+          case "step_progress":
+            if (payload?.step != null && payload?.max_steps != null) {
+              setStepStatus(`步骤 ${payload.step}/${payload.max_steps}${payload.phase ? ` · ${payload.phase}` : ""}`);
+            }
+            break;
+          case "thinking_delta":
+            if (payload?.text) {
+              const now = Date.now();
+              if (thinkingStartRef.current === null) thinkingStartRef.current = now;
+              thinkingEndRef.current = now;
+              pendingThinkingRef.current += payload.text;
+              scheduleFlush();
+            }
+            break;
+          case "text_delta":
+            if (payload?.text) {
+              if (thinkingStartRef.current !== null && thinkingEndRef.current === null) {
+                thinkingEndRef.current = Date.now();
+              }
+              pendingStreamChunksRef.current.push({ kind: "text", v: payload.text });
+              scheduleFlush();
+            }
+            break;
+          case "stdout_line":
+          case "stderr_line":
+            if (payload?.line) {
+              pendingStreamChunksRef.current.push({ kind: "line", v: payload.line });
+              scheduleFlush();
+            }
+            break;
+          case "tool_call_started":
+            if (payload?.call_id && payload?.name) {
+              const isWrite =
+                payload.name === "write" ||
+                payload.name === "edit" ||
+                payload.name === "apply_patch" ||
+                payload.name === "delete_file" ||
+                payload.category === "write";
+              if (isWrite && payload.summary && (payload.summary.includes("/") || payload.summary.includes("\\") || payload.summary.includes("."))) {
+                markAgentEditingRef.current(payload.summary);
+              }
+              setActiveToolCalls((prev) => {
+                if (prev.some((c) => c.callId === payload.call_id)) return prev;
+                return [
+                  ...prev,
+                  {
+                    callId: payload.call_id!,
+                    name: payload.name!,
+                    category: payload.category ?? "tool",
+                    summary: payload.summary ?? "",
+                  },
+                ];
+              });
+            }
+            break;
+          case "tool_output_delta":
+            if (payload?.call_id && payload?.chunk) {
+              const prev = pendingToolOutRef.current.get(payload.call_id) ?? "";
+              pendingToolOutRef.current.set(payload.call_id, (prev + payload.chunk).slice(-4000));
+              scheduleFlush();
+            }
+            break;
+          case "tool_call_completed":
+            flushStreamBuffers();
+            if (payload?.record) {
+              const rec = payload.record;
+              if (rec.diffPreview?.filePath) {
+                clearAgentEditingRef.current(rec.diffPreview.filePath);
+              } else if (rec.summary) {
+                clearAgentEditingRef.current(rec.summary);
+              }
+              setActiveToolCalls((prev) => prev.filter((c) => c.callId !== rec.id));
+              setCompletedLiveCalls((prev) =>
+                prev.some((r) => r.id === rec.id) ? prev : [...prev, rec]
+              );
+            }
+            break;
+          case "approval_required":
+            if (payload?.request_id && payload?.tool_name) {
+              setPendingApproval({
+                requestId: payload.request_id,
+                toolName: payload.tool_name,
+                category: payload.category ?? "tool",
+                summary: payload.summary ?? "",
+                argsPreview: payload.args_preview ?? "",
+                riskLevel: payload.risk_level ?? "medium",
+              });
+            }
+            break;
+          case "user_question":
+            if (payload?.question_id && payload?.question) {
+              setPendingQuestion({
+                questionId: payload.question_id,
+                question: payload.question,
+                options: Array.isArray(payload.options) ? payload.options : [],
+                allowFreeform: payload.allow_freeform ?? true,
+              });
+            }
+            break;
+          case "todo_updated":
+            if (Array.isArray(payload?.todos)) {
+              const nextTodos = payload.todos;
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.id === targetSid ? { ...t, todos: nextTodos, updatedAt: new Date().toISOString() } : t
+                )
+              );
+            }
+            break;
+          case "checkpoint_created":
+            if (payload?.ref_name) {
+              setLiveCheckpointRef(payload.ref_name);
+              void refreshCheckpointsRef.current();
+            }
+            break;
+          case "external_session_bound":
+            if (payload?.external_session_id) {
+              const extId = payload.external_session_id;
+              setThreads((prev) =>
+                prev.map((t) => (t.id === targetSid ? { ...t, externalSessionId: extId } : t))
+              );
+            }
+            break;
+          case "acp_config_updated":
+            if (payload?.agent_id && payload?.options && !Array.isArray(payload.options)) {
+              updateAcpOptionsCacheRef.current(payload.agent_id, payload.options);
+            }
+            break;
+          case "compacted":
+            notifyRef.current("info", "会话历史已压缩");
+            break;
+          case "completed":
+          case "cancelled":
+          case "error":
+            flushStreamBuffers();
+            clearAgentEditingRef.current();
+            setPendingApproval(null);
+            setPendingQuestion(null);
+            break;
+          default:
+            break;
         }
       }
     ).then((fn) => {
       unlisten = fn;
     });
     return () => {
-      active = false;
+      mounted = false;
       unlisten?.();
+      if (flushRafRef.current !== null) {
+        cancelAnimationFrame(flushRafRef.current);
+        flushRafRef.current = null;
+      }
     };
+  }, [flushStreamBuffers, scheduleFlush]);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? threads[0],
+    [activeThreadId, threads]
+  );
+
+  // Live generation state is strictly scoped to the thread that is actually running
+  const sending = sendingThreadId !== null && sendingThreadId === activeThread?.id;
+
+  const readyProviders = useMemo(
+    () =>
+      providers.filter(
+        (p) => p.enabled && (p.hasApiKey || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(p.baseUrl))
+      ),
+    [providers]
+  );
+
+  const effectiveProvider = useMemo(() => {
+    if (activeThread?.providerId) {
+      const found = providers.find((p) => p.id === activeThread.providerId && p.enabled);
+      if (found) return found;
+    }
+    return readyProviders[0] ?? providers[0];
+  }, [activeThread?.providerId, providers, readyProviders]);
+
+  const effectiveModel = activeThread?.model || effectiveProvider?.defaultModel || "";
+  const activeEngineId =
+    activeThread?.engineId ??
+    (activeThread?.cliId === "direct" ? "native_agent" : activeThread?.cliId) ??
+    "native_agent";
+
+  const updateActiveThread = useCallback(
+    (updater: (t: AiSessionThread) => AiSessionThread) => {
+      if (!activeThread) return;
+      setThreads((prev) =>
+        prev.map((t) => (t.id === activeThread.id ? updater({ ...t, updatedAt: new Date().toISOString() }) : t))
+      );
+    },
+    [activeThread]
+  );
+
+  // Allow Model & Routing Hub's CLI subscription pool to activate an engine directly
+  useEffect(() => {
+    const onSelectEngine = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ engineId?: string; name?: string }>).detail;
+      const engineId = detail?.engineId?.trim();
+      if (!engineId) return;
+      updateActiveThread((t) => ({
+        ...t,
+        engineId,
+        cliId: engineId,
+      }));
+      notify("success", `已切换为「${detail.name || engineId}」官方订阅引擎`);
+    };
+    window.addEventListener("riffwave:select-ai-engine", onSelectEngine);
+    return () => window.removeEventListener("riffwave:select-ai-engine", onSelectEngine);
+  }, [notify, updateActiveThread]);
+
+  const handleCreateThread = useCallback(() => {
+    const fresh = createEmptyThread(workspacePath || null, {
+      providerId: effectiveProvider?.id,
+      model: effectiveModel || undefined,
+      engineId: activeEngineId,
+      cliId: activeEngineId,
+      permissionMode: activeThread?.permissionMode ?? "workspace_write",
+      routeViaGateway: activeThread?.routeViaGateway ?? false,
+      useWorktree: hasWorkspace,
+    });
+    setThreads((prev) => [fresh, ...prev]);
+    setActiveThreadId(fresh.id);
+    setPrompt("");
+    setAttachments([]);
+    resetLiveRunState();
+  }, [
+    activeEngineId,
+    activeThread?.permissionMode,
+    activeThread?.routeViaGateway,
+    effectiveModel,
+    effectiveProvider?.id,
+    hasWorkspace,
+    resetLiveRunState,
+    workspacePath,
+  ]);
+
+  // Persist per-thread draft text
+  useEffect(() => {
+    if (activeThreadId) saveDraft(activeThreadId, prompt);
+  }, [activeThreadId, prompt]);
+
+  // Listen for Omnibar thread selection events
+  useEffect(() => {
+    const onSelect = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ threadId?: string }>).detail;
+      if (detail?.threadId) {
+        setActiveThreadId(detail.threadId);
+        setPrompt(loadDrafts()[detail.threadId] ?? "");
+      }
+    };
+    window.addEventListener("riffwave:select-thread", onSelect);
+    return () => window.removeEventListener("riffwave:select-thread", onSelect);
   }, []);
 
+  // Persist inspector width
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, streamPreview]);
+    saveInspectorWidth(inspectorWidth);
+  }, [inspectorWidth]);
 
-  const handleToggleGateway = async () => {
-    const nextState = !(gatewayStatus?.running ?? false);
-    await riffwaveApi.toggleGateway(nextState, gatewayStatus?.port ?? 17425);
-    await refreshGatewayStatus();
-    notify(
-      nextState ? "success" : "warn",
-      nextState ? "本地 AI 多协议网关已启动" : "本地 AI 网关已停止",
-      `127.0.0.1:${gatewayStatus?.port ?? 17425}`
-    );
-  };
-
-  const handleSaveProvider = async () => {
-    if (!newProvName.trim() || !newProvBaseUrl.trim()) return;
-    const updated = await riffwaveApi.upsertProvider({
-      name: newProvName.trim(),
-      protocol: newProvProtocol,
-      baseUrl: newProvBaseUrl.trim(),
-      apiKey: newProvKey.trim() || undefined,
-      defaultModel: newProvModel.trim() || "gpt-4.1",
-      priority: providers.length + 1,
-      enabled: true,
-    });
-    setProviders(updated);
-    setAddingProvider(false);
-    setNewProvName("");
-    setNewProvKey("");
-    notify("success", "已添加模型路由提供商", newProvName.trim());
-  };
-
-  const handleSend = async (customPrompt?: string) => {
-    const text = (customPrompt ?? prompt).trim();
-    if (!text || sending) return;
-
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: text,
-      timestamp: new Date().toLocaleTimeString(),
-      diagnosticId: activeDiagnostic?.id,
+  // Ctrl+N for instant New Thread inside AI Studio
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handleCreateThread();
+      }
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleCreateThread]);
 
-    setMessages((prev) => [...prev, userMsg]);
-    setPrompt("");
-    setSending(true);
+  const sendPromptInternal = useCallback(
+    async (textToSend: string, priorMessages: ChatMessage[], chips: AttachedContextChip[]) => {
+      if (!activeThread || !textToSend.trim()) return;
+      if (sendingThreadId) {
+        if (sendingThreadId !== activeThread.id) {
+          notify("warn", "另一个会话正在生成中", "请等待其完成或先切回该会话点击停止。");
+        }
+        return;
+      }
+      const runThreadId = activeThread.id;
 
-    try {
-      const res = await riffwaveApi.sendAiPrompt({
-        workspacePath,
-        prompt: text,
-        providerId: selectedProviderId || undefined,
-        cliId: selectedCliId === "direct" ? undefined : selectedCliId,
-        useWorktree,
-        diagnostic: activeDiagnostic,
-      });
-
-      const assistantMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
-        role: "assistant",
-        content: res.reply,
-        timestamp: new Date().toLocaleTimeString(),
-        providerName: res.providerName,
-        model: res.model,
-        cliTarget:
-          selectedCliId === "direct"
-            ? useWorktree
-              ? "Direct SSE · Worktree"
-              : "Direct SSE"
-            : `${clis.find((c) => c.id === selectedCliId)?.name ?? selectedCliId}${useWorktree ? " · Worktree" : ""}`,
-        latencyMs: res.latencyMs,
-        tokensUsed: res.tokensUsed,
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: "user",
+        content: textToSend.trim(),
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+        diagnosticId: activeDiagnostic?.id,
+        attachments: chips.length > 0 ? chips : undefined,
       };
-      setMessages((prev) => [...prev, assistantMsg]);
-      if (activeDiagnostic) clearActiveDiagnostic();
+
+      const nextMessages = [...priorMessages, userMsg];
+      const nextTitle =
+        priorMessages.length === 0 || activeThread.title === "新会话"
+          ? deriveThreadTitle(textToSend)
+          : activeThread.title;
+
+      updateActiveThread((t) => ({
+        ...t,
+        title: nextTitle,
+        messages: nextMessages,
+      }));
+      setPrompt("");
+      setAttachments([]);
+      setSendingThreadId(runThreadId);
+      resetLiveRunState();
+
+      // Assemble prompt with attached file contexts
+      const contextPrefix = chips
+        .filter((c) => c.content)
+        .map((c) => `[引用文件 ${c.path || c.label}]\n\`\`\`\n${c.content}\n\`\`\``)
+        .join("\n\n");
+      const fullUserPrompt = contextPrefix ? `${contextPrefix}\n\n${textToSend.trim()}` : textToSend.trim();
+
+      const history = priorMessages
+        .filter((m) => !m.error && (m.role === "user" || m.role === "assistant"))
+        .slice(-14)
+        .map((m) => ({ role: m.role, content: m.content }));
+
+      const useWt = hasWorkspace && activeThread.useWorktree;
+
+      // Resolve the REAL execution target label so errors/replies never show a misleading provider
+      const isAcpEngine =
+        activeEngineId.startsWith("acp:") || acpAgents.some((a) => a.id === activeEngineId);
+      const isNativeOrDirect = ["native_agent", "direct", "direct_chat"].includes(activeEngineId);
+      const baseTarget =
+        activeEngineId === "native_agent"
+          ? "RiffWave Agent"
+          : activeEngineId === "direct" || activeEngineId === "direct_chat"
+            ? "Direct API"
+            : acpAgents.find((a) => a.id === activeEngineId)?.name ??
+              clis.find((c) => c.id === activeEngineId)?.name ??
+              activeEngineId;
+      const errorProviderName = isNativeOrDirect
+        ? effectiveProvider?.name || "RiffWave"
+        : baseTarget;
+      const errorModelLabel = isNativeOrDirect
+        ? effectiveModel || undefined
+        : isAcpEngine
+          ? activeThread.acpModel || acpOptionsMap[activeEngineId]?.models?.current || undefined
+          : effectiveModel || undefined;
+
+      try {
+        const res = await riffwaveApi.sendAiPrompt({
+          workspacePath: hasWorkspace ? workspacePath : "",
+          prompt: fullUserPrompt,
+          sessionId: activeThread.id,
+          history,
+          providerId: effectiveProvider?.id,
+          model: effectiveModel || undefined,
+          engineId: activeEngineId,
+          cliId: activeEngineId,
+          useWorktree: useWt,
+          systemPrompt: activeThread.systemPrompt || undefined,
+          temperature: activeThread.temperature,
+          maxTokens: activeThread.maxTokens,
+          permissionMode: activeThread.permissionMode ?? "workspace_write",
+          planMode: Boolean(activeThread.planMode),
+          autoCheckpoint: activeThread.autoCheckpoint ?? true,
+          routeViaGateway: Boolean(activeThread.routeViaGateway),
+          externalSessionId: activeThread.externalSessionId,
+          acpModel: activeThread.acpModel,
+          acpEffort: activeThread.acpEffort,
+          acpMode: activeThread.acpMode,
+          diagnostic: activeDiagnostic,
+        });
+
+        const assistantMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: res.reply,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+          providerName: res.providerName,
+          model: res.model,
+          cliTarget: useWt ? `${baseTarget} · Worktree` : baseTarget,
+          latencyMs: res.latencyMs,
+          tokensUsed: res.tokensUsed,
+          thinking: res.thinking ?? undefined,
+          thinkingDurationMs:
+            thinkingStartRef.current !== null
+              ? Math.max(100, (thinkingEndRef.current ?? Date.now()) - thinkingStartRef.current)
+              : undefined,
+          toolCalls: res.toolCalls && res.toolCalls.length > 0 ? res.toolCalls : undefined,
+          checkpointRef: res.checkpointRef ?? undefined,
+          stepsUsed: res.stepsUsed,
+        };
+
+        updateActiveThread((t) => ({
+          ...t,
+          messages: [...nextMessages, assistantMsg],
+          todos: res.todos && res.todos.length > 0 ? res.todos : t.todos,
+          externalSessionId: res.externalSessionId ?? t.externalSessionId,
+        }));
+
+        if (activeDiagnostic) clearActiveDiagnostic();
+        void refreshGatewayStatus();
+        if (hasWorkspace) {
+          void refreshGitStatus();
+          void refreshCheckpoints();
+        }
+      } catch (err) {
+        const errText = err instanceof Error ? err.message : String(err);
+        if (errText.includes("已停止生成")) {
+          // User-initiated cancel: keep the prompt in history without an alarming red error bubble.
+          updateActiveThread((t) => ({ ...t, messages: nextMessages }));
+        } else {
+          const errorMsg: ChatMessage = {
+            id: `e-${Date.now()}`,
+            role: "assistant",
+            content: errText,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+            providerName: errorProviderName,
+            model: errorModelLabel,
+            cliTarget: useWt ? `${baseTarget} · Worktree` : undefined,
+            error: true,
+          };
+          updateActiveThread((t) => ({
+            ...t,
+            messages: [...nextMessages, errorMsg],
+          }));
+        }
+      } finally {
+        setSendingThreadId((cur) => (cur === runThreadId ? null : cur));
+        resetLiveRunState();
+      }
+    },
+    [
+      acpAgents,
+      acpOptionsMap,
+      activeDiagnostic,
+      activeEngineId,
+      activeThread,
+      clearActiveDiagnostic,
+      clis,
+      effectiveModel,
+      effectiveProvider?.id,
+      effectiveProvider?.name,
+      hasWorkspace,
+      notify,
+      refreshCheckpoints,
+      refreshGatewayStatus,
+      refreshGitStatus,
+      resetLiveRunState,
+      sendingThreadId,
+      updateActiveThread,
+      workspacePath,
+    ]
+  );
+
+  const handleStop = async () => {
+    if (!activeThread) return;
+    await riffwaveApi.cancelAiSession(activeThread.id).catch(() => false);
+    resetLiveRunState();
+    notify("info", "已停止生成");
+  };
+
+  const handleResolveApproval = useCallback(async (
+    decision: "allow_once" | "allow_session" | "reject",
+    reason?: string
+  ) => {
+    if (!pendingApproval) return;
+    const reqId = pendingApproval.requestId;
+    setPendingApproval(null);
+    await riffwaveApi.resolveApproval(reqId, decision, reason).catch(() => false);
+  }, [pendingApproval]);
+
+  // Approval card keyboard shortcuts (Y: allow once, A: allow session, N: reject)
+  useEffect(() => {
+    if (!pendingApproval) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "y") {
+        e.preventDefault();
+        void handleResolveApproval("allow_once");
+      } else if (k === "a") {
+        e.preventDefault();
+        void handleResolveApproval("allow_session");
+      } else if (k === "n") {
+        e.preventDefault();
+        void handleResolveApproval("reject", rejectDraft.trim() || undefined);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleResolveApproval, pendingApproval, rejectDraft]);
+
+  const handleAnswerQuestion = useCallback(async (answer: string) => {
+    if (!pendingQuestion) return;
+    const qId = pendingQuestion.questionId;
+    setPendingQuestion(null);
+    await riffwaveApi.answerQuestion(qId, answer).catch(() => false);
+  }, [pendingQuestion]);
+
+  const handleCompactThread = async () => {
+    if (!activeThread || sending) return;
+    try {
+      const summary = await riffwaveApi.compactSession(
+        activeThread.id,
+        effectiveProvider?.id,
+        effectiveModel || undefined
+      );
+      const noticeMsg: ChatMessage = {
+        id: `sys-${Date.now()}`,
+        role: "system",
+        content: summary ? `历史上下文已压缩：\n${summary}` : "历史上下文已压缩。",
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      };
+      updateActiveThread((t) => ({
+        ...t,
+        messages: [...t.messages, noticeMsg],
+      }));
+      notify("success", "已完成上下文压缩");
     } catch (err) {
-      notify("error", "AI 调用失败", String(err));
-    } finally {
-      setSending(false);
+      notify("error", "压缩上下文失败", err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleCopyCode = (code: string) => {
-    void navigator.clipboard?.writeText(code);
-    notify("info", "代码片段已复制");
+  const handleRegenerate = useCallback((assistantMsgId: string) => {
+    if (!activeThread || sending) return;
+    const idx = activeThread.messages.findIndex((m) => m.id === assistantMsgId);
+    if (idx <= 0) return;
+    // Find nearest preceding user message
+    let userIdx = idx - 1;
+    while (userIdx >= 0 && activeThread.messages[userIdx].role !== "user") userIdx--;
+    if (userIdx < 0) return;
+    const targetUser = activeThread.messages[userIdx];
+    const prior = activeThread.messages.slice(0, userIdx);
+    void sendPromptInternal(targetUser.content, prior, targetUser.attachments ?? []);
+  }, [activeThread, sendPromptInternal, sending]);
+
+  const handleEditMessage = useCallback((userMsgId: string) => {
+    if (!activeThread || sending) return;
+    const idx = activeThread.messages.findIndex((m) => m.id === userMsgId);
+    if (idx < 0) return;
+    const target = activeThread.messages[idx];
+    setPrompt(target.content);
+    setAttachments(target.attachments ?? []);
+    updateActiveThread((t) => ({
+      ...t,
+      messages: t.messages.slice(0, idx),
+    }));
+  }, [activeThread, sending, updateActiveThread]);
+
+  const handleDeleteMessage = useCallback((msgId: string) => {
+    updateActiveThread((t) => ({
+      ...t,
+      messages: t.messages.filter((m) => m.id !== msgId),
+    }));
+  }, [updateActiveThread]);
+
+  const handleFeedResolveApproval = useCallback(
+    (decision: "allow_once" | "allow_session" | "reject", reason?: string) => {
+      void handleResolveApproval(decision, reason);
+    },
+    [handleResolveApproval]
+  );
+
+  const handleFeedAnswerQuestion = useCallback(
+    (answer: string) => {
+      void handleAnswerQuestion(answer);
+    },
+    [handleAnswerQuestion]
+  );
+
+  const handleSendQuickPrompt = useCallback(
+    (text: string) => {
+      if (!activeThread) return;
+      if (text.endsWith("：") || text.endsWith("\n")) {
+        setPrompt(text);
+      } else {
+        void sendPromptInternal(text, activeThread.messages, attachments);
+      }
+    },
+    [activeThread, attachments, sendPromptInternal]
+  );
+
+  const handleDeleteThread = useCallback(
+    (id: string) => {
+      const idx = threads.findIndex((t) => t.id === id);
+      const target = idx >= 0 ? threads[idx] : undefined;
+      if (!target) return;
+
+      if (sendingThreadRef.current === id) {
+        void riffwaveApi.cancelAiSession(id).catch(() => false);
+      }
+      void riffwaveApi.closeAcpSession(id).catch(() => false);
+
+      setThreads((prev) => {
+        const remaining = prev.filter((t) => t.id !== id);
+        if (remaining.length === 0) {
+          const fresh = createEmptyThread(workspacePath || null);
+          setActiveThreadId(fresh.id);
+          return [fresh];
+        }
+        if (id === activeThreadId) {
+          setActiveThreadId(remaining[0].id);
+        }
+        return remaining;
+      });
+
+      notify("info", `已删除会话「${target.title}」`, undefined, {
+        durationMs: 5200,
+        action: {
+          label: "撤销",
+          run: () => {
+            setThreads((prev) => {
+              if (prev.some((t) => t.id === target.id)) return prev;
+              const next = [...prev];
+              next.splice(Math.min(idx, next.length), 0, target);
+              return next;
+            });
+            setActiveThreadId(target.id);
+          },
+        },
+      });
+    },
+    [activeThreadId, notify, threads, workspacePath]
+  );
+
+  const handleEditLastUserMessage = useCallback(() => {
+    if (!activeThread || sending) return;
+    for (let i = activeThread.messages.length - 1; i >= 0; i--) {
+      if (activeThread.messages[i].role === "user") {
+        handleEditMessage(activeThread.messages[i].id);
+        return;
+      }
+    }
+  }, [activeThread, handleEditMessage, sending]);
+
+  const handleStageDragEnter = (e: React.DragEvent) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOverStage(true);
   };
 
-  const protocolLabel: Record<ProviderProtocol, string> = {
-    anthropic_messages: "Anthropic",
-    openai_chat: "OpenAI Chat",
-    openai_responses: "Responses",
-    gemini_generate: "Gemini",
+  const handleStageDragLeave = (e: React.DragEvent) => {
+    if (!e.dataTransfer?.types?.includes("Files")) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragOverStage(false);
   };
+
+  const handleStageDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDragOverStage(false);
+    const files = Array.from(e.dataTransfer.files).slice(0, 6);
+    for (const file of files) {
+      if (file.size > 200 * 1024) {
+        notify("warn", `文件过大，已跳过：${file.name}`, "单文件上限 200 KB");
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const content = typeof reader.result === "string" ? reader.result : "";
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: `drop-${file.name}-${Date.now()}`,
+            kind: "file",
+            label: file.name,
+            content,
+          },
+        ]);
+      };
+      reader.readAsText(file);
+    }
+  };
+
+  if (!activeThread) return null;
+
+  const isFreshEmpty =
+    activeThread.messages.length === 0 && !sending && !activeDiagnostic;
+  const projectName = hasWorkspace
+    ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
+    : null;
+  const starters = hasWorkspace
+    ? [
+        { title: "梳理项目结构与入口", prompt: "请用清晰简洁的中文介绍当前项目的目录结构、核心入口以及数据流向。" },
+        { title: "排查并修复一个报错", prompt: "我遇到了一个报错，请帮我分析原因并给出一步步的修复方案：" },
+        { title: "审查当前工作区改动", prompt: "请结合当前工作区代码，审查最近的改动并指出潜在的并发安全或错误处理问题。" },
+        { title: "设计新功能并补测试", prompt: "我想在当前项目里新增一个功能，请先给出简洁实现方案和需要修改的文件列表：" },
+      ]
+    : [
+        { title: "架构选型与方案评审", prompt: "请帮我做一次架构方案评审，对比不同实现路径的优缺点并给出推荐落地步骤：" },
+        { title: "编写或重构代码片段", prompt: "请帮我编写一段生产级、带清晰错误处理的示例代码：" },
+        { title: "解析报错堆栈定位根因", prompt: "以下是一段报错日志，请分析最可能的根因并给出排查顺序与修复代码：\n\n" },
+        { title: "设计 API 契约与类型", prompt: "请帮我设计一套清晰可扩展的 API 契约与类型定义：" },
+      ];
+
+  const changedCount = gitStatus?.files.length ?? 0;
+
+  const composerElement = (centered: boolean) => (
+    <CommandComposer
+      centered={centered}
+      prompt={prompt}
+      onPromptChange={setPrompt}
+      sending={sending}
+      onSend={() => void sendPromptInternal(prompt, activeThread.messages, attachments)}
+      onStop={() => void handleStop()}
+      onClearThread={() => {
+        void riffwaveApi.closeAcpSession(activeThread.id).catch(() => false);
+        saveDraft(activeThread.id, "");
+        updateActiveThread((t) => ({
+          ...t,
+          messages: [],
+          todos: [],
+          externalSessionId: undefined,
+          title: "新会话",
+        }));
+      }}
+      onCompactThread={() => void handleCompactThread()}
+      onEditLastUserMessage={handleEditLastUserMessage}
+      selectedProviderId={effectiveProvider?.id ?? ""}
+      selectedModel={effectiveModel}
+      onSelectProviderModel={(providerId, model) =>
+        updateActiveThread((t) => ({ ...t, providerId, model }))
+      }
+      selectedCliId={activeEngineId}
+      onSelectCli={(cliId) => {
+        updateActiveThread((t) => ({
+          ...t,
+          engineId: cliId,
+          cliId,
+          externalSessionId: t.engineId === cliId ? t.externalSessionId : undefined,
+          acpModel: t.engineId === cliId ? t.acpModel : undefined,
+          acpEffort: t.engineId === cliId ? t.acpEffort : undefined,
+          acpMode: t.engineId === cliId ? t.acpMode : undefined,
+        }));
+        const targetAcp = acpAgents.find((a) => a.id === cliId);
+        if (targetAcp?.installed && !acpOptionsMap[cliId]) {
+          void probeAcpAgent(cliId);
+        }
+      }}
+      acpModel={activeThread.acpModel}
+      acpEffort={activeThread.acpEffort}
+      acpMode={activeThread.acpMode}
+      acpSessionLive={Boolean(activeThread.externalSessionId)}
+      onChangeAcpModel={(val) => {
+        updateActiveThread((t) => ({ ...t, acpModel: val }));
+        const configId = acpOptionsMap[activeEngineId]?.models?.configId;
+        if (configId && activeThread.externalSessionId) {
+          void riffwaveApi
+            .setAcpConfigOption(activeThread.id, configId, val)
+            .then((opts) => {
+              if (opts) updateAcpOptionsCache(activeEngineId, opts);
+            })
+            .catch(() => undefined);
+        }
+      }}
+      onChangeAcpEffort={(val) => {
+        updateActiveThread((t) => ({ ...t, acpEffort: val }));
+        const configId = acpOptionsMap[activeEngineId]?.currentEffort?.configId;
+        if (configId && activeThread.externalSessionId) {
+          void riffwaveApi
+            .setAcpConfigOption(activeThread.id, configId, val)
+            .then((opts) => {
+              if (opts) updateAcpOptionsCache(activeEngineId, opts);
+            })
+            .catch(() => undefined);
+        }
+      }}
+      onChangeAcpMode={(val) => {
+        updateActiveThread((t) => ({ ...t, acpMode: val }));
+        const configId = acpOptionsMap[activeEngineId]?.modes?.configId;
+        if (configId && activeThread.externalSessionId) {
+          void riffwaveApi
+            .setAcpConfigOption(activeThread.id, configId, val)
+            .then((opts) => {
+              if (opts) updateAcpOptionsCache(activeEngineId, opts);
+            })
+            .catch((err) => {
+              notify("warn", "切换 CLI 模式失败", err instanceof Error ? err.message : String(err));
+            });
+        }
+      }}
+      permissionMode={activeThread.permissionMode ?? "workspace_write"}
+      onChangePermissionMode={(permissionMode) =>
+        updateActiveThread((t) => ({ ...t, permissionMode }))
+      }
+      planMode={Boolean(activeThread.planMode)}
+      onTogglePlanMode={(planMode) => updateActiveThread((t) => ({ ...t, planMode }))}
+      routeViaGateway={Boolean(activeThread.routeViaGateway)}
+      onToggleRouteViaGateway={(routeViaGateway) =>
+        updateActiveThread((t) => ({ ...t, routeViaGateway }))
+      }
+      todos={activeThread.todos ?? []}
+      useWorktree={activeThread.useWorktree}
+      onToggleWorktree={(val) => updateActiveThread((t) => ({ ...t, useWorktree: val }))}
+      systemPrompt={activeThread.systemPrompt ?? ""}
+      temperature={activeThread.temperature}
+      maxTokens={activeThread.maxTokens}
+      onUpdateParams={(next) => updateActiveThread((t) => ({ ...t, ...next }))}
+      attachments={attachments}
+      onAddAttachment={(chip) => setAttachments((prev) => [...prev, chip])}
+      onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((c) => c.id !== id))}
+    />
+  );
 
   return (
-    <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* LEFT PANEL: Harness Gateway + Provider Routing Table + Local CLIs */}
+    <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+      {/* LEFT COLLAPSIBLE THREADS SIDEBAR (Ctrl+B) */}
+      <Presence present={sidebarOpen} className="flex min-h-0 shrink-0 rw-presence-drawer-left" timeoutMs={200}>
+        <ThreadSidebar
+          threads={threads}
+          activeThreadId={activeThread.id}
+          runningThreadId={sendingThreadId}
+          onSelectThread={(id) => {
+            setActiveThreadId(id);
+            setPrompt(loadDrafts()[id] ?? "");
+            if (sendingThreadRef.current === null) resetLiveRunState();
+          }}
+          onCreateThread={handleCreateThread}
+          onRenameThread={(id, title) =>
+            setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)))
+          }
+          onTogglePinThread={(id) =>
+            setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)))
+          }
+          onDeleteThread={handleDeleteThread}
+        />
+      </Presence>
+
+      {/* CENTER CONVERSATION STAGE */}
       <section
-        className="w-[300px] shrink-0 border-r flex flex-col min-h-0"
-        style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+        className="relative flex-1 flex flex-col min-w-0 min-h-0"
+        style={{ backgroundColor: "var(--bg-canvas)" }}
+        onDragEnter={handleStageDragEnter}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+        }}
+        onDragLeave={handleStageDragLeave}
+        onDrop={handleStageDrop}
       >
-        {/* Local Multi-Protocol Gateway Status Card */}
-        <div className="p-3 border-b space-y-2.5" style={{ borderColor: "var(--border-subtle)" }}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <Activity className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-              <span className="text-[12px] font-semibold">本地多协议路由网关</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleToggleGateway()}
-              className={`rw-btn text-[11px] py-0.5 px-2 ${gatewayStatus?.running ? "rw-btn-teal" : ""}`}
-            >
-              {gatewayStatus?.running ? (
-                <>
-                  <Square className="w-2.5 h-2.5 fill-current" /> 运行中
-                </>
-              ) : (
-                <>
-                  <Play className="w-2.5 h-2.5 fill-current" /> 启动
-                </>
-              )}
-            </button>
-          </div>
-
+        {/* Drag & Drop File Overlay */}
+        {dragOverStage && (
           <div
-            className="rounded-lg p-2.5 border space-y-1.5 text-[11px] font-mono-code"
-            style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-muted)]">监听端点</span>
-              <span className="text-[var(--accent-cyan)]">
-                {gatewayStatus?.endpointUrl ?? "http://127.0.0.1:17425"}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[var(--text-muted)]">协议互转</span>
-              <span className="text-[var(--text-secondary)]">Anthropic ↔ OpenAI</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5 pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <div className="text-[10px] text-[var(--text-muted)]">请求数</div>
-                <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                  {gatewayStatus?.requestsServed ?? 0}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[var(--text-muted)]">平均延迟</div>
-                <div className="text-[12px] font-semibold text-[var(--accent-teal)]">
-                  {gatewayStatus?.avgLatencyMs ?? 0}ms
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[var(--text-muted)]">故障切换</div>
-                <div className="text-[12px] font-semibold text-[var(--accent-orange)]">
-                  {gatewayStatus?.failoverEvents ?? 0} 次
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Provider Routing Table */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                模型提供商路由表
-              </span>
-              <button
-                type="button"
-                onClick={() => setAddingProvider((v) => !v)}
-                className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-[11px] text-[var(--accent-cyan)]"
-              >
-                <Plus className="w-3 h-3" /> 新增
-              </button>
-            </div>
-
-            {addingProvider && (
-              <div
-                className="rounded-lg p-2.5 border space-y-2"
-                style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--accent-cyan)" }}
-              >
-                <input
-                  type="text"
-                  placeholder="名称（如 OpenRouter）"
-                  value={newProvName}
-                  onChange={(e) => setNewProvName(e.target.value)}
-                  className="rw-input w-full"
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <select
-                    value={newProvProtocol}
-                    onChange={(e) => setNewProvProtocol(e.target.value as ProviderProtocol)}
-                    className="rw-input"
-                  >
-                    <option value="openai_chat">OpenAI Chat</option>
-                    <option value="openai_responses">OpenAI Responses</option>
-                    <option value="anthropic_messages">Anthropic</option>
-                    <option value="gemini_generate">Gemini</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="默认模型"
-                    value={newProvModel}
-                    onChange={(e) => setNewProvModel(e.target.value)}
-                    className="rw-input font-mono-code"
-                  />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Base URL"
-                  value={newProvBaseUrl}
-                  onChange={(e) => setNewProvBaseUrl(e.target.value)}
-                  className="rw-input w-full font-mono-code text-[11px]"
-                />
-                <input
-                  type="password"
-                  placeholder="API Key（本地脱敏存储）"
-                  value={newProvKey}
-                  onChange={(e) => setNewProvKey(e.target.value)}
-                  className="rw-input w-full font-mono-code text-[11px]"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <button type="button" onClick={() => setAddingProvider(false)} className="rw-btn text-[11px] py-1">
-                    取消
-                  </button>
-                  <button type="button" onClick={() => void handleSaveProvider()} className="rw-btn rw-btn-primary text-[11px] py-1">
-                    保存路由
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              {providers.map((p) => {
-                const isSelected = selectedProviderId === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setSelectedProviderId(p.id)}
-                    className="w-full text-left rounded-lg px-2.5 py-2 border transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: isSelected ? "var(--bg-selected)" : "var(--bg-inset)",
-                      borderColor: isSelected ? "var(--accent-orange)" : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: p.enabled && p.hasApiKey ? "var(--status-ok)" : "var(--text-faint)",
-                          }}
-                        />
-                        <span className="text-[12px] font-medium truncate text-[var(--text-primary)]">
-                          {p.name}
-                        </span>
-                      </div>
-                      <span
-                        className="rw-badge font-mono-code text-[10px]"
-                        style={{ backgroundColor: "var(--bg-hover)", color: "var(--accent-cyan)" }}
-                      >
-                        P{p.priority} · {protocolLabel[p.protocol]}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] font-mono-code text-[var(--text-muted)]">
-                      <span className="truncate">{p.defaultModel}</span>
-                      {p.avgLatencyMs > 0 && <span>{p.avgLatencyMs}ms</span>}
-                    </div>
-                    <div className="mt-1 flex items-center gap-1 text-[10.5px] font-mono-code text-[var(--text-faint)]">
-                      <KeyRound className="w-2.5 h-2.5" />
-                      <span>{p.apiKeyMasked}</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Detected Local Coding CLIs */}
-          <div className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                本机编码 CLI 自动发现
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  const found = await riffwaveApi.detectLocalClis();
-                  setClis(found);
-                  notify("info", "已重新扫描本机编码 CLI");
-                }}
-                className="rw-btn rw-btn-ghost p-1"
-                title="重新检测本机 CLI"
-              >
-                <RefreshCw className="w-3 h-3" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {clis.map((cli) => {
-                const active = selectedCliId === cli.id;
-                return (
-                  <button
-                    key={cli.id}
-                    type="button"
-                    onClick={() => cli.installed && setSelectedCliId(active ? "direct" : cli.id)}
-                    className="w-full text-left rounded-lg px-2.5 py-2 border flex items-center justify-between transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: active ? "var(--accent-cyan-soft)" : "var(--bg-inset)",
-                      borderColor: active ? "var(--accent-cyan)" : "var(--border-subtle)",
-                      opacity: cli.installed ? 1 : 0.6,
-                    }}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Terminal className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[12px] font-medium truncate">{cli.name}</div>
-                        <div className="text-[10.5px] font-mono-code text-[var(--text-muted)] truncate">
-                          {cli.installed ? `v${cli.version} · ${cli.command}` : "未安装"}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className="rw-badge text-[10px]"
-                      style={
-                        cli.installed
-                          ? { backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }
-                          : { backgroundColor: "var(--bg-hover)", color: "var(--text-muted)" }
-                      }
-                    >
-                      {active ? "已接管" : cli.installed ? "就绪" : "缺失"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Git Worktree Isolation Toggle */}
-            <label
-              className="flex items-center justify-between rounded-lg p-2.5 border cursor-pointer"
-              style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-            >
-              <div className="flex items-center gap-2">
-                <GitFork className="w-3.5 h-3.5 text-[var(--accent-orange)]" />
-                <div>
-                  <div className="text-[12px] font-medium">Git Worktree 隔离运行</div>
-                  <div className="text-[10.5px] text-[var(--text-muted)]">独立工作树防污染主分支</div>
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={useWorktree}
-                onChange={(e) => setUseWorktree(e.target.checked)}
-                className="accent-[var(--accent-orange)] w-3.5 h-3.5 cursor-pointer"
-              />
-            </label>
-          </div>
-        </div>
-      </section>
-
-      {/* CENTER PANEL: Streaming AI Chat & Diagnostic Context Handoff */}
-      <section className="flex-1 flex flex-col min-w-0 min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
-        {/* Chat Sub-Header */}
-        <div
-          className="h-10 px-4 border-b flex items-center justify-between shrink-0"
-          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-2">
-            <Bot className="w-4 h-4 text-[var(--accent-orange)]" />
-            <span className="text-[12.5px] font-semibold">AI Studio 会话</span>
-            <span
-              className="rw-badge font-mono-code"
-              style={{ backgroundColor: "var(--accent-cyan-soft)", color: "var(--accent-cyan)" }}
-            >
-              {selectedCliId === "direct"
-                ? `直连 ${providers.find((p) => p.id === selectedProviderId)?.defaultModel ?? "Claude"}`
-                : `CLI: ${clis.find((c) => c.id === selectedCliId)?.name ?? selectedCliId}`}
-            </span>
-            {useWorktree && (
-              <span
-                className="rw-badge font-mono-code"
-                style={{ backgroundColor: "var(--accent-orange-soft)", color: "var(--accent-orange)" }}
-              >
-                wt/ai-harness
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {mode === "vibe" && (
-              <span className="text-[11px] text-[var(--accent-teal)] flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> 修改前自动护航存档
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Diagnostic Context Handoff Banner (Cross-Workspace Closed Loop!) */}
-        {activeDiagnostic && (
-          <div
-            className="mx-4 mt-3 rounded-xl border p-3 space-y-2 shrink-0"
+            className="absolute inset-3 z-50 rounded-[var(--radius-lg)] border-2 border-dashed flex flex-col items-center justify-center gap-2 pointer-events-none rw-popover"
             style={{
-              backgroundColor: "light-dark(rgba(234, 88, 12, 0.06), rgba(249, 115, 22, 0.09))",
-              borderColor: "rgba(249, 115, 22, 0.42)",
+              backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+              borderColor: "var(--accent-primary)",
+              backdropFilter: "blur(6px)",
             }}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 text-[var(--accent-orange)] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                      诊断上下文已接入：{activeDiagnostic.title}
-                    </span>
-                    <span
-                      className="rw-badge font-mono-code uppercase text-[10px]"
-                      style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
-                    >
-                      {activeDiagnostic.source}
-                    </span>
-                  </div>
-                  <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-                    {activeDiagnostic.summary}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={clearActiveDiagnostic}
-                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                aria-label="忽略此诊断上下文"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <Upload className="w-7 h-7 text-[var(--accent-primary)]" />
+            <div className="text-title font-semibold text-[var(--text-primary)]">
+              松开以附加文件到上下文
             </div>
-            <pre
-              className="p-2 rounded-lg text-[11px] font-mono-code max-h-[84px] overflow-auto selectable"
-              style={{ backgroundColor: "var(--bg-canvas)", color: "var(--text-secondary)" }}
-            >
-              {activeDiagnostic.rawExcerpt}
-            </pre>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSend(activeDiagnostic.suggestedPromptZh)}
-                disabled={sending}
-                className="rw-btn rw-btn-primary text-[11.5px]"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                一键诊断并生成修复代码
-              </button>
+            <div className="text-footnote text-[var(--text-muted)]">
+              支持文本与代码文件（单文件上限 200 KB）
             </div>
           </div>
         )}
 
-        {/* Messages Feed */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-          {messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
-            >
-              <div
-                className={`max-w-[90%] rounded-xl px-3.5 py-2.5 border ${
-                  msg.role === "user" ? "rounded-br-sm" : "rounded-bl-sm"
-                }`}
-                style={
-                  msg.role === "user"
-                    ? {
-                        backgroundColor: "var(--accent-orange-soft)",
-                        borderColor: "rgba(249, 115, 22, 0.30)",
-                      }
-                    : {
-                        backgroundColor: "var(--bg-panel)",
-                        borderColor: "var(--border-subtle)",
-                      }
-                }
-              >
-                <div className="flex items-center justify-between gap-4 mb-1 text-[10.5px] font-mono-code text-[var(--text-muted)]">
-                  <span className="font-semibold text-[var(--text-secondary)]">
-                    {msg.role === "user" ? "你" : `${msg.providerName ?? "AI Harness"} · ${msg.model ?? ""}`}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {msg.cliTarget && (
-                      <span className="text-[var(--accent-cyan)]">{msg.cliTarget}</span>
-                    )}
-                    {msg.latencyMs && <span>{msg.latencyMs}ms</span>}
-                    {msg.tokensUsed && <span>{msg.tokensUsed} tok</span>}
-                    <span>{msg.timestamp}</span>
-                  </div>
-                </div>
-                {renderMessageBody(msg.content, handleCopyCode)}
-              </div>
-            </div>
-          ))}
-
-          {sending && (
-            <div className="space-y-2 px-2">
-              <div className="flex items-center gap-2 text-[12px] text-[var(--accent-cyan)] font-mono-code">
-                <Sparkles className="w-3.5 h-3.5 rw-pulse" />
-                正在通过本地多协议网关流式推理...
-              </div>
-              {streamPreview && (
-                <div
-                  className="max-w-[90%] rounded-xl px-3.5 py-2.5 border font-mono-code text-[12px] whitespace-pre-wrap"
-                  style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--accent-cyan)" }}
-                >
-                  {streamPreview}
-                </div>
-              )}
-            </div>
-          )}
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* Prompt Composer */}
+        {/* Quiet Sub-Header */}
         <div
-          className="p-3 border-t shrink-0 space-y-2"
-          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+          className="h-10 px-3.5 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
         >
-          {/* Quick Vibe Chips */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              "审查当前未提交 Diff 的并发安全隐患",
-              "为新增接口自动生成集成测试",
-              "总结本次分支改动并生成提交说明",
-            ].map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => setPrompt(chip)}
-                className="text-[11px] px-2 py-0.5 rounded-md border transition-colors cursor-pointer hover:border-[var(--accent-cyan)] hover:text-[var(--text-primary)]"
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarOpen((v) => {
+                  const next = !v;
+                  if (next && window.innerWidth < 1280) setInspectorOpen(false);
+                  return next;
+                });
+              }}
+              className="rw-btn rw-btn-ghost p-1.5"
+              title={sidebarOpen ? "收起会话栏 (Ctrl+B)" : "展开会话栏 (Ctrl+B)"}
+              aria-label="切换会话栏"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <h2 className="text-body-sm font-semibold text-[var(--text-primary)] truncate m-0">
+              {activeThread.title}
+            </h2>
+            {sending && stepStatus && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-caption font-mono-code border shrink-0"
                 style={{
                   backgroundColor: "var(--bg-inset)",
                   borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
+                  color: "var(--text-secondary)",
                 }}
               >
-                {chip}
-              </button>
-            ))}
+                <span className="w-1.5 h-1.5 rounded-full rw-pulse" style={{ backgroundColor: "var(--accent-primary)" }} />
+                {stepStatus}
+              </span>
+            )}
           </div>
 
-          <div
-            className="flex items-end gap-2 rounded-xl border p-2"
-            style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-default)" }}
-          >
-            <textarea
-              rows={2}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder="向 AI Studio 下达指令（Enter 发送，Shift+Enter 换行；自动注入本地网关路由）..."
-              className="flex-1 bg-transparent border-0 resize-none outline-none text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-            />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(activeEngineId.startsWith("acp:") || acpAgents.some((a) => a.id === activeEngineId)) &&
+              activeThread.externalSessionId && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await riffwaveApi.closeAcpSession(activeThread.id).catch(() => false);
+                    updateActiveThread((t) => ({ ...t, externalSessionId: undefined }));
+                    notify("info", "已断开持久 ACP CLI 进程");
+                  }}
+                  className="rw-btn rw-btn-ghost text-caption py-1 px-2 text-[var(--text-muted)] hover:text-[var(--status-warn)]"
+                  title="断开并回收当前会话的持久 ACP 子进程"
+                >
+                  <Unplug className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">断开 CLI</span>
+                </button>
+              )}
             <button
               type="button"
-              onClick={() => void handleSend()}
-              disabled={sending || !prompt.trim()}
-              className="rw-btn rw-btn-primary h-8 px-3"
+              onClick={() => {
+                setInspectorOpen((v) => {
+                  const next = !v;
+                  if (next && window.innerWidth < 1280) setSidebarOpen(false);
+                  return next;
+                });
+              }}
+              className="rw-btn text-footnote py-1 px-2.5"
+              style={
+                inspectorOpen
+                  ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-strong)" }
+                  : undefined
+              }
+              title="展开或收起右侧变更与日志检视器 (Ctrl+I)"
             >
-              <Send className="w-3.5 h-3.5" />
-              发送
+              <PanelRight className="w-3.5 h-3.5" />
+              <span>检视器</span>
+              {changedCount > 0 && (
+                <span
+                  className="px-1.5 rounded-full text-micro font-mono-code font-semibold"
+                  style={{ backgroundColor: "var(--accent-primary-soft)", color: "var(--accent-primary)" }}
+                >
+                  {changedCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
-      </section>
 
-      {/* RIGHT PANEL: Session Changed Files & Diff Summary */}
-      <aside
-        className="w-[300px] shrink-0 border-l flex flex-col min-h-0"
-        style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-      >
-        <div
-          className="h-10 px-3.5 border-b flex items-center justify-between shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <span className="text-[12px] font-semibold">会话变更文件摘要</span>
-          <span
-            className="rw-badge font-mono-code"
-            style={{ backgroundColor: "var(--bg-hover)", color: "var(--text-secondary)" }}
-          >
-            {changedFiles.length} 文件
-          </span>
-        </div>
+        {/* Main Stage: Centered Hero Empty State OR Conversation Feed + Bottom Composer */}
+        {isFreshEmpty ? (
+          <div className="flex-1 min-h-0 overflow-y-auto rw-scroll flex flex-col items-center justify-center px-4 sm:px-8 py-10">
+            <div className="w-full max-w-[740px] space-y-6 rw-msg-enter">
+              <div className="text-center space-y-2">
+                {projectName && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-caption font-mono-code text-[var(--text-secondary)]"
+                    style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                  >
+                    {projectName}
+                  </span>
+                )}
+                <h1 className="text-display font-semibold text-[var(--text-primary)] m-0 tracking-tight">
+                  今天想构建什么？
+                </h1>
+              </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          <div
-            className="rounded-lg p-2.5 border text-[11.5px] space-y-1.5"
-            style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-          >
-            <div className="font-medium text-[var(--text-primary)]">AI 会话变更守卫</div>
-            <div className="flex items-center gap-1.5 text-[var(--status-ok)] text-[11px]">
-              <Check className="w-3.5 h-3.5" /> 自动检测协议转换边界并生成测试
-            </div>
-            <div className="flex items-center gap-1.5 text-[var(--status-ok)] text-[11px]">
-              <Check className="w-3.5 h-3.5" /> 可随时一键回退至 Shadow Checkpoint
+              {composerElement(true)}
+
+              {readyProviders.length === 0 && (
+                <div
+                  className="rounded-[var(--radius-md)] border px-4 py-3 flex items-center justify-between gap-3 flex-wrap"
+                  style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="text-footnote text-[var(--text-secondary)]">
+                    尚未检测到已就绪的模型线路。配置 API Key 或启动本地 Ollama 后即可开始对话。
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openModelHub("providers")}
+                    className="rw-btn rw-btn-primary text-footnote"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    配置模型供应商
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {starters.map((s) => (
+                  <button
+                    key={s.title}
+                    type="button"
+                    onClick={() => handleSendQuickPrompt(s.prompt)}
+                    className="rw-btn rounded-full px-3.5 py-1.5 text-footnote text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                  >
+                    {s.title}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+        ) : (
+          <>
+            <MessageFeed
+              messages={activeThread.messages}
+              sending={sending}
+              streamPreview={streamPreview}
+              thinkingPreview={thinkingPreview}
+              thinkingDurationMs={thinkingDurationMs}
+              activeToolCalls={activeToolCalls}
+              completedLiveCalls={completedLiveCalls}
+              liveCheckpointRef={liveCheckpointRef}
+              activeDiagnostic={activeDiagnostic}
+              onClearDiagnostic={clearActiveDiagnostic}
+              onRegenerate={handleRegenerate}
+              onEditMessage={handleEditMessage}
+              onDeleteMessage={handleDeleteMessage}
+              onOpenInspector={() => setInspectorOpen(true)}
+            />
 
-          {changedFiles.map((file) => (
-            <div
-              key={file.path}
-              className="rounded-lg border overflow-hidden"
-              style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-            >
-              <div className="px-2.5 py-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                  <span className="text-[11.5px] font-mono-code truncate" title={file.path}>
-                    {file.path.split("/").pop()}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 text-[11px] font-mono-code shrink-0">
-                  <span className="text-[var(--status-ok)]">+{file.additions}</span>
-                  <span className="text-[var(--status-err)]">-{file.deletions}</span>
+            {/* Pinned Approval & Question Slot (never scrolls out of sight!) */}
+            {(pendingApproval || pendingQuestion) && (
+              <div className="shrink-0 px-4 sm:px-8 pb-2">
+                <div className="max-w-[760px] mx-auto space-y-2">
+                  {pendingApproval && (
+                    <div
+                      className="rounded-[var(--radius-md)] border p-3.5 space-y-2.5 rw-popover-up"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor:
+                          pendingApproval.riskLevel === "high"
+                            ? "var(--status-err)"
+                            : "var(--status-warn)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ShieldAlert
+                            className="w-4 h-4 shrink-0"
+                            style={{
+                              color:
+                                pendingApproval.riskLevel === "high"
+                                  ? "var(--status-err)"
+                                  : "var(--status-warn)",
+                            }}
+                          />
+                          <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
+                            需要确认：{pendingApproval.summary}
+                          </span>
+                        </div>
+                        <span
+                          className="rw-badge font-mono-code text-micro shrink-0"
+                          style={{
+                            backgroundColor:
+                              pendingApproval.riskLevel === "high"
+                                ? "var(--status-err-soft)"
+                                : "var(--status-warn-soft)",
+                            color:
+                              pendingApproval.riskLevel === "high"
+                                ? "var(--status-err)"
+                                : "var(--status-warn)",
+                          }}
+                        >
+                          {pendingApproval.toolName} · {pendingApproval.riskLevel}
+                        </span>
+                      </div>
+
+                      {pendingApproval.argsPreview && (
+                        <div className="relative">
+                          <pre
+                            className="p-2.5 pr-9 m-0 rounded-[var(--radius-sm)] text-caption font-mono-code max-h-[140px] overflow-auto selectable border"
+                            style={{
+                              backgroundColor: "var(--code-bg)",
+                              borderColor: "var(--code-border)",
+                              color: "var(--code-text)",
+                            }}
+                          >
+                            {pendingApproval.argsPreview}
+                          </pre>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(pendingApproval.argsPreview);
+                              setCopiedArgs(true);
+                              window.setTimeout(() => setCopiedArgs(false), 1500);
+                            }}
+                            className="absolute right-2 top-2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                            title="复制命令参数"
+                            aria-label="复制命令参数"
+                          >
+                            {copiedArgs ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleFeedResolveApproval("allow_once");
+                            setRejectDraft("");
+                          }}
+                          className="rw-btn rw-btn-primary text-footnote"
+                        >
+                          <span>允许本次</span>
+                          <Kbd>Y</Kbd>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleFeedResolveApproval("allow_session");
+                            setRejectDraft("");
+                          }}
+                          className="rw-btn text-footnote"
+                        >
+                          <span>本会话始终允许</span>
+                          <Kbd>A</Kbd>
+                        </button>
+                        <input
+                          type="text"
+                          value={rejectDraft}
+                          onChange={(e) => setRejectDraft(e.target.value)}
+                          placeholder="拒绝原因（可选）"
+                          className="rw-input text-footnote py-1 flex-1 min-w-[140px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleFeedResolveApproval("reject", rejectDraft.trim() || undefined);
+                            setRejectDraft("");
+                          }}
+                          className="rw-btn rw-btn-danger text-footnote"
+                        >
+                          <span>拒绝</span>
+                          <Kbd>N</Kbd>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {pendingQuestion && (
+                    <div
+                      className="rounded-[var(--radius-md)] border p-3.5 space-y-2.5 rw-popover-up"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--accent-primary)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <HelpCircle className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+                        <span className="text-body-sm font-semibold text-[var(--text-primary)]">
+                          {pendingQuestion.question}
+                        </span>
+                      </div>
+                      {pendingQuestion.options.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {pendingQuestion.options.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => {
+                                handleFeedAnswerQuestion(opt);
+                                setQuestionDraft("");
+                              }}
+                              className="rw-btn text-footnote"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {pendingQuestion.allowFreeform && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!questionDraft.trim()) return;
+                            handleFeedAnswerQuestion(questionDraft.trim());
+                            setQuestionDraft("");
+                          }}
+                          className="flex items-center gap-2"
+                        >
+                          <input
+                            type="text"
+                            value={questionDraft}
+                            onChange={(e) => setQuestionDraft(e.target.value)}
+                            placeholder="输入你的回复以继续执行..."
+                            className="rw-input flex-1 text-footnote"
+                          />
+                          <button type="submit" disabled={!questionDraft.trim()} className="rw-btn rw-btn-primary text-footnote">
+                            回复继续
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="px-2.5 pb-1 text-[10px] font-mono-code text-[var(--text-muted)] truncate">
-                {file.path}
-              </div>
-              <pre
-                className="px-2.5 py-2 text-[10.5px] font-mono-code border-t overflow-x-auto leading-relaxed"
-                style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
-              >
-                {file.previewPatch.split("\n").map((line, idx) => (
-                  <div
-                    key={idx}
-                    className={
-                      line.startsWith("+")
-                        ? "text-[var(--status-ok)]"
-                        : line.startsWith("-")
-                          ? "text-[var(--status-err)]"
-                          : "text-[var(--text-muted)]"
-                    }
-                  >
-                    {line}
-                  </div>
-                ))}
-              </pre>
-            </div>
-          ))}
-        </div>
+            )}
 
-        <div
-          className="p-3 border-t flex flex-col gap-2 shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <button
-            type="button"
-            onClick={() => void createQuickCheckpoint("AI Studio 会话节点安全存档")}
-            className="rw-btn rw-btn-teal w-full"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            保存当前节点安全存档
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("git")}
-            className="rw-btn w-full"
-          >
-            前往 Git Pro 逐块审阅并提交
-          </button>
-        </div>
-      </aside>
+            {composerElement(false)}
+          </>
+        )}
+      </section>
+
+      {/* RIGHT COLLAPSIBLE & RESIZABLE INSPECTOR DRAWER (Ctrl+I) */}
+      <Presence present={inspectorOpen} className="flex min-h-0 shrink-0 rw-presence-drawer-right" timeoutMs={200}>
+        <Resizable
+          orientation="vertical"
+          direction={-1}
+          value={inspectorWidth}
+          min={280}
+          max={520}
+          defaultValue={320}
+          onChange={setInspectorWidth}
+          ariaLabel="调整检视器宽度"
+        />
+        <InspectorDrawer width={inspectorWidth} onClose={() => setInspectorOpen(false)} />
+      </Presence>
     </div>
   );
 }

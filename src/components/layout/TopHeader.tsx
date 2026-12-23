@@ -1,289 +1,436 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Check,
   ChevronDown,
+  Copy,
+  FileText,
   FolderOpen,
-  History,
-  Moon,
+  Home,
+  Minus,
   Search,
-  ShieldCheck,
-  Sparkles,
-  Sun,
-  Terminal,
+  Square,
+  X,
 } from "lucide-react";
+import { Kbd, Tooltip } from "@/components/ui";
+import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { getAppIconPreset } from "@/lib/app-icons";
+import { getPathBasename } from "@/lib/file-path";
+import { RunConfigsWidget } from "./RunConfigsWidget";
+
+type OpenPopover = null | "workspace" | "run";
 
 export function TopHeader() {
   const {
     workspacePath,
-    setWorkspacePath,
+    hasWorkspace,
+    hasStandaloneFiles,
+    standaloneFiles,
+    activeEditorStatus,
+    requestOpenWorkspace,
+    pickAndOpenFiles,
+    closeWorkspace,
     pickWorkspace,
-    mode,
-    setMode,
-    theme,
-    toggleTheme,
-    gatewayStatus,
-    checkpoints,
-    createQuickCheckpoint,
-    setCheckpointDrawerOpen,
+    recentWorkspaces,
+    launchpadOpen,
+    setLaunchpadOpen,
     setCommandPaletteOpen,
-    setActiveTab,
+    gitStatus,
+    preferences,
+    isTauri,
+    notify,
   } = useWorkbench();
+  const activeAppIcon = getAppIconPreset(preferences.appIcon);
+  const { formatShortcut } = useKeymap();
+  const paletteShortcut = formatShortcut("workbench.commandPalette");
 
-  const [pathPopoverOpen, setPathPopoverOpen] = useState(false);
-  const [draftPath, setDraftPath] = useState(workspacePath);
-  const [savingSnap, setSavingSnap] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenPopover>(null);
+  const [draftPath, setDraftPath] = useState("");
+  const [isMaximized, setIsMaximized] = useState(false);
 
-  const projectName = workspacePath.split(/[\\/]/).filter(Boolean).pop() || "riffwave-desktop";
+  const headerRef = useRef<HTMLElement>(null);
 
-  const handleQuickSnapshot = async () => {
-    setSavingSnap(true);
-    try {
-      await createQuickCheckpoint();
-    } finally {
-      setSavingSnap(false);
-    }
-  };
+  // Sync maximized state & handle native custom titlebar controls (decorations: false)
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      try {
+        const max = await win.isMaximized();
+        if (active) setIsMaximized(max);
+        unlisten = await win.onResized(async () => {
+          try {
+            const next = await win.isMaximized();
+            if (active) setIsMaximized(next);
+          } catch {
+            // ignore
+          }
+        });
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [isTauri]);
+
+  const handleMinimize = useCallback(() => {
+    if (!isTauri) return;
+    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+      getCurrentWindow().minimize()
+    );
+  }, [isTauri]);
+
+  const handleToggleMaximize = useCallback(() => {
+    if (!isTauri) return;
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      await win.toggleMaximize();
+      try {
+        setIsMaximized(await win.isMaximized());
+      } catch {
+        // ignore
+      }
+    });
+  }, [isTauri]);
+
+  const handleCloseWindow = useCallback(() => {
+    if (!isTauri) return;
+    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+      getCurrentWindow().close()
+    );
+  }, [isTauri]);
+
+  // Clean Esc + click-outside dismissal with zero click-through bugs
+  useEffect(() => {
+    if (!openMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpenMenu(null);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [openMenu]);
+
+  const projectName = hasWorkspace
+    ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
+    : hasStandaloneFiles
+      ? getPathBasename(activeEditorStatus?.path || standaloneFiles[0] || "") || "外部文件"
+      : "无项目 · 快速对话";
+
+  const isMac =
+    typeof navigator !== "undefined" &&
+    /mac/i.test(navigator.platform || navigator.userAgent);
 
   return (
-    <header
-      className="h-[46px] shrink-0 flex items-center justify-between px-3 border-b select-none relative z-30"
-      style={{
-        backgroundColor: "var(--bg-rail)",
-        borderColor: "var(--border-subtle)",
-      }}
-      data-tauri-drag-region
-    >
-      {/* Left: Brand Emblem + Project Picker */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-2 pr-1">
-          <img
-            src="/riffwave-icon.png"
-            alt="RiffWave Logo"
-            className="w-6 h-6 rounded-[6px] shrink-0 shadow-sm"
-          />
-          <span className="font-semibold text-[13.5px] tracking-tight text-[var(--text-primary)]">
-            RiffWave
-          </span>
+    <>
+      {/* Transparent click-shield backdrop when any header popover is open — prevents accidental click-through */}
+      {openMenu && (
+        <div
+          className="fixed inset-0 z-30"
+          aria-hidden="true"
+          onPointerDown={() => setOpenMenu(null)}
+        />
+      )}
+
+      <header
+        ref={headerRef}
+        className={`h-[42px] shrink-0 flex items-center justify-between ${
+          isTauri ? (isMac ? "pl-[78px] pr-3" : "pl-3 pr-0") : "px-3"
+        } border-b select-none relative z-40`}
+        style={{
+          backgroundColor: "var(--bg-panel)",
+          borderColor: "var(--border-subtle)",
+        }}
+        data-tauri-drag-region
+      >
+        {/* LEFT: Brand Home Button + Workspace Switcher */}
+        <div className="flex items-center gap-2 min-w-0">
+          <Tooltip label={launchpadOpen ? "关闭启动台" : "返回项目启动台"} side="bottom">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                setLaunchpadOpen(!launchpadOpen);
+              }}
+              className="flex items-center gap-2 px-1.5 py-1 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <img
+                src={activeAppIcon.png}
+                alt="RiffWave"
+                className="w-[22px] h-[22px] shrink-0"
+              />
+              <span className="font-display font-semibold text-body-sm tracking-tight text-[var(--text-primary)]">
+                RiffWave
+              </span>
+            </button>
+          </Tooltip>
+
+          <span className="text-[var(--border-strong)] text-body-sm select-none">/</span>
+
+          {/* Workspace Switcher Trigger & Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setDraftPath(workspacePath);
+                setOpenMenu((prev) => (prev === "workspace" ? null : "workspace"));
+              }}
+              className="flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] border text-footnote font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: openMenu === "workspace" ? "var(--bg-hover)" : "var(--bg-elevated)",
+                borderColor: openMenu === "workspace" ? "var(--border-strong)" : "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+              title={hasWorkspace ? workspacePath : "切换项目或进入启动台"}
+              aria-expanded={openMenu === "workspace"}
+              aria-label="切换项目目录"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+              <span className="max-w-[160px] truncate">{projectName}</span>
+              {hasWorkspace && gitStatus?.branch && (
+                <span className="hidden xl:inline text-caption font-mono-code text-[var(--text-muted)]">
+                  · {gitStatus.branch}
+                </span>
+              )}
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+                  openMenu === "workspace" ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {openMenu === "workspace" && (
+              <div
+                role="dialog"
+                aria-label="项目工作区切换"
+                className="absolute left-0 top-9 w-[390px] max-w-[92vw] rounded-[var(--radius-md)] border p-3 z-50 rw-popover space-y-3"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-default)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-footnote font-semibold text-[var(--text-secondary)]">
+                    项目工作区
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        setLaunchpadOpen(true);
+                      }}
+                      className="rw-btn rw-btn-ghost text-footnote py-1 px-2"
+                    >
+                      <Home className="w-3 h-3" />
+                      启动台
+                    </button>
+                    {isTauri && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await pickAndOpenFiles();
+                            setOpenMenu(null);
+                          }}
+                          className="rw-btn text-footnote py-1 px-2"
+                        >
+                          <FileText className="w-3 h-3" />
+                          打开文件
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await pickWorkspace();
+                            setOpenMenu(null);
+                          }}
+                          className="rw-btn text-footnote py-1 px-2"
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          浏览目录
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Path Input Form */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!draftPath.trim()) {
+                      notify("warn", "路径不能为空", "请输入有效的本地项目路径，或点击「关闭当前项目」。");
+                      return;
+                    }
+                    void requestOpenWorkspace(draftPath);
+                    setOpenMenu(null);
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    autoFocus
+                    type="text"
+                    value={draftPath}
+                    onChange={(e) => setDraftPath(e.target.value)}
+                    className="rw-input flex-1 font-mono-code text-footnote"
+                    placeholder="输入本地项目路径（回车切换）..."
+                    aria-label="工作区路径输入框"
+                  />
+                  <button type="submit" className="rw-btn rw-btn-primary text-footnote">
+                    打开
+                  </button>
+                </form>
+
+                {/* Recent Projects */}
+                {recentWorkspaces.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                    <div className="text-caption font-medium text-[var(--text-muted)] px-1 pb-0.5">
+                      最近打开
+                    </div>
+                    <div className="max-h-[180px] overflow-y-auto rw-scroll space-y-0.5">
+                      {recentWorkspaces.slice(0, 6).map((ws) => {
+                        const isCurrent = ws.path === workspacePath;
+                        return (
+                          <button
+                            key={ws.path}
+                            type="button"
+                            onClick={() => {
+                              void requestOpenWorkspace(ws.path);
+                              setOpenMenu(null);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                            style={isCurrent ? { backgroundColor: "var(--bg-selected)" } : undefined}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-footnote font-medium text-[var(--text-primary)] truncate">
+                                {ws.name}
+                              </div>
+                              <div className="text-caption font-mono-code text-[var(--text-muted)] truncate">
+                                {ws.path}
+                              </div>
+                            </div>
+                            {isCurrent && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {hasWorkspace && (
+                  <div className="pt-2 border-t flex justify-between items-center" style={{ borderColor: "var(--border-subtle)" }}>
+                    <span className="text-caption text-[var(--text-muted)]">可随时关闭项目进入无项目模式</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeWorkspace();
+                        setOpenMenu(null);
+                      }}
+                      className="rw-btn rw-btn-ghost text-footnote py-1 px-2 text-[var(--status-err)]"
+                    >
+                      <X className="w-3 h-3" />
+                      关闭项目
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => {
-              setDraftPath(workspacePath);
-              setPathPopoverOpen((v) => !v);
-            }}
-            className="flex items-center gap-1.5 h-7 px-2.5 rounded-[7px] border text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-default)",
-              color: "var(--text-primary)",
-            }}
-            title={workspacePath}
-            aria-label="切换项目目录"
-          >
-            <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-            <span className="max-w-[170px] truncate">{projectName}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-          </button>
+        {/* CENTER: Frameless Window Drag & Double-Click Maximize Region */}
+        <div
+          className="flex-1 h-full min-w-[24px]"
+          data-tauri-drag-region
+          onDoubleClick={handleToggleMaximize}
+        />
 
-          {pathPopoverOpen && (
-            <div
-              className="absolute left-0 top-9 w-[380px] rounded-xl p-3 border z-50"
+        {/* RIGHT: IDEA-style Run/Services Widget + Command Palette + Native Frameless Window Controls */}
+        <div className="flex items-center gap-1.5">
+          {hasWorkspace && !launchpadOpen && (
+            <RunConfigsWidget
+              open={openMenu === "run"}
+              onOpenChange={(next) => setOpenMenu(next ? "run" : null)}
+            />
+          )}
+
+          {/* Command Palette Trigger */}
+          <Tooltip label="打开命令面板" shortcut={paletteShortcut || undefined} side="bottom">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="hidden md:flex items-center gap-2 h-7 px-2.5 rounded-[var(--radius-sm)] border text-footnote transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-default)",
-                boxShadow: "var(--shadow-popover)",
+                backgroundColor: "var(--bg-inset)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
               }}
+              aria-label="打开命令面板"
             >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  当前工作区路径
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await pickWorkspace();
-                    setPathPopoverOpen(false);
-                  }}
-                  className="rw-btn text-[11px] py-1 px-2"
-                >
-                  <FolderOpen className="w-3 h-3" />
-                  浏览文件夹
-                </button>
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setWorkspacePath(draftPath);
-                  setPathPopoverOpen(false);
-                }}
-                className="flex gap-1.5"
+              <Search className="w-3 h-3" />
+              <span className="hidden lg:inline">命令</span>
+              {paletteShortcut && <Kbd>{paletteShortcut}</Kbd>}
+            </button>
+          </Tooltip>
+
+          {/* Native Frameless Window Controls (Windows / Linux Tauri Desktop; macOS uses native Overlay traffic lights) */}
+          {isTauri && !isMac && (
+            <div
+              className="flex items-center h-[42px] ml-1.5 border-l"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <button
+                type="button"
+                onClick={handleMinimize}
+                className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                title="最小化"
+                aria-label="最小化窗口"
               >
-                <input
-                  type="text"
-                  value={draftPath}
-                  onChange={(e) => setDraftPath(e.target.value)}
-                  className="rw-input flex-1 font-mono-code text-[11.5px]"
-                  placeholder="输入本地项目路径..."
-                  aria-label="工作区路径输入框"
-                />
-                <button type="submit" className="rw-btn rw-btn-primary text-[11.5px]">
-                  切换
-                </button>
-              </form>
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMaximize}
+                className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                title={isMaximized ? "还原窗口" : "最大化窗口"}
+                aria-label={isMaximized ? "还原窗口" : "最大化窗口"}
+              >
+                {isMaximized ? (
+                  <Copy className="w-3 h-3 rotate-180" />
+                ) : (
+                  <Square className="w-3 h-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseWindow}
+                className="w-[44px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
+                title="关闭窗口"
+                aria-label="关闭窗口"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
         </div>
-      </div>
-
-      {/* Center: Vibe / Pro Mode Segmented Switch */}
-      <div
-        className="flex items-center p-0.5 rounded-[8px] border"
-        style={{
-          backgroundColor: "var(--bg-inset)",
-          borderColor: "var(--border-default)",
-        }}
-        role="group"
-        aria-label="工作台模式切换"
-      >
-        <button
-          type="button"
-          onClick={() => setMode("vibe")}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] text-[12px] font-medium transition-all cursor-pointer"
-          style={
-            mode === "vibe"
-              ? {
-                  backgroundColor: "var(--accent-cyan-soft)",
-                  color: "var(--accent-cyan)",
-                  boxShadow: "inset 0 0 0 1px rgba(56, 189, 248, 0.35)",
-                }
-              : { color: "var(--text-muted)" }
-          }
-          title="Vibe 模式：聚焦安全一键操作、隐藏复杂 Git 底层参数"
-        >
-          <Sparkles className="w-3 h-3" />
-          Vibe
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("pro")}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-[6px] text-[12px] font-semibold transition-all cursor-pointer"
-          style={
-            mode === "pro"
-              ? {
-                  backgroundColor: "var(--accent-orange-soft)",
-                  color: "var(--accent-orange)",
-                  boxShadow: "inset 0 0 0 1px rgba(249, 115, 22, 0.38)",
-                }
-              : { color: "var(--text-muted)" }
-          }
-          title="Pro 模式：解锁 Rebased 级提交图谱、Hunk 级暂存、交互式 Rebase 与全量调试"
-        >
-          <Terminal className="w-3 h-3" />
-          Pro
-        </button>
-      </div>
-
-      {/* Right: Shadow Checkpoint + Harness Gateway Pill + Quick Search + Theme Toggle */}
-      <div className="flex items-center gap-2">
-        {/* Split Shadow Checkpoint Button */}
-        <div className="flex items-center rounded-[7px] overflow-hidden border" style={{ borderColor: "rgba(16, 185, 129, 0.36)" }}>
-          <button
-            type="button"
-            onClick={handleQuickSnapshot}
-            disabled={savingSnap}
-            className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: "var(--accent-teal-soft)",
-              color: "var(--accent-teal)",
-            }}
-            title="一键创建零污染 Shadow Checkpoint 安全存档（不修改 HEAD 与暂存区）"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>{savingSnap ? "存档中..." : "安全存档"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCheckpointDrawerOpen(true)}
-            className="flex items-center gap-1 h-7 px-2 border-l text-[11px] font-mono-code transition-colors cursor-pointer hover:brightness-110"
-            style={{
-              backgroundColor: "var(--accent-teal-soft)",
-              borderColor: "rgba(16, 185, 129, 0.25)",
-              color: "var(--accent-teal)",
-            }}
-            title="打开 Shadow Checkpoint 时光机抽屉"
-            aria-label="打开安全存档时光机"
-          >
-            <History className="w-3 h-3" />
-            <span>{checkpoints.length}</span>
-          </button>
-        </div>
-
-        {/* Active AI Harness Gateway Pill */}
-        <button
-          type="button"
-          onClick={() => setActiveTab("ai")}
-          className="flex items-center gap-1.5 h-7 px-2.5 rounded-[7px] border text-[11.5px] font-mono-code transition-colors cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-default)",
-            color: "var(--text-secondary)",
-          }}
-          title="查看本地多协议 AI Harness 网关状态"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${gatewayStatus?.running ? "rw-pulse" : ""}`}
-            style={{
-              backgroundColor: gatewayStatus?.running ? "var(--status-ok)" : "var(--status-warn)",
-            }}
-          />
-          <span>Harness :{gatewayStatus?.port ?? 17425}</span>
-        </button>
-
-        {/* Quick Command Palette Trigger */}
-        <button
-          type="button"
-          onClick={() => setCommandPaletteOpen(true)}
-          className="hidden md:flex items-center justify-between gap-4 h-7 px-2.5 rounded-[7px] border text-[11.5px] transition-colors cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-inset)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-          aria-label="打开命令面板"
-        >
-          <span className="flex items-center gap-1.5">
-            <Search className="w-3 h-3" />
-            <span>命令 / 搜索</span>
-          </span>
-          <kbd
-            className="text-[10px] font-mono-code px-1 rounded"
-            style={{
-              backgroundColor: "var(--bg-hover)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            Ctrl K
-          </kbd>
-        </button>
-
-        {/* Light / Dark Theme Toggle */}
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="w-7 h-7 flex items-center justify-center rounded-[7px] border transition-colors cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-default)",
-            color: "var(--text-secondary)",
-          }}
-          title={theme === "dark" ? "切换为浅色主题" : "切换为黑曜石深色主题"}
-          aria-label="切换明暗主题"
-        >
-          {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-        </button>
-      </div>
-    </header>
+      </header>
+    </>
   );
 }

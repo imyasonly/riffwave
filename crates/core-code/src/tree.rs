@@ -69,6 +69,18 @@ pub struct FileTreeNode {
     pub children: Vec<FileTreeNode>,
 }
 
+/// Default maximum number of files returned by [`list_workspace_files`].
+pub const DEFAULT_MAX_FLAT_FILES: usize = 20_000;
+
+/// A flat file descriptor returned by [`list_workspace_files`] for Quick Open & Diff pickers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlatFileEntry {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub language: String,
+}
+
 /// Full result returned by [`build_file_tree`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileTreeResult {
@@ -284,6 +296,80 @@ pub fn build_file_tree(workspace_root: &Path, options: &TreeOptions) -> Result<F
         truncated,
         nodes,
     })
+}
+
+/// Lists workspace files as a flat sorted list respecting `.gitignore` up to `max_files`
+/// (default [`DEFAULT_MAX_FLAT_FILES`] = 20,000), ideal for Quick Open and Diff file pickers.
+pub fn list_workspace_files(
+    workspace_root: &Path,
+    max_files: Option<usize>,
+    include_ignored: bool,
+) -> Result<Vec<FlatFileEntry>> {
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let limit = max_files.unwrap_or(DEFAULT_MAX_FLAT_FILES);
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut builder = WalkBuilder::new(&canon_root);
+    builder
+        .standard_filters(false)
+        .hidden(false)
+        .git_ignore(!include_ignored)
+        .git_exclude(!include_ignored)
+        .ignore(!include_ignored)
+        .parents(false)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            entry.file_name().to_string_lossy() != ".git"
+        });
+
+    let mut files = Vec::new();
+    for result in builder.build() {
+        let entry = match result {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+
+        let path = entry.path();
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let rel_path = to_relative_slash_path(&canon_root, path);
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let language = detect_language(path);
+
+        files.push(FlatFileEntry {
+            path: rel_path,
+            name,
+            size,
+            language,
+        });
+
+        if files.len() >= limit {
+            break;
+        }
+    }
+
+    files.sort_by(|a, b| {
+        a.path
+            .to_ascii_lowercase()
+            .cmp(&b.path.to_ascii_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
+
+    Ok(files)
 }
 
 struct FlatNode {

@@ -93,6 +93,11 @@ pub enum CanonicalContentBlock {
     Text {
         text: String,
     },
+    Thinking {
+        thinking: String,
+        #[serde(default)]
+        signature: Option<String>,
+    },
     ToolUse {
         id: String,
         name: String,
@@ -166,6 +171,18 @@ impl CanonicalResponse {
             .collect::<Vec<_>>()
             .join("")
     }
+
+    /// Joins all thinking/reasoning blocks in the response into a single string.
+    pub fn combined_thinking(&self) -> String {
+        self.blocks
+            .iter()
+            .filter_map(|b| match b {
+                CanonicalContentBlock::Thinking { thinking, .. } => Some(thinking.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
 }
 
 /// Protocol-neutral incremental streaming event.
@@ -176,6 +193,7 @@ pub enum CanonicalStreamEvent {
         model: String,
         input_tokens: u64,
     },
+    ThinkingDelta(String),
     TextDelta(String),
     ToolUseStart {
         index: usize,
@@ -307,6 +325,17 @@ pub fn parse_anthropic_request(body: &Value) -> Result<CanonicalRequest> {
                             if let Some(text) = item.get("text").and_then(Value::as_str) {
                                 blocks.push(CanonicalContentBlock::Text {
                                     text: text.to_string(),
+                                });
+                            }
+                        }
+                        "thinking" => {
+                            if let Some(thinking) = item.get("thinking").and_then(Value::as_str) {
+                                blocks.push(CanonicalContentBlock::Thinking {
+                                    thinking: thinking.to_string(),
+                                    signature: item
+                                        .get("signature")
+                                        .and_then(Value::as_str)
+                                        .map(ToString::to_string),
                                 });
                             }
                         }
@@ -452,6 +481,18 @@ pub fn parse_openai_chat_request(body: &Value) -> Result<CanonicalRequest> {
             }
             "assistant" => {
                 let mut blocks = Vec::new();
+                if let Some(reasoning) = msg
+                    .get("reasoning_content")
+                    .or_else(|| msg.get("reasoning"))
+                    .and_then(Value::as_str)
+                {
+                    if !reasoning.is_empty() {
+                        blocks.push(CanonicalContentBlock::Thinking {
+                            thinking: reasoning.to_string(),
+                            signature: None,
+                        });
+                    }
+                }
                 if let Some(content) = msg.get("content") {
                     let text = extract_text_content(content);
                     if !text.is_empty() {
@@ -600,6 +641,18 @@ pub fn build_anthropic_request(req: &CanonicalRequest, upstream_model: &str) -> 
                 CanonicalContentBlock::Text { text } => {
                     content_blocks.push(json!({ "type": "text", "text": text }));
                 }
+                CanonicalContentBlock::Thinking {
+                    thinking,
+                    signature,
+                } => {
+                    if let Some(sig) = signature.as_deref().filter(|s| !s.is_empty()) {
+                        content_blocks.push(json!({
+                            "type": "thinking",
+                            "thinking": thinking,
+                            "signature": sig
+                        }));
+                    }
+                }
                 CanonicalContentBlock::ToolUse { id, name, input } => {
                     content_blocks.push(json!({
                         "type": "tool_use",
@@ -683,11 +736,17 @@ pub fn build_openai_chat_request(req: &CanonicalRequest, upstream_model: &str) -
     if let Some(max_tokens) = req.max_tokens {
         obj.insert("max_tokens".into(), json!(max_tokens));
     }
-    if let Some(temp) = req.temperature {
-        obj.insert("temperature".into(), json!(temp));
-    }
-    if let Some(top_p) = req.top_p {
-        obj.insert("top_p".into(), json!(top_p));
+    let model_lc = upstream_model.to_ascii_lowercase();
+    let is_reasoning_model = model_lc.starts_with("o1")
+        || model_lc.starts_with("o3")
+        || model_lc.starts_with("o4");
+    if !is_reasoning_model {
+        if let Some(temp) = req.temperature {
+            obj.insert("temperature".into(), json!(temp));
+        }
+        if let Some(top_p) = req.top_p {
+            obj.insert("top_p".into(), json!(top_p));
+        }
     }
     if !req.stop_sequences.is_empty() {
         obj.insert("stop".into(), json!(req.stop_sequences));
@@ -704,10 +763,16 @@ pub fn build_openai_chat_request(req: &CanonicalRequest, upstream_model: &str) -
         match msg.role {
             CanonicalRole::Assistant => {
                 let mut texts = Vec::new();
+                let mut thinkings = Vec::new();
                 let mut tool_calls = Vec::new();
                 for block in &msg.blocks {
                     match block {
                         CanonicalContentBlock::Text { text } => texts.push(text.as_str()),
+                        CanonicalContentBlock::Thinking { thinking, .. } => {
+                            if !thinking.is_empty() {
+                                thinkings.push(thinking.as_str());
+                            }
+                        }
                         CanonicalContentBlock::ToolUse { id, name, input } => {
                             let arguments = serde_json::to_string(input).unwrap_or_else(|_| "{}".into());
                             tool_calls.push(json!({
@@ -728,6 +793,10 @@ pub fn build_openai_chat_request(req: &CanonicalRequest, upstream_model: &str) -
                     m.insert("content".into(), Value::Null);
                 } else {
                     m.insert("content".into(), json!(texts.join("\n")));
+                }
+                // DeepSeek reasoner requires reasoning_content on assistant messages carrying tool_calls.
+                if !tool_calls.is_empty() && !thinkings.is_empty() {
+                    m.insert("reasoning_content".into(), json!(thinkings.join("")));
                 }
                 if !tool_calls.is_empty() {
                     m.insert("tool_calls".into(), Value::Array(tool_calls));
@@ -750,7 +819,8 @@ pub fn build_openai_chat_request(req: &CanonicalRequest, upstream_model: &str) -
                             }));
                         }
                         CanonicalContentBlock::Text { text } => user_texts.push(text.as_str()),
-                        CanonicalContentBlock::ToolUse { .. } => {}
+                        CanonicalContentBlock::Thinking { .. }
+                        | CanonicalContentBlock::ToolUse { .. } => {}
                     }
                 }
                 if !user_texts.is_empty() {
@@ -787,7 +857,7 @@ pub fn build_openai_chat_request(req: &CanonicalRequest, upstream_model: &str) -
     Value::Object(obj)
 }
 
-/// Translates [`CanonicalRequest`] to OpenAI `/v1/responses` JSON.
+/// Translates [`CanonicalRequest`] to OpenAI `/v1/responses` JSON with full tool-calling support.
 pub fn build_openai_responses_request(req: &CanonicalRequest, upstream_model: &str) -> Value {
     let mut obj = Map::new();
     obj.insert("model".into(), json!(upstream_model));
@@ -800,41 +870,126 @@ pub fn build_openai_responses_request(req: &CanonicalRequest, upstream_model: &s
     if let Some(max_tokens) = req.max_tokens {
         obj.insert("max_output_tokens".into(), json!(max_tokens));
     }
-    if let Some(temp) = req.temperature {
-        obj.insert("temperature".into(), json!(temp));
+    let model_lc = upstream_model.to_ascii_lowercase();
+    if !(model_lc.starts_with("o1") || model_lc.starts_with("o3") || model_lc.starts_with("o4")) {
+        if let Some(temp) = req.temperature {
+            obj.insert("temperature".into(), json!(temp));
+        }
     }
 
-    let input: Vec<Value> = req
-        .messages
-        .iter()
-        .map(|msg| {
-            let role = match msg.role {
-                CanonicalRole::Assistant => "assistant",
-                CanonicalRole::User | CanonicalRole::Tool => "user",
-            };
-            let text = msg
-                .blocks
-                .iter()
-                .map(|b| match b {
-                    CanonicalContentBlock::Text { text } => text.clone(),
-                    CanonicalContentBlock::ToolResult { content, .. } => content.clone(),
-                    CanonicalContentBlock::ToolUse { name, input, .. } => {
-                        format!("[tool_use:{name}] {input}")
+    let mut input = Vec::new();
+    for msg in &req.messages {
+        let role = match msg.role {
+            CanonicalRole::Assistant => "assistant",
+            CanonicalRole::User | CanonicalRole::Tool => "user",
+        };
+        let mut text_parts = Vec::new();
+        for b in &msg.blocks {
+            match b {
+                CanonicalContentBlock::Text { text } => {
+                    if !text.is_empty() {
+                        text_parts.push(text.clone());
                     }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            json!({
+                }
+                CanonicalContentBlock::Thinking { .. } => {}
+                CanonicalContentBlock::ToolUse { id, name, input: args } => {
+                    if !text_parts.is_empty() {
+                        let content_type = if role == "assistant" {
+                            "output_text"
+                        } else {
+                            "input_text"
+                        };
+                        input.push(json!({
+                            "role": role,
+                            "content": [{ "type": content_type, "text": text_parts.join("\n") }]
+                        }));
+                        text_parts.clear();
+                    }
+                    let arguments = serde_json::to_string(args).unwrap_or_else(|_| "{}".into());
+                    input.push(json!({
+                        "type": "function_call",
+                        "call_id": id,
+                        "name": name,
+                        "arguments": arguments
+                    }));
+                }
+                CanonicalContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    ..
+                } => {
+                    if !text_parts.is_empty() {
+                        input.push(json!({
+                            "role": role,
+                            "content": [{ "type": "input_text", "text": text_parts.join("\n") }]
+                        }));
+                        text_parts.clear();
+                    }
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": tool_use_id,
+                        "output": content
+                    }));
+                }
+            }
+        }
+        if !text_parts.is_empty() {
+            let content_type = if role == "assistant" {
+                "output_text"
+            } else {
+                "input_text"
+            };
+            input.push(json!({
                 "role": role,
-                "content": [{ "type": "input_text", "text": text }]
-            })
-        })
-        .collect();
+                "content": [{ "type": content_type, "text": text_parts.join("\n") }]
+            }));
+        }
+    }
     obj.insert("input".into(), Value::Array(input));
+
+    if !req.tools.is_empty() {
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| {
+                let mut func = Map::new();
+                func.insert("type".into(), json!("function"));
+                func.insert("name".into(), json!(t.name));
+                if let Some(desc) = &t.description {
+                    func.insert("description".into(), json!(desc));
+                }
+                func.insert("parameters".into(), t.input_schema.clone());
+                Value::Object(func)
+            })
+            .collect();
+        obj.insert("tools".into(), Value::Array(tools));
+    }
+
     Value::Object(obj)
 }
 
-/// Translates [`CanonicalRequest`] to Gemini `generateContent` JSON.
+/// Recursively strips JSON Schema fields rejected by Gemini `functionDeclarations`.
+fn sanitize_gemini_schema(schema: &Value) -> Value {
+    match schema {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                if matches!(
+                    k.as_str(),
+                    "$schema" | "additionalProperties" | "default" | "$id" | "examples"
+                ) {
+                    continue;
+                }
+                out.insert(k.clone(), sanitize_gemini_schema(v));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_gemini_schema).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Translates [`CanonicalRequest`] to Gemini `generateContent` JSON with full tool-calling support.
 pub fn build_gemini_request(req: &CanonicalRequest, _upstream_model: &str) -> Value {
     let mut obj = Map::new();
     if let Some(sys) = &req.system {
@@ -846,33 +1001,85 @@ pub fn build_gemini_request(req: &CanonicalRequest, _upstream_model: &str) -> Va
         }
     }
 
-    let contents: Vec<Value> = req
-        .messages
-        .iter()
-        .map(|msg| {
-            let role = match msg.role {
-                CanonicalRole::Assistant => "model",
-                CanonicalRole::User | CanonicalRole::Tool => "user",
-            };
-            let parts: Vec<Value> = msg
-                .blocks
-                .iter()
-                .map(|b| match b {
-                    CanonicalContentBlock::Text { text } => json!({ "text": text }),
-                    CanonicalContentBlock::ToolResult {
-                        tool_use_id,
-                        content,
-                        ..
-                    } => json!({ "text": format!("[tool_result:{tool_use_id}] {content}") }),
-                    CanonicalContentBlock::ToolUse { name, input, .. } => {
-                        json!({ "text": format!("[tool_use:{name}] {input}") })
+    // Track tool_use_id -> function name so ToolResult blocks resolve their Gemini functionResponse.name.
+    let mut tool_name_by_id: BTreeMap<String, String> = BTreeMap::new();
+    for msg in &req.messages {
+        for b in &msg.blocks {
+            if let CanonicalContentBlock::ToolUse { id, name, .. } = b {
+                tool_name_by_id.insert(id.clone(), name.clone());
+            }
+        }
+    }
+
+    let mut contents = Vec::new();
+    for msg in &req.messages {
+        let role = match msg.role {
+            CanonicalRole::Assistant => "model",
+            CanonicalRole::User | CanonicalRole::Tool => "user",
+        };
+        let mut parts = Vec::new();
+        for b in &msg.blocks {
+            match b {
+                CanonicalContentBlock::Text { text } => {
+                    if !text.is_empty() {
+                        parts.push(json!({ "text": text }));
                     }
-                })
-                .collect();
-            json!({ "role": role, "parts": parts })
-        })
-        .collect();
+                }
+                CanonicalContentBlock::Thinking { .. } => {}
+                CanonicalContentBlock::ToolUse { name, input, .. } => {
+                    parts.push(json!({
+                        "functionCall": {
+                            "name": name,
+                            "args": input
+                        }
+                    }));
+                }
+                CanonicalContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } => {
+                    let fn_name = tool_name_by_id
+                        .get(tool_use_id)
+                        .cloned()
+                        .unwrap_or_else(|| "tool".to_string());
+                    parts.push(json!({
+                        "functionResponse": {
+                            "name": fn_name,
+                            "response": {
+                                "content": content,
+                                "is_error": is_error
+                            }
+                        }
+                    }));
+                }
+            }
+        }
+        if !parts.is_empty() {
+            contents.push(json!({ "role": role, "parts": parts }));
+        }
+    }
     obj.insert("contents".into(), Value::Array(contents));
+
+    if !req.tools.is_empty() {
+        let declarations: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| {
+                let mut decl = Map::new();
+                decl.insert("name".into(), json!(t.name));
+                if let Some(desc) = &t.description {
+                    decl.insert("description".into(), json!(desc));
+                }
+                decl.insert("parameters".into(), sanitize_gemini_schema(&t.input_schema));
+                Value::Object(decl)
+            })
+            .collect();
+        obj.insert(
+            "tools".into(),
+            json!([{ "functionDeclarations": declarations }]),
+        );
+    }
 
     let mut gen_cfg = Map::new();
     if let Some(max_tokens) = req.max_tokens {
@@ -929,6 +1136,17 @@ pub fn parse_anthropic_response(body: &Value, fallback_model: &str) -> Result<Ca
                     if let Some(text) = item.get("text").and_then(Value::as_str) {
                         blocks.push(CanonicalContentBlock::Text {
                             text: text.to_string(),
+                        });
+                    }
+                }
+                "thinking" => {
+                    if let Some(thinking) = item.get("thinking").and_then(Value::as_str) {
+                        blocks.push(CanonicalContentBlock::Thinking {
+                            thinking: thinking.to_string(),
+                            signature: item
+                                .get("signature")
+                                .and_then(Value::as_str)
+                                .map(ToString::to_string),
                         });
                     }
                 }
@@ -996,6 +1214,18 @@ pub fn parse_openai_chat_response(body: &Value, fallback_model: &str) -> Result<
 
     let message = choice.get("message").unwrap_or(&Value::Null);
     let mut blocks = Vec::new();
+    if let Some(reasoning) = message
+        .get("reasoning_content")
+        .or_else(|| message.get("reasoning"))
+        .and_then(Value::as_str)
+    {
+        if !reasoning.is_empty() {
+            blocks.push(CanonicalContentBlock::Thinking {
+                thinking: reasoning.to_string(),
+                signature: None,
+            });
+        }
+    }
     if let Some(content) = message.get("content") {
         let text = extract_text_content(content);
         if !text.is_empty() {
@@ -1075,25 +1305,69 @@ pub fn parse_openai_responses_response(
         .to_string();
 
     let mut blocks = Vec::new();
-    if let Some(output_text) = body.get("output_text").and_then(Value::as_str) {
-        if !output_text.is_empty() {
-            blocks.push(CanonicalContentBlock::Text {
-                text: output_text.to_string(),
-            });
-        }
-    }
-    if blocks.is_empty() {
-        if let Some(outputs) = body.get("output").and_then(Value::as_array) {
-            for item in outputs {
-                if let Some(content) = item.get("content").and_then(Value::as_array) {
-                    for part in content {
-                        if let Some(text) = part.get("text").and_then(Value::as_str) {
-                            blocks.push(CanonicalContentBlock::Text {
-                                text: text.to_string(),
-                            });
+    let mut has_tool_call = false;
+    if let Some(outputs) = body.get("output").and_then(Value::as_array) {
+        for item in outputs {
+            match item.get("type").and_then(Value::as_str).unwrap_or_default() {
+                "function_call" => {
+                    has_tool_call = true;
+                    let call_id = item
+                        .get("call_id")
+                        .or_else(|| item.get("id"))
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("fc_{}", Uuid::new_v4().simple()));
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown_tool")
+                        .to_string();
+                    let args_raw = item
+                        .get("arguments")
+                        .and_then(Value::as_str)
+                        .unwrap_or("{}");
+                    let input = serde_json::from_str::<Value>(args_raw)
+                        .unwrap_or_else(|_| json!({ "raw": args_raw }));
+                    blocks.push(CanonicalContentBlock::ToolUse {
+                        id: call_id,
+                        name,
+                        input,
+                    });
+                }
+                "reasoning" => {
+                    if let Some(summary) = item.get("summary").and_then(Value::as_array) {
+                        for part in summary {
+                            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                                if !text.is_empty() {
+                                    blocks.push(CanonicalContentBlock::Thinking {
+                                        thinking: text.to_string(),
+                                        signature: None,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
+                _ => {
+                    if let Some(content) = item.get("content").and_then(Value::as_array) {
+                        for part in content {
+                            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                                blocks.push(CanonicalContentBlock::Text {
+                                    text: text.to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if blocks.is_empty() {
+        if let Some(output_text) = body.get("output_text").and_then(Value::as_str) {
+            if !output_text.is_empty() {
+                blocks.push(CanonicalContentBlock::Text {
+                    text: output_text.to_string(),
+                });
             }
         }
     }
@@ -1111,7 +1385,11 @@ pub fn parse_openai_responses_response(
         id,
         model,
         blocks,
-        stop_reason: CanonicalStopReason::EndTurn,
+        stop_reason: if has_tool_call {
+            CanonicalStopReason::ToolUse
+        } else {
+            CanonicalStopReason::EndTurn
+        },
         usage: TokenUsage::new(input_tokens, output_tokens),
     })
 }
@@ -1126,18 +1404,46 @@ pub fn parse_gemini_response(body: &Value, fallback_model: &str) -> Result<Canon
         .ok_or_else(|| HarnessError::Protocol("gemini response missing `candidates[0]`".into()))?;
 
     let mut blocks = Vec::new();
+    let mut has_tool_call = false;
     if let Some(parts) = candidate.pointer("/content/parts").and_then(Value::as_array) {
         for part in parts {
+            let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
             if let Some(text) = part.get("text").and_then(Value::as_str) {
-                blocks.push(CanonicalContentBlock::Text {
-                    text: text.to_string(),
+                if !text.is_empty() {
+                    if is_thought {
+                        blocks.push(CanonicalContentBlock::Thinking {
+                            thinking: text.to_string(),
+                            signature: None,
+                        });
+                    } else {
+                        blocks.push(CanonicalContentBlock::Text {
+                            text: text.to_string(),
+                        });
+                    }
+                }
+            }
+            if let Some(fc) = part.get("functionCall") {
+                has_tool_call = true;
+                let name = fc
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown_tool")
+                    .to_string();
+                let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                blocks.push(CanonicalContentBlock::ToolUse {
+                    id: format!("gcall_{}", Uuid::new_v4().simple()),
+                    name,
+                    input: args,
                 });
             }
         }
     }
 
-    let stop_reason =
-        CanonicalStopReason::from_gemini(candidate.get("finishReason").and_then(Value::as_str));
+    let stop_reason = if has_tool_call {
+        CanonicalStopReason::ToolUse
+    } else {
+        CanonicalStopReason::from_gemini(candidate.get("finishReason").and_then(Value::as_str))
+    };
     let input_tokens = body
         .pointer("/usageMetadata/promptTokenCount")
         .and_then(Value::as_u64)
@@ -1168,6 +1474,18 @@ pub fn render_anthropic_response(resp: &CanonicalResponse, client_model: Option<
         match block {
             CanonicalContentBlock::Text { text } => {
                 content.push(json!({ "type": "text", "text": text }));
+            }
+            CanonicalContentBlock::Thinking {
+                thinking,
+                signature,
+            } => {
+                let mut m = Map::new();
+                m.insert("type".into(), json!("thinking"));
+                m.insert("thinking".into(), json!(thinking));
+                if let Some(sig) = signature {
+                    m.insert("signature".into(), json!(sig));
+                }
+                content.push(Value::Object(m));
             }
             CanonicalContentBlock::ToolUse { id, name, input } => {
                 content.push(json!({
@@ -1206,6 +1524,7 @@ pub fn render_openai_chat_response(resp: &CanonicalResponse, client_model: Optio
     for block in &resp.blocks {
         match block {
             CanonicalContentBlock::Text { text } => texts.push(text.as_str()),
+            CanonicalContentBlock::Thinking { .. } => {}
             CanonicalContentBlock::ToolUse { id, name, input } => {
                 tool_calls.push(json!({
                     "id": id,
@@ -1461,6 +1780,15 @@ impl UpstreamStreamDecoder {
             .and_then(|arr| arr.first())
         {
             if let Some(delta) = choice.get("delta") {
+                if let Some(reasoning) = delta
+                    .get("reasoning_content")
+                    .or_else(|| delta.get("reasoning"))
+                    .and_then(Value::as_str)
+                {
+                    if !reasoning.is_empty() {
+                        events.push(CanonicalStreamEvent::ThinkingDelta(reasoning.to_string()));
+                    }
+                }
                 if let Some(content) = delta.get("content").and_then(Value::as_str) {
                     if !content.is_empty() {
                         events.push(CanonicalStreamEvent::TextDelta(content.to_string()));
@@ -1469,25 +1797,46 @@ impl UpstreamStreamDecoder {
                 if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
                     for tc in tool_calls {
                         let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                        if let std::collections::btree_map::Entry::Vacant(entry) =
-                            self.active_tools.entry(idx)
-                        {
-                            let id = tc
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .map(ToString::to_string)
-                                .unwrap_or_else(|| format!("call_{}", Uuid::new_v4().simple()));
-                            let name = tc
-                                .pointer("/function/name")
-                                .and_then(Value::as_str)
-                                .unwrap_or("unknown_tool")
-                                .to_string();
-                            entry.insert((id.clone(), name.clone()));
-                            events.push(CanonicalStreamEvent::ToolUseStart {
-                                index: idx,
-                                id,
-                                name,
-                            });
+                        let incoming_id = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty());
+                        let incoming_name = tc
+                            .pointer("/function/name")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty());
+                        match self.active_tools.get_mut(&idx) {
+                            None => {
+                                let id = incoming_id
+                                    .map(ToString::to_string)
+                                    .unwrap_or_else(|| format!("call_{}", Uuid::new_v4().simple()));
+                                let name = incoming_name.unwrap_or("").to_string();
+                                self.active_tools.insert(idx, (id.clone(), name.clone()));
+                                events.push(CanonicalStreamEvent::ToolUseStart {
+                                    index: idx,
+                                    id,
+                                    name,
+                                });
+                            }
+                            Some((existing_id, existing_name)) => {
+                                let mut updated = false;
+                                if existing_name.is_empty() {
+                                    if let Some(n) = incoming_name {
+                                        *existing_name = n.to_string();
+                                        updated = true;
+                                    }
+                                }
+                                if let Some(new_id) = incoming_id {
+                                    if existing_id.starts_with("call_") && existing_id != new_id {
+                                        *existing_id = new_id.to_string();
+                                        updated = true;
+                                    }
+                                }
+                                if updated {
+                                    events.push(CanonicalStreamEvent::ToolUseStart {
+                                        index: idx,
+                                        id: existing_id.clone(),
+                                        name: existing_name.clone(),
+                                    });
+                                }
+                            }
                         }
                         if let Some(args) = tc
                             .pointer("/function/arguments")
@@ -1577,6 +1926,15 @@ impl UpstreamStreamDecoder {
                                 }
                             }
                         }
+                        "thinking_delta" => {
+                            if let Some(thinking) = delta.get("thinking").and_then(Value::as_str) {
+                                if !thinking.is_empty() {
+                                    events.push(CanonicalStreamEvent::ThinkingDelta(
+                                        thinking.to_string(),
+                                    ));
+                                }
+                            }
+                        }
                         "input_json_delta" => {
                             if let Some(part) = delta.get("partial_json").and_then(Value::as_str) {
                                 if !part.is_empty() {
@@ -1653,6 +2011,92 @@ impl UpstreamStreamDecoder {
                     }
                 }
             }
+            "response.reasoning_summary_text.delta" => {
+                if let Some(delta) = json.get("delta").and_then(Value::as_str) {
+                    if !delta.is_empty() {
+                        events.push(CanonicalStreamEvent::ThinkingDelta(delta.to_string()));
+                    }
+                }
+            }
+            "response.output_item.added" => {
+                let idx = json
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if let Some(item) = json.get("item") {
+                    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                        let id = item
+                            .get("call_id")
+                            .or_else(|| item.get("id"))
+                            .and_then(Value::as_str)
+                            .map(ToString::to_string)
+                            .unwrap_or_else(|| format!("fc_{}", Uuid::new_v4().simple()));
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown_tool")
+                            .to_string();
+                        self.active_tools.insert(idx, (id.clone(), name.clone()));
+                        self.stop_reason = CanonicalStopReason::ToolUse;
+                        events.push(CanonicalStreamEvent::ToolUseStart {
+                            index: idx,
+                            id,
+                            name,
+                        });
+                    }
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                let idx = json
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if let Some(delta) = json.get("delta").and_then(Value::as_str) {
+                    if !delta.is_empty() {
+                        events.push(CanonicalStreamEvent::ToolUseInputDelta {
+                            index: idx,
+                            partial_json: delta.to_string(),
+                        });
+                    }
+                }
+            }
+            "response.output_item.done" => {
+                let idx = json
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if let Some(item) = json.get("item") {
+                    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                        self.stop_reason = CanonicalStopReason::ToolUse;
+                        if let Some(args) = item.get("arguments").and_then(Value::as_str) {
+                            if !args.is_empty() && !self.active_tools.contains_key(&idx) {
+                                let id = item
+                                    .get("call_id")
+                                    .or_else(|| item.get("id"))
+                                    .and_then(Value::as_str)
+                                    .map(ToString::to_string)
+                                    .unwrap_or_else(|| format!("fc_{}", Uuid::new_v4().simple()));
+                                let name = item
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("unknown_tool")
+                                    .to_string();
+                                events.push(CanonicalStreamEvent::ToolUseStart {
+                                    index: idx,
+                                    id,
+                                    name,
+                                });
+                                events.push(CanonicalStreamEvent::ToolUseInputDelta {
+                                    index: idx,
+                                    partial_json: args.to_string(),
+                                });
+                            }
+                        }
+                        self.active_tools.remove(&idx);
+                        events.push(CanonicalStreamEvent::ToolUseStop { index: idx });
+                    }
+                }
+            }
             "response.completed" => {
                 if let Some(in_tok) = json
                     .pointer("/response/usage/input_tokens")
@@ -1710,16 +2154,47 @@ impl UpstreamStreamDecoder {
             .and_then(|arr| arr.first())
         {
             if let Some(parts) = candidate.pointer("/content/parts").and_then(Value::as_array) {
-                for part in parts {
+                for (pidx, part) in parts.iter().enumerate() {
+                    let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
                     if let Some(text) = part.get("text").and_then(Value::as_str) {
                         if !text.is_empty() {
-                            events.push(CanonicalStreamEvent::TextDelta(text.to_string()));
+                            if is_thought {
+                                events.push(CanonicalStreamEvent::ThinkingDelta(text.to_string()));
+                            } else {
+                                events.push(CanonicalStreamEvent::TextDelta(text.to_string()));
+                            }
                         }
+                    }
+                    if let Some(fc) = part.get("functionCall") {
+                        let name = fc
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown_tool")
+                            .to_string();
+                        let args_json = fc
+                            .get("args")
+                            .map(|a| serde_json::to_string(a).unwrap_or_else(|_| "{}".into()))
+                            .unwrap_or_else(|| "{}".into());
+                        let call_id = format!("gcall_{}", Uuid::new_v4().simple());
+                        let idx = 1000 + pidx + self.active_tools.len();
+                        self.stop_reason = CanonicalStopReason::ToolUse;
+                        events.push(CanonicalStreamEvent::ToolUseStart {
+                            index: idx,
+                            id: call_id,
+                            name,
+                        });
+                        events.push(CanonicalStreamEvent::ToolUseInputDelta {
+                            index: idx,
+                            partial_json: args_json,
+                        });
+                        events.push(CanonicalStreamEvent::ToolUseStop { index: idx });
                     }
                 }
             }
             if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
-                self.stop_reason = CanonicalStopReason::from_gemini(Some(reason));
+                if self.stop_reason != CanonicalStopReason::ToolUse {
+                    self.stop_reason = CanonicalStopReason::from_gemini(Some(reason));
+                }
             }
         }
         events
@@ -1772,6 +2247,10 @@ impl AnthropicStreamEncoder {
                     };
                     self.emit_message_start(&mut out, *input_tokens);
                 }
+            }
+            CanonicalStreamEvent::ThinkingDelta(_) => {
+                // Thinking blocks are forwarded by the native agent UI; omitted from synthetic Anthropic SSE replay
+                // because Anthropic requires cryptographic thinking signatures when re-emitted.
             }
             CanonicalStreamEvent::TextDelta(text) => {
                 if !self.started {
@@ -1965,6 +2444,19 @@ impl OpenAiStreamEncoder {
                 if !self.sent_role {
                     self.sent_role = true;
                     self.push_chunk(&mut out, json!({ "role": "assistant" }), None, None);
+                }
+            }
+            CanonicalStreamEvent::ThinkingDelta(thinking) => {
+                if !self.sent_role {
+                    self.sent_role = true;
+                    self.push_chunk(
+                        &mut out,
+                        json!({ "role": "assistant", "reasoning_content": thinking }),
+                        None,
+                        None,
+                    );
+                } else {
+                    self.push_chunk(&mut out, json!({ "reasoning_content": thinking }), None, None);
                 }
             }
             CanonicalStreamEvent::TextDelta(text) => {
@@ -2223,5 +2715,201 @@ mod tests {
         assert_eq!(blocks[0]["type"], "tool_result");
         assert_eq!(blocks[0]["tool_use_id"], "call_1");
         assert_eq!(blocks[1]["tool_use_id"], "call_2");
+    }
+
+    #[test]
+    fn openai_responses_tool_calling_and_streaming_roundtrip() {
+        let req = CanonicalRequest {
+            model: "gpt-4.1".into(),
+            system: Some("You are a coder.".into()),
+            messages: vec![
+                CanonicalMessage::text(CanonicalRole::User, "Read README"),
+                CanonicalMessage {
+                    role: CanonicalRole::Assistant,
+                    blocks: vec![CanonicalContentBlock::ToolUse {
+                        id: "fc_1".into(),
+                        name: "read".into(),
+                        input: json!({ "file_path": "README.md" }),
+                    }],
+                },
+                CanonicalMessage {
+                    role: CanonicalRole::Tool,
+                    blocks: vec![CanonicalContentBlock::ToolResult {
+                        tool_use_id: "fc_1".into(),
+                        content: "# RiffWave".into(),
+                        is_error: false,
+                    }],
+                },
+            ],
+            tools: vec![CanonicalTool {
+                name: "read".into(),
+                description: Some("Read file".into()),
+                input_schema: json!({ "type": "object", "properties": { "file_path": { "type": "string" } } }),
+            }],
+            max_tokens: Some(1024),
+            temperature: None,
+            top_p: None,
+            stop_sequences: Vec::new(),
+            stream: true,
+        };
+
+        let body = build_openai_responses_request(&req, "gpt-4.1");
+        assert_eq!(body["tools"][0]["type"], "function");
+        assert_eq!(body["tools"][0]["name"], "read");
+        assert_eq!(body["input"][1]["type"], "function_call");
+        assert_eq!(body["input"][1]["call_id"], "fc_1");
+        assert_eq!(body["input"][2]["type"], "function_call_output");
+        assert_eq!(body["input"][2]["output"], "# RiffWave");
+
+        let resp_json = json!({
+            "id": "resp_1",
+            "model": "gpt-4.1",
+            "output": [
+                { "type": "reasoning", "summary": [{ "text": "Need to inspect Cargo.toml" }] },
+                { "type": "function_call", "call_id": "fc_2", "name": "read", "arguments": "{\"file_path\":\"Cargo.toml\"}" }
+            ],
+            "usage": { "input_tokens": 50, "output_tokens": 12 }
+        });
+        let parsed = parse_openai_responses_response(&resp_json, "gpt-4.1").unwrap();
+        assert_eq!(parsed.stop_reason, CanonicalStopReason::ToolUse);
+        assert_eq!(parsed.combined_thinking(), "Need to inspect Cargo.toml");
+        assert!(parsed.blocks.iter().any(|b| matches!(b, CanonicalContentBlock::ToolUse { id, name, .. } if id == "fc_2" && name == "read")));
+    }
+
+    #[test]
+    fn gemini_function_declarations_and_streaming_roundtrip() {
+        let req = CanonicalRequest {
+            model: "gemini-2.5-pro".into(),
+            system: Some("Sys".into()),
+            messages: vec![
+                CanonicalMessage::text(CanonicalRole::User, "List files"),
+                CanonicalMessage {
+                    role: CanonicalRole::Assistant,
+                    blocks: vec![CanonicalContentBlock::ToolUse {
+                        id: "g_1".into(),
+                        name: "list_dir".into(),
+                        input: json!({ "path": "." }),
+                    }],
+                },
+                CanonicalMessage {
+                    role: CanonicalRole::Tool,
+                    blocks: vec![CanonicalContentBlock::ToolResult {
+                        tool_use_id: "g_1".into(),
+                        content: "src/\nCargo.toml".into(),
+                        is_error: false,
+                    }],
+                },
+            ],
+            tools: vec![CanonicalTool {
+                name: "list_dir".into(),
+                description: Some("List directory".into()),
+                input_schema: json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": { "path": { "type": "string", "default": "." } }
+                }),
+            }],
+            max_tokens: Some(512),
+            temperature: None,
+            top_p: None,
+            stop_sequences: Vec::new(),
+            stream: false,
+        };
+
+        let body = build_gemini_request(&req, "gemini-2.5-pro");
+        let decl = &body["tools"][0]["functionDeclarations"][0];
+        assert_eq!(decl["name"], "list_dir");
+        assert!(decl["parameters"].get("$schema").is_none());
+        assert!(decl["parameters"].get("additionalProperties").is_none());
+        assert_eq!(body["contents"][1]["parts"][0]["functionCall"]["name"], "list_dir");
+        assert_eq!(body["contents"][2]["parts"][0]["functionResponse"]["name"], "list_dir");
+
+        let resp_json = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "text": "Thinking about repo", "thought": true },
+                        { "functionCall": { "name": "read", "args": { "file_path": "src/main.rs" } } }
+                    ]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": { "promptTokenCount": 30, "candidatesTokenCount": 10 }
+        });
+        let parsed = parse_gemini_response(&resp_json, "gemini-2.5-pro").unwrap();
+        assert_eq!(parsed.stop_reason, CanonicalStopReason::ToolUse);
+        assert_eq!(parsed.combined_thinking(), "Thinking about repo");
+    }
+
+    #[test]
+    fn deepseek_reasoning_content_and_split_tool_name_streaming() {
+        let raw_sse = concat!(
+            "data: {\"id\":\"ds-1\",\"model\":\"deepseek-reasoner\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Step 1\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"ds-1\",\"model\":\"deepseek-reasoner\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_abc\",\"function\":{\"name\":\"\",\"arguments\":\"{\\\"file_\"}}]},\"finish_reason\":null}]}\n\n",
+            "data: {\"id\":\"ds-1\",\"model\":\"deepseek-reasoner\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"read\",\"arguments\":\"path\\\":\\\"a.rs\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let mut parser = SseParser::default();
+        let mut decoder = UpstreamStreamDecoder::new(WireProtocol::OpenAiChat, "deepseek-reasoner");
+        let mut got_thinking = String::new();
+        let mut last_name = String::new();
+        for frame in parser.push_str(raw_sse) {
+            for ev in decoder.decode_frame(&frame) {
+                match ev {
+                    CanonicalStreamEvent::ThinkingDelta(t) => got_thinking.push_str(&t),
+                    CanonicalStreamEvent::ToolUseStart { name, .. } => {
+                        if !name.is_empty() {
+                            last_name = name;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(got_thinking, "Step 1");
+        assert_eq!(last_name, "read");
+
+        // Anthropic thinking_delta
+        let ant_sse = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Let me check\"}}\n\n";
+        let mut p2 = SseParser::default();
+        let mut d2 = UpstreamStreamDecoder::new(WireProtocol::AnthropicMessages, "claude");
+        let mut ant_think = String::new();
+        for f in p2.push_str(ant_sse) {
+            for ev in d2.decode_frame(&f) {
+                if let CanonicalStreamEvent::ThinkingDelta(t) = ev {
+                    ant_think.push_str(&t);
+                }
+            }
+        }
+        assert_eq!(ant_think, "Let me check");
+
+        // Ensure OpenAI outbound attaches reasoning_content when assistant carries tool_calls
+        let req = CanonicalRequest {
+            model: "deepseek-reasoner".into(),
+            system: None,
+            messages: vec![CanonicalMessage {
+                role: CanonicalRole::Assistant,
+                blocks: vec![
+                    CanonicalContentBlock::Thinking {
+                        thinking: "Reasoned".into(),
+                        signature: None,
+                    },
+                    CanonicalContentBlock::ToolUse {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        input: json!({}),
+                    },
+                ],
+            }],
+            tools: Vec::new(),
+            max_tokens: None,
+            temperature: None,
+            top_p: None,
+            stop_sequences: Vec::new(),
+            stream: false,
+        };
+        let oa = build_openai_chat_request(&req, "deepseek-reasoner");
+        assert_eq!(oa["messages"][0]["reasoning_content"], "Reasoned");
     }
 }

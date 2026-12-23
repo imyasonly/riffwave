@@ -1,10 +1,126 @@
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
+use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{GitError, Result};
+
+/// Structured record of a real `git` subprocess executed by `core-git`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommandLogEntry {
+    pub id: String,
+    pub timestamp: String,
+    pub cwd: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub exit_code: i32,
+    pub duration_ms: u64,
+    pub stdout: String,
+    pub stderr: String,
+    pub category: String,
+    pub is_readonly: bool,
+}
+
+type GitCommandObserver = Arc<dyn Fn(GitCommandLogEntry) + Send + Sync>;
+
+static GIT_OBSERVER: OnceLock<GitCommandObserver> = OnceLock::new();
+static GIT_LOG_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Registers a global observer notified whenever `core-git` executes a `git` command.
+pub fn set_git_command_observer(observer: GitCommandObserver) {
+    let _ = GIT_OBSERVER.set(observer);
+}
+
+fn truncate_utf8_safe(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…\n[输出已截断，共 {} 字节]", &input[..end], input.len())
+}
+
+fn classify_git_command(args: &[&str]) -> (&'static str, bool) {
+    let sub = args.first().copied().unwrap_or("");
+    let sub2 = args.get(1).copied().unwrap_or("");
+    match sub {
+        "fetch" | "pull" | "push" | "ls-remote" => ("remote", false),
+        "remote" => {
+            if args.is_empty()
+                || sub2 == "-v"
+                || sub2 == "show"
+                || sub2 == "get-url"
+                || args.len() == 1
+            {
+                ("query", true)
+            } else {
+                ("remote", false)
+            }
+        }
+        "commit" | "revert" | "cherry-pick" | "reset" => ("commit", false),
+        "checkout" | "switch" => ("branch", false),
+        "branch" => {
+            let mutating = args.iter().any(|a| {
+                matches!(
+                    *a,
+                    "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "--delete" | "--move" | "--set-upstream-to" | "-u"
+                )
+            }) || (!sub2.is_empty() && !sub2.starts_with('-'));
+            if mutating {
+                ("branch", false)
+            } else {
+                ("query", true)
+            }
+        }
+        "tag" => {
+            let mutating = args.iter().any(|a| matches!(*a, "-d" | "-a" | "-s" | "-m"))
+                || (!sub2.is_empty() && !sub2.starts_with('-') && sub2 != "-l");
+            if mutating {
+                ("branch", false)
+            } else {
+                ("query", true)
+            }
+        }
+        "worktree" => {
+            if sub2 == "list" {
+                ("query", true)
+            } else {
+                ("branch", false)
+            }
+        }
+        "merge" | "rebase" | "apply" | "am" => ("merge", false),
+        "stash" => {
+            if matches!(sub2, "list" | "show") {
+                ("query", true)
+            } else {
+                ("stash", false)
+            }
+        }
+        "add" | "rm" | "restore" | "clean" | "init" | "update-ref" => ("index", false),
+        "config" => {
+            let readonly = args
+                .iter()
+                .any(|a| matches!(*a, "--get" | "--list" | "-l" | "--get-all" | "--get-regexp"));
+            if readonly {
+                ("query", true)
+            } else {
+                ("index", false)
+            }
+        }
+        "status" | "rev-parse" | "log" | "diff" | "show" | "ls-files" | "for-each-ref"
+        | "blame" | "reflog" | "cat-file" | "symbolic-ref" | "merge-base" | "check-ignore"
+        | "rev-list" | "diff-tree" | "shortlog" => ("query", true),
+        _ => ("other", false),
+    }
+}
 
 /// Captured output from a Git subprocess command (such as fetch/pull/push).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +449,7 @@ pub(crate) fn run_git_in_dir(
 
     configure_platform_command(&mut cmd);
 
+    let started = Instant::now();
     let mut child = cmd.spawn()?;
     if let Some(bytes) = stdin_data {
         if let Some(mut child_stdin) = child.stdin.take() {
@@ -341,8 +458,38 @@ pub(crate) fn run_git_in_dir(
     }
 
     let output = child.wait_with_output()?;
+    let duration_ms = started.elapsed().as_millis() as u64;
     let exit_code = output.status.code().unwrap_or(-1);
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+
+    if let Some(observer) = GIT_OBSERVER.get() {
+        let (category, is_readonly) = classify_git_command(args);
+        let max_bytes = if !is_readonly || exit_code != 0 {
+            64 * 1024
+        } else {
+            4 * 1024
+        };
+        let seq = GIT_LOG_SEQ.fetch_add(1, Ordering::Relaxed);
+        let stdout_preview = if is_readonly && exit_code == 0 {
+            String::new()
+        } else {
+            truncate_utf8_safe(&String::from_utf8_lossy(&output.stdout), max_bytes)
+        };
+        let stderr_preview = truncate_utf8_safe(&stderr, max_bytes);
+        observer(GitCommandLogEntry {
+            id: format!("gitlog-{seq}"),
+            timestamp: Local::now().format("%H:%M:%S").to_string(),
+            cwd: dir.to_string_lossy().into_owned(),
+            command: format!("git {}", args.join(" ")),
+            args: args.iter().map(|s| (*s).to_string()).collect(),
+            exit_code,
+            duration_ms,
+            stdout: stdout_preview,
+            stderr: stderr_preview,
+            category: category.to_string(),
+            is_readonly,
+        });
+    }
 
     Ok(RawCommandOutput {
         stdout: output.stdout,
@@ -388,5 +535,25 @@ mod tests {
         assert!(validate_git_arg("ref", "  --all  ").is_err());
         assert!(validate_git_arg("ref", "").is_err());
         assert!(validate_git_arg("ref", "main\n--all").is_err());
+    }
+
+    #[test]
+    fn classifies_git_commands_accurately() {
+        assert_eq!(classify_git_command(&["pull", "--ff-only"]), ("remote", false));
+        assert_eq!(classify_git_command(&["push", "origin", "main"]), ("remote", false));
+        assert_eq!(classify_git_command(&["fetch", "--all"]), ("remote", false));
+        assert_eq!(classify_git_command(&["status", "--porcelain=v2"]), ("query", true));
+        assert_eq!(classify_git_command(&["remote", "-v"]), ("query", true));
+        assert_eq!(classify_git_command(&["branch", "-D", "old"]), ("branch", false));
+        assert_eq!(classify_git_command(&["stash", "list"]), ("query", true));
+        assert_eq!(classify_git_command(&["stash", "push"]), ("stash", false));
+    }
+
+    #[test]
+    fn truncates_utf8_safely() {
+        let s = "中文日志内容测试";
+        let t = truncate_utf8_safe(s, 7);
+        assert!(t.starts_with("中文"));
+        assert!(t.contains("输出已截断"));
     }
 }

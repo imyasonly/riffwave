@@ -1,0 +1,644 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Clock,
+  CornerDownLeft,
+  Hash,
+  Loader2,
+  Search,
+  SplitSquareHorizontal,
+  X,
+} from "lucide-react";
+import { isImeComposing } from "@/lib/keyboard";
+import { riffwaveApi } from "@/lib/riffwave-api";
+import type { SymbolItem, WorkspaceFileEntry } from "@/types/riffwave";
+import {
+  getFileName,
+  getLanguageDotColor,
+  getParentDir,
+  getSymbolKindBadge,
+  inferLanguageTag,
+} from "./types";
+
+export interface QuickOpenModalProps {
+  open: boolean;
+  workspacePath: string;
+  isTauri: boolean;
+  recentPaths: string[];
+  activeFilePath: string | null;
+  activeFileContent?: string | null;
+  activeFileLanguage?: string | null;
+  includeIgnored?: boolean;
+  onClose: () => void;
+  onOpenFile: (
+    path: string,
+    options?: { line?: number; col?: number; splitRight?: boolean }
+  ) => void;
+}
+
+interface ParsedQuery {
+  mode: "file" | "line" | "symbol";
+  text: string;
+  line?: number;
+  col?: number;
+}
+
+function parseQuickOpenQuery(raw: string): ParsedQuery {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("@")) {
+    return { mode: "symbol", text: trimmed.slice(1).trim() };
+  }
+  if (trimmed.startsWith(":")) {
+    const m = trimmed.match(/^:(\d+)(?::(\d+))?$/);
+    if (m) {
+      return {
+        mode: "line",
+        text: "",
+        line: Math.max(1, Number.parseInt(m[1], 10)),
+        col: m[2] ? Math.max(1, Number.parseInt(m[2], 10)) : undefined,
+      };
+    }
+    return { mode: "line", text: trimmed.slice(1) };
+  }
+  const suffix = trimmed.match(/^(.*?):(\d+)(?::(\d+))?$/);
+  if (suffix && suffix[1].trim()) {
+    return {
+      mode: "file",
+      text: suffix[1].trim(),
+      line: Math.max(1, Number.parseInt(suffix[2], 10)),
+      col: suffix[3] ? Math.max(1, Number.parseInt(suffix[3], 10)) : undefined,
+    };
+  }
+  return { mode: "file", text: trimmed };
+}
+
+/** Lightweight fuzzy score returning score (>0) and matched character positions in target */
+function fuzzyMatch(
+  target: string,
+  pattern: string
+): { score: number; indices: number[] } | null {
+  if (!pattern) return { score: 1, indices: [] };
+  const tLower = target.toLowerCase();
+  const pLower = pattern.toLowerCase();
+
+  // Exact substring bonus
+  const subIdx = tLower.indexOf(pLower);
+  if (subIdx >= 0) {
+    const indices = Array.from({ length: pLower.length }, (_, i) => subIdx + i);
+    const startBonus = subIdx === 0 ? 120 : 60;
+    const boundaryBonus =
+      subIdx > 0 && /[\\/_.\-\s]/.test(target[subIdx - 1]) ? 40 : 0;
+    return {
+      score: 200 + startBonus + boundaryBonus - subIdx - target.length * 0.1,
+      indices,
+    };
+  }
+
+  let pi = 0;
+  let score = 0;
+  let consecutive = 0;
+  const indices: number[] = [];
+
+  for (let ti = 0; ti < tLower.length && pi < pLower.length; ti++) {
+    if (tLower[ti] === pLower[pi]) {
+      indices.push(ti);
+      consecutive += 1;
+      score += 10 + consecutive * 6;
+      if (ti === 0 || /[\\/_.\-\s]/.test(target[ti - 1])) {
+        score += 15;
+      }
+      pi += 1;
+    } else {
+      consecutive = 0;
+    }
+  }
+
+  if (pi !== pLower.length) return null;
+  return { score: score - target.length * 0.15, indices };
+}
+
+function renderMatchedText(text: string, indices: number[]) {
+  if (indices.length === 0) return <span>{text}</span>;
+  const hitSet = new Set(indices);
+  return (
+    <>
+      {Array.from(text).map((ch, idx) =>
+        hitSet.has(idx) ? (
+          <span
+            key={idx}
+            className="font-semibold"
+            style={{ color: "var(--accent-primary)" }}
+          >
+            {ch}
+          </span>
+        ) : (
+          <span key={idx}>{ch}</span>
+        )
+      )}
+    </>
+  );
+}
+
+interface DisplayFileItem {
+  path: string;
+  name: string;
+  dir: string;
+  language?: string;
+  isRecent: boolean;
+  nameIndices: number[];
+}
+
+export function QuickOpenModal({
+  open,
+  workspacePath,
+  isTauri,
+  recentPaths,
+  activeFilePath,
+  activeFileContent = null,
+  activeFileLanguage = null,
+  includeIgnored = false,
+  onClose,
+  onOpenFile,
+}: QuickOpenModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const activeItemRef = useRef<HTMLButtonElement>(null);
+
+  const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
+
+  const [symbols, setSymbols] = useState<SymbolItem[]>([]);
+  const [symbolsLoading, setSymbolsLoading] = useState(false);
+  const [symbolsError, setSymbolsError] = useState<string | null>(null);
+  const symbolsLoadedForRef = useRef<string>("");
+
+  const parsed = useMemo(() => parseQuickOpenQuery(query), [query]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.showModal();
+      setQuery("");
+      setSelectedIndex(0);
+      symbolsLoadedForRef.current = "";
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  // Fetch flat file list when opening
+  useEffect(() => {
+    if (!open || !isTauri || !workspacePath.trim()) {
+      return;
+    }
+    let cancelled = false;
+    setFilesLoading(true);
+    setFilesError(null);
+    riffwaveApi
+      .listWorkspaceFiles(workspacePath, { maxFiles: 20000, includeIgnored })
+      .then((list) => {
+        if (!cancelled) setFiles(list);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFiles([]);
+          setFilesError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFilesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isTauri, workspacePath, includeIgnored]);
+
+  // Lazily fetch symbols for active file when query enters `@` mode
+  useEffect(() => {
+    if (!open || parsed.mode !== "symbol") return;
+    if (!activeFilePath) {
+      setSymbols([]);
+      setSymbolsError("当前未打开文件");
+      return;
+    }
+    const cacheKey = `${workspacePath}::${activeFilePath}::${activeFileContent?.length ?? "disk"}`;
+    if (symbolsLoadedForRef.current === cacheKey) return;
+
+    let cancelled = false;
+    setSymbolsLoading(true);
+    setSymbolsError(null);
+
+    const load = async () => {
+      let content = activeFileContent;
+      let language = activeFileLanguage || inferLanguageTag(activeFilePath);
+      if (content === null || content === undefined) {
+        if (!isTauri) {
+          throw new Error("浏览器预览模式无法读取当前文件内容");
+        }
+        const full = await riffwaveApi.readFullFileText(workspacePath, activeFilePath);
+        content = full.content;
+        language = full.language || language;
+      }
+      const list = await riffwaveApi.getFileSymbols(content, language);
+      if (!cancelled) {
+        symbolsLoadedForRef.current = cacheKey;
+        setSymbols(list);
+      }
+    };
+
+    load()
+      .catch((err) => {
+        if (!cancelled) {
+          setSymbols([]);
+          setSymbolsError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSymbolsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, parsed.mode, activeFilePath, activeFileContent, activeFileLanguage, workspacePath, isTauri]);
+
+  const fileResults = useMemo<DisplayFileItem[]>(() => {
+    const recentSet = new Set(recentPaths);
+    const byPath = new Map<string, WorkspaceFileEntry>();
+    for (const f of files) byPath.set(f.path, f);
+
+    if (!parsed.text) {
+      const items: DisplayFileItem[] = [];
+      for (const p of recentPaths) {
+        const entry = byPath.get(p);
+        items.push({
+          path: p,
+          name: entry?.name || getFileName(p),
+          dir: getParentDir(p),
+          language: entry?.language,
+          isRecent: true,
+          nameIndices: [],
+        });
+      }
+      for (const f of files) {
+        if (items.length >= 60) break;
+        if (recentSet.has(f.path)) continue;
+        items.push({
+          path: f.path,
+          name: f.name,
+          dir: getParentDir(f.path),
+          language: f.language,
+          isRecent: false,
+          nameIndices: [],
+        });
+      }
+      return items;
+    }
+
+    const scored: Array<{ score: number; item: DisplayFileItem }> = [];
+    const seen = new Set<string>();
+    const consider = (path: string, name: string, language?: string) => {
+      if (seen.has(path)) return;
+      seen.add(path);
+      const nameHit = fuzzyMatch(name, parsed.text);
+      const pathHit = fuzzyMatch(path, parsed.text);
+      if (!nameHit && !pathHit) return;
+      const baseScore = Math.max(nameHit ? nameHit.score + 150 : 0, pathHit?.score ?? 0);
+      scored.push({
+        score: baseScore + (recentSet.has(path) ? 25 : 0),
+        item: {
+          path,
+          name,
+          dir: getParentDir(path),
+          language,
+          isRecent: recentSet.has(path),
+          nameIndices: nameHit?.indices ?? [],
+        },
+      });
+    };
+
+    for (const p of recentPaths) {
+      const entry = byPath.get(p);
+      consider(p, entry?.name || getFileName(p), entry?.language);
+    }
+    for (const f of files) {
+      consider(f.path, f.name, f.language);
+    }
+
+    return scored
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 60)
+      .map((s) => s.item);
+  }, [files, recentPaths, parsed.text]);
+
+  const symbolResults = useMemo(() => {
+    if (parsed.mode !== "symbol") return [];
+    if (!parsed.text) {
+      return symbols.map((sym) => ({ sym, indices: [] as number[] }));
+    }
+    const scored: Array<{ score: number; sym: SymbolItem; indices: number[] }> = [];
+    for (const sym of symbols) {
+      const hit = fuzzyMatch(sym.name, parsed.text);
+      if (hit) {
+        scored.push({ score: hit.score, sym, indices: hit.indices });
+      } else if (sym.detail && sym.detail.toLowerCase().includes(parsed.text.toLowerCase())) {
+        scored.push({ score: 5, sym, indices: [] });
+      }
+    }
+    return scored.sort((a, b) => b.score - a.score);
+  }, [parsed.mode, parsed.text, symbols]);
+
+  const totalCount =
+    parsed.mode === "symbol"
+      ? symbolResults.length
+      : parsed.mode === "line"
+        ? activeFilePath && parsed.line
+          ? 1
+          : 0
+        : fileResults.length;
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query, parsed.mode]);
+
+  useEffect(() => {
+    activeItemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex]);
+
+  const activateSelection = (splitRight: boolean) => {
+    if (parsed.mode === "line") {
+      if (activeFilePath && parsed.line) {
+        onOpenFile(activeFilePath, { line: parsed.line, col: parsed.col, splitRight });
+        onClose();
+      }
+      return;
+    }
+    if (parsed.mode === "symbol") {
+      const entry = symbolResults[selectedIndex];
+      if (activeFilePath && entry) {
+        onOpenFile(activeFilePath, {
+          line: entry.sym.line,
+          col: entry.sym.col,
+          splitRight,
+        });
+        onClose();
+      }
+      return;
+    }
+    const file = fileResults[selectedIndex];
+    if (file) {
+      onOpenFile(file.path, { line: parsed.line, col: parsed.col, splitRight });
+      onClose();
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="rw-dialog w-[min(600px,calc(100vw-32px))]"
+      aria-label="快速打开文件与符号"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) onClose();
+      }}
+    >
+      {/* Search Header */}
+      <div
+        className="flex items-center gap-2.5 px-3.5 py-2.5 border-b"
+        style={{
+          backgroundColor: "var(--bg-panel)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {parsed.mode === "symbol" ? (
+          <Hash className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+        ) : (
+          <Search className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+        )}
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setSelectedIndex((i) => (totalCount ? (i + 1) % totalCount : 0));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setSelectedIndex((i) => (totalCount ? (i - 1 + totalCount) % totalCount : 0));
+            } else if (e.key === "Enter" && !isImeComposing(e)) {
+              e.preventDefault();
+              activateSelection(e.ctrlKey || e.metaKey);
+            }
+          }}
+          placeholder="输入文件名快速跳转（支持 file:42 跳行，@ 跳转当前文件符号）"
+          className="flex-1 bg-transparent border-0 text-body-sm font-mono-code text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            aria-label="清空输入"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <kbd
+          className="text-micro font-mono-code px-1.5 py-0.5 rounded-[var(--radius-xs)] shrink-0"
+          style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
+        >
+          ESC
+        </kbd>
+      </div>
+
+      {/* Results List */}
+      <div className="max-h-[400px] overflow-y-auto rw-scroll p-2 space-y-0.5">
+        {parsed.mode === "line" ? (
+          activeFilePath && parsed.line ? (
+            <button
+              type="button"
+              onClick={() => activateSelection(false)}
+              className="w-full px-3 py-2.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 text-left cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-selected)",
+                borderColor: "var(--border-default)",
+              }}
+            >
+              <span className="text-body-sm font-mono-code text-[var(--text-primary)] truncate">
+                跳转到 {getFileName(activeFilePath)} 第 {parsed.line} 行
+                {parsed.col ? ` 第 ${parsed.col} 列` : ""}
+              </span>
+              <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+            </button>
+          ) : (
+            <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+              {activeFilePath ? "请输入有效行号，如 :42" : "请先打开一个文件后再使用 :行号 跳转"}
+            </div>
+          )
+        ) : parsed.mode === "symbol" ? (
+          symbolsLoading ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+              <span>正在解析文件符号...</span>
+            </div>
+          ) : symbolsError ? (
+            <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+              {symbolsError}
+            </div>
+          ) : symbolResults.length === 0 ? (
+            <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+              当前文件未提取到匹配符号
+            </div>
+          ) : (
+            symbolResults.map(({ sym, indices }, idx) => {
+              const badge = getSymbolKindBadge(sym.kind);
+              const isSelected = idx === selectedIndex;
+              return (
+                <button
+                  key={`${sym.name}-${sym.line}-${sym.col}-${idx}`}
+                  ref={isSelected ? activeItemRef : undefined}
+                  type="button"
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={() => activateSelection(false)}
+                  className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                  style={
+                    isSelected
+                      ? {
+                          backgroundColor: "var(--bg-selected)",
+                          borderColor: "var(--border-default)",
+                        }
+                      : {
+                          backgroundColor: "transparent",
+                          borderColor: "transparent",
+                        }
+                  }
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-7 text-center py-0 rounded-[var(--radius-xs)] font-mono-code text-micro font-medium shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-inset)",
+                        color: badge.color,
+                      }}
+                    >
+                      {badge.short}
+                    </span>
+                    <span className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                      {renderMatchedText(sym.name, indices)}
+                    </span>
+                    {sym.detail && (
+                      <span className="font-mono-code text-caption text-[var(--text-muted)] truncate">
+                        {sym.detail}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)] shrink-0">
+                    :{sym.line}
+                  </span>
+                </button>
+              );
+            })
+          )
+        ) : !isTauri && fileResults.length === 0 ? (
+          <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+            浏览器预览模式无法索引本地工作区文件，请运行 pnpm tauri dev 启动桌面端。
+          </div>
+        ) : filesLoading && fileResults.length === 0 ? (
+          <div className="py-8 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
+            <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+            <span>正在加载工作区文件索引...</span>
+          </div>
+        ) : filesError ? (
+          <div className="py-8 text-center text-footnote" style={{ color: "var(--status-err)" }}>
+            {filesError}
+          </div>
+        ) : fileResults.length === 0 ? (
+          <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+            未找到匹配「{parsed.text}」的文件
+          </div>
+        ) : (
+          fileResults.map((file, idx) => {
+            const isSelected = idx === selectedIndex;
+            return (
+              <button
+                key={file.path}
+                ref={isSelected ? activeItemRef : undefined}
+                type="button"
+                onMouseEnter={() => setSelectedIndex(idx)}
+                onClick={(e) => activateSelection(e.ctrlKey || e.metaKey)}
+                className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 text-left cursor-pointer transition-colors"
+                style={
+                  isSelected
+                    ? {
+                        backgroundColor: "var(--bg-selected)",
+                        borderColor: "var(--border-default)",
+                      }
+                    : {
+                        backgroundColor: "transparent",
+                        borderColor: "transparent",
+                      }
+                }
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  {file.isRecent ? (
+                    <Clock className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                  ) : (
+                    <span
+                      className="w-[7px] h-[7px] rounded-full shrink-0"
+                      style={{
+                        backgroundColor: getLanguageDotColor(file.path, file.language),
+                      }}
+                    />
+                  )}
+                  <span className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                    {renderMatchedText(file.name, file.nameIndices)}
+                  </span>
+                  {file.dir && (
+                    <span className="font-mono-code text-caption text-[var(--text-muted)] truncate">
+                      {file.dir}
+                    </span>
+                  )}
+                </span>
+                <span className="text-caption font-mono-code text-[var(--text-muted)] shrink-0">
+                  {parsed.line ? `:${parsed.line}` : file.isRecent ? "最近" : ""}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
+      {/* Footer Shortcut Hints */}
+      <div
+        className="h-8 px-3.5 border-t flex items-center justify-between text-caption font-mono-code shrink-0"
+        style={{
+          backgroundColor: "var(--bg-inset)",
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-muted)",
+        }}
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <CornerDownLeft className="w-3 h-3" /> 打开
+          </span>
+          <span className="flex items-center gap-1">
+            <SplitSquareHorizontal className="w-3 h-3" /> Ctrl+Enter 分栏
+          </span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <span>:行号</span>
+          <span>@符号</span>
+        </div>
+      </div>
+    </dialog>
+  );
+}

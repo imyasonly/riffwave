@@ -9,13 +9,21 @@ description = "Local AI protocol gateway, provider failover router, Direct Chat,
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 core-bridge = { path = "../core-bridge" }
+core-code = { path = "../core-code" }
+core-git = { path = "../core-git" }
 futures-util = "0.3"
+ignore = "0.4"
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true

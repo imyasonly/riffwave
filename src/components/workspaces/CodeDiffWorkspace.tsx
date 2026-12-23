@@ -1,797 +1,2690 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Skeleton } from "@/components/ui";
 import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
+  ArrowLeft,
   Columns2,
-  Eye,
   FileCode2,
   FileText,
-  Folder,
   FolderOpen,
+  FolderTree,
+  GitBranch,
   GitCompareArrows,
-  RefreshCw,
-  Save,
+  PanelLeft,
   Search,
+  Terminal,
+  X,
 } from "lucide-react";
-import { useWorkbench } from "@/context/WorkbenchContext";
+import { useKeymap } from "@/context/KeymapContext";
+import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
+import {
+  getPathDirname,
+  isAbsoluteFilePath,
+  normalizePathForCompare,
+  splitFileForFs,
+} from "@/lib/file-path";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import { formatBytes, tokenizeCodeLine } from "@/lib/syntax";
 import type {
   FileTreeNode,
-  SearchMatchItem,
+  GraphCommitNode,
   WindowedFileContent,
   WordDiffResult,
 } from "@/types/riffwave";
+import { GitProWorkspace } from "./GitProWorkspace";
+import {
+  DiffWorkbenchPane,
+  type DiffWorkbenchPaneHandle,
+} from "./code-diff/DiffWorkbenchPane";
+import { ExplorerSidebar } from "./code-diff/ExplorerSidebar";
+import { FindInFilesModal } from "./code-diff/FindInFilesModal";
+import { GitBottomDock, type BottomDockPanel } from "./code-diff/GitBottomDock";
+import { GitChangesSidebar } from "./code-diff/GitChangesSidebar";
+import { GitDiffEditorTab } from "./code-diff/GitDiffEditorTab";
+import { OpenTabsStrip } from "./code-diff/OpenTabsStrip";
+import { QuickOpenModal } from "./code-diff/QuickOpenModal";
+import {
+  UnifiedCodeEditor,
+  type UnifiedCodeEditorHandle,
+} from "./code-diff/UnifiedCodeEditor";
 
-const DEFAULT_OLD_DIFF = `    let candidates = state.router.ordered_candidates(&payload.model);
-    for provider in candidates.take(1) {
-        match forward_with_translation(&provider, &payload).await {
-            Ok(res) => return (StatusCode::OK, Json(res)).into_response(),
-            Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
-        }
-    }`;
+const LazyMonacoCodeEditor = lazy(() =>
+  import("./code-diff/MonacoCodeEditor").then((m) => ({ default: m.MonacoCodeEditor }))
+);
+import {
+  buildCodeDiagnostic,
+  collectDirPaths,
+  countTreeFiles,
+  getFileName,
+  inferLanguageTag,
+  type ClosedTabEntry,
+  type DiffSourceSpec,
+  type EditorBufferState,
+  type EditorPaneId,
+  type GitDiffTabMeta,
+  type PaneTab,
+} from "./code-diff/types";
+import { FileHistoryBlameModal } from "./git-pro/FileHistoryBlameModal";
+import type { GitSubView } from "./git-pro/types";
 
-const DEFAULT_NEW_DIFF = `    let candidates = state.router.ordered_candidates(&payload.model);
-    for provider in candidates.into_iter().filter(|p| p.enabled) {
-        match forward_with_translation(&provider, &payload).await {
-            Ok(res) => {
-                state.metrics.record_success(&provider.id, res.latency_ms, res.tokens);
-                return (StatusCode::OK, res.into_axum_body()).into_response();
-            }
-            Err(err) if err.is_retryable_status() => { state.metrics.record_failover(&provider.id); continue; }
+interface PaneState {
+  tabs: PaneTab[];
+  activeTabId: string | null;
+  activeSymbol: string | null;
+}
+
+interface TabViewportState {
+  startLine: number;
+  windowLimit: number;
+  highlightLine: number | null;
+  jumpTarget: { line: number; col?: number; token: number } | null;
+}
+
+const DEFAULT_VIEWPORT: TabViewportState = {
+  startLine: 1,
+  windowLimit: 120,
+  highlightLine: null,
+  jumpTarget: null,
+};
+
+const EMPTY_PANE: PaneState = {
+  tabs: [],
+  activeTabId: null,
+  activeSymbol: null,
+};
+
+const KEY_CODE_STATE = "rw.codeWorkspaceState.v1";
+const MAX_PERSISTED_WORKSPACES = 20;
+const MAX_PERSISTED_PASTE_BYTES = 50_000;
+const MAX_RECENT_PATHS = 50;
+
+interface PersistedCodeWorkspaceState {
+  expandedDirs: Record<string, boolean>;
+  panes: {
+    left: { tabs: PaneTab[]; activeTabId: string | null };
+    right: { tabs: PaneTab[]; activeTabId: string | null };
+  };
+  splitEnabled: boolean;
+  splitRatio: number;
+  focusedPane: EditorPaneId;
+  recentPaths: string[];
+  updatedAt: number;
+}
+
+function workspaceStateKey(workspacePath: string): string {
+  return workspacePath.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function sanitizeDiffSourceForStorage(src: DiffSourceSpec): DiffSourceSpec {
+  if (src.kind === "paste" && src.text && src.text.length > MAX_PERSISTED_PASTE_BYTES) {
+    return { ...src, text: "" };
+  }
+  return src;
+}
+
+function sanitizeTabsForStorage(tabs: PaneTab[]): PaneTab[] {
+  return tabs.map((t) =>
+    t.kind === "diff" && t.diff
+      ? {
+          ...t,
+          diff: {
+            left: sanitizeDiffSourceForStorage(t.diff.left),
+            right: sanitizeDiffSourceForStorage(t.diff.right),
+          },
         }
-    }`;
+      : t
+  );
+}
+
+function loadPersistedCodeState(workspacePath: string): PersistedCodeWorkspaceState | null {
+  if (!workspacePath.trim()) return null;
+  try {
+    const raw = localStorage.getItem(KEY_CODE_STATE);
+    if (!raw) return null;
+    const all = JSON.parse(raw) as Record<string, PersistedCodeWorkspaceState>;
+    const key = workspaceStateKey(workspacePath);
+    const entry = all?.[key];
+    if (!entry || typeof entry !== "object") return null;
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedCodeState(
+  workspacePath: string,
+  state: Omit<PersistedCodeWorkspaceState, "updatedAt">
+): void {
+  if (!workspacePath.trim()) return;
+  try {
+    const raw = localStorage.getItem(KEY_CODE_STATE);
+    const all: Record<string, PersistedCodeWorkspaceState> = raw
+      ? (JSON.parse(raw) as Record<string, PersistedCodeWorkspaceState>)
+      : {};
+    const key = workspaceStateKey(workspacePath);
+    const cleanedExpanded: Record<string, boolean> = {};
+    for (const [dir, isOpen] of Object.entries(state.expandedDirs)) {
+      if (isOpen) {
+        const norm = dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+        if (norm) cleanedExpanded[norm] = true;
+      }
+    }
+    all[key] = {
+      expandedDirs: cleanedExpanded,
+      panes: {
+        left: {
+          tabs: sanitizeTabsForStorage(state.panes.left.tabs),
+          activeTabId: state.panes.left.activeTabId,
+        },
+        right: {
+          tabs: sanitizeTabsForStorage(state.panes.right.tabs),
+          activeTabId: state.panes.right.activeTabId,
+        },
+      },
+      splitEnabled: Boolean(state.splitEnabled),
+      splitRatio:
+        typeof state.splitRatio === "number" && Number.isFinite(state.splitRatio)
+          ? Math.min(0.8, Math.max(0.2, state.splitRatio))
+          : 0.5,
+      focusedPane: state.focusedPane === "right" ? "right" : "left",
+      recentPaths: state.recentPaths.slice(0, MAX_RECENT_PATHS),
+      updatedAt: Date.now(),
+    };
+
+    const entries = Object.entries(all).sort(
+      (a, b) => (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0)
+    );
+    const trimmed = Object.fromEntries(entries.slice(0, MAX_PERSISTED_WORKSPACES));
+    localStorage.setItem(KEY_CODE_STATE, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function makeFileTab(path: string, language?: string): PaneTab {
+  return {
+    id: `file:${path}`,
+    kind: "file",
+    path,
+    name: getFileName(path),
+    language,
+  };
+}
+
+let diffTabSeq = 1;
+
+function makeDiffTab(
+  left: DiffSourceSpec,
+  right: DiffSourceSpec,
+  title?: string
+): PaneTab {
+  const id = `diff:${diffTabSeq++}:${Date.now()}`;
+  const targetPath = right.path || left.path || "";
+  const defaultTitle =
+    title ||
+    (targetPath ? `差异: ${getFileName(targetPath)}` : "文本比对");
+  return {
+    id,
+    kind: "diff",
+    path: targetPath,
+    name: defaultTitle,
+    language: targetPath ? inferLanguageTag(targetPath) : "text",
+    diff: { left, right },
+  };
+}
+
+function sortPinnedFirst(tabs: PaneTab[]): PaneTab[] {
+  const pinned = tabs.filter((t) => t.pinned);
+  const normal = tabs.filter((t) => !t.pinned);
+  return [...pinned, ...normal];
+}
+
+function normSlash(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+}
+
+function findTreeNode(nodes: FileTreeNode[], relPath: string): FileTreeNode | null {
+  const target = normSlash(relPath);
+  for (const n of nodes) {
+    if (normSlash(n.path) === target) return n;
+    if (n.isDir && n.children && n.children.length > 0) {
+      const hit = findTreeNode(n.children, target);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function patchTreeChildren(
+  nodes: FileTreeNode[],
+  relPath: string,
+  children: FileTreeNode[]
+): FileTreeNode[] {
+  const target = normSlash(relPath);
+  return nodes.map((n) => {
+    if (normSlash(n.path) === target) {
+      return { ...n, children, hasChildren: children.length > 0 };
+    }
+    if (n.isDir && n.children && n.children.length > 0) {
+      const updated = patchTreeChildren(n.children, target, children);
+      if (updated !== n.children) return { ...n, children: updated };
+    }
+    return n;
+  });
+}
 
 export function CodeDiffWorkspace() {
-  const { workspacePath, notify } = useWorkbench();
+  const {
+    workspacePath,
+    hasWorkspace,
+    standaloneFiles,
+    queuedOpenFiles,
+    ackQueuedOpenFiles,
+    removeStandaloneFile,
+    requestOpenWorkspace,
+    pickAndOpenFiles,
+    activeTab,
+    launchpadOpen,
+    isTauri,
+    sidebarOpen,
+    setSidebarOpen,
+    handoffToAi,
+    gitStatus,
+    refreshGitStatus,
+    checkpoints,
+    preferences,
+    agentEditingPaths,
+    setActiveEditorStatus,
+    notify,
+  } = useWorkbench();
 
-  const [leftTab, setLeftTab] = useState<"tree" | "search">("tree");
-  const [includeIgnored, setIncludeIgnored] = useState(false);
+  const [justSavedPaths, setJustSavedPaths] = useState<Record<string, boolean>>({});
+  const autoSaveTimersRef = useRef<Map<string, number>>(new Map());
+  const loadingDirsRef = useRef<Set<string>>(new Set());
+  const buffersRef = useRef<Record<string, EditorBufferState>>({});
+  const savingPathsRef = useRef<Record<string, boolean>>({});
+  const dirtyPathsRef = useRef<Set<string>>(new Set());
+
+  const isWorkspaceVisible = (activeTab === "code" || activeTab === "git") && !launchpadOpen;
+
+  const { subscribeAction, formatShortcut } = useKeymap();
+
+  // Unified Code × Git Sidebar & Bottom Dock state (Winc × IDEA Layout!)
+  const [sidebarMode, setSidebarMode] = useState<"files" | "changes">("files");
+  const [bottomDockPanel, setBottomDockPanel] = useState<BottomDockPanel>(null);
+  const [maximizedGitView, setMaximizedGitView] = useState<GitSubView | null>(null);
+  const [gitDiffNonce, setGitDiffNonce] = useState(0);
+  const [historyModal, setHistoryModal] = useState<{
+    open: boolean;
+    filePath: string;
+    tab: "history" | "blame";
+  }>({ open: false, filePath: "", tab: "history" });
+
+  // When a shortcut or command triggers `activeTab === "git"`, smoothly focus the Changes sidebar
+  useEffect(() => {
+    if (activeTab === "git" && !launchpadOpen) {
+      setSidebarOpen(true);
+      setSidebarMode("changes");
+    }
+  }, [activeTab, launchpadOpen, setSidebarOpen]);
+
+  useEffect(() => {
+    setMaximizedGitView(null);
+    setHistoryModal({ open: false, filePath: "", tab: "history" });
+  }, [workspacePath]);
+
+  // Explorer state
   const [tree, setTree] = useState<FileTreeNode[]>([]);
-  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
-    crates: true,
-    "crates/core-harness": true,
-    "crates/core-git": true,
-    logs: true,
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+
+  // Split Pane state (1 or 2 independent panes)
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [focusedPane, setFocusedPane] = useState<EditorPaneId>("left");
+  const [panes, setPanes] = useState<Record<EditorPaneId, PaneState>>({
+    left: EMPTY_PANE,
+    right: EMPTY_PANE,
+  });
+  const [closedTabs, setClosedTabs] = useState<ClosedTabEntry[]>([]);
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
+  const navBackRef = useRef<Array<{ path: string; line: number; col: number }>>([]);
+  const navForwardRef = useRef<Array<{ path: string; line: number; col: number }>>([]);
+  const [navVersion, setNavVersion] = useState(0);
+  const navHandlersRef = useRef<{ goBack: () => void; goForward: () => void }>({
+    goBack: () => {},
+    goForward: () => {},
   });
 
-  // Search state
-  const [searchQuery, setSearchQuery] = useState("failover");
-  const [isRegex, setIsRegex] = useState(false);
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [globFilter, setGlobFilter] = useState("");
-  const [matches, setMatches] = useState<SearchMatchItem[]>([]);
+  // Per-tab viewport state (keyed by `${paneId}:${tabId}`)
+  const [viewports, setViewports] = useState<Record<string, TabViewportState>>({});
 
-  // Active file & windowed reader
-  const [activePath, setActivePath] = useState("crates/core-harness/src/gateway.rs");
-  const [startLine, setStartLine] = useState(1);
-  const [windowLimit, setWindowLimit] = useState(120);
-  const [jumpInput, setJumpInput] = useState("1");
-  const [windowData, setWindowData] = useState<WindowedFileContent | null>(null);
+  // Shared file buffers & Mmap windowed reads across panes
+  const [buffers, setBuffers] = useState<Record<string, EditorBufferState>>({});
+  const [windowDataMap, setWindowDataMap] = useState<
+    Record<string, WindowedFileContent | null>
+  >({});
+  const [windowLoadingMap, setWindowLoadingMap] = useState<Record<string, boolean>>({});
+  const [windowErrorMap, setWindowErrorMap] = useState<Record<string, string | null>>({});
+  const [savingPaths, setSavingPaths] = useState<Record<string, boolean>>({});
 
-  // View mode
-  const [viewMode, setViewMode] = useState<"viewer" | "editor" | "diff">("viewer");
-  const [diffLayout, setDiffLayout] = useState<"inline" | "split">("split");
-  const [editorText, setEditorText] = useState("");
-  const [editorLoadedPath, setEditorLoadedPath] = useState<string | null>(null);
-  const [editorBlockedReason, setEditorBlockedReason] = useState<string | null>(null);
-  const [loadingEditor, setLoadingEditor] = useState(false);
-  const [saving, setSaving] = useState(false);
+  // Diff candidate set via Explorer context menu
+  const [diffLeftCandidate, setDiffLeftCandidate] = useState<DiffSourceSpec | null>(null);
 
-  // Word-level diff state
-  const [wordDiff, setWordDiff] = useState<WordDiffResult | null>(null);
+  // Modals
+  const [findModal, setFindModal] = useState<{
+    open: boolean;
+    mode: "search" | "replace";
+    initialScopePath: string | null;
+    initialQuery?: string;
+  }>({ open: false, mode: "search", initialScopePath: null });
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
 
-  const loadTree = useCallback(async () => {
-    try {
-      const nodes = await riffwaveApi.buildFileTree(workspacePath, includeIgnored);
-      setTree(nodes);
-    } catch (err) {
-      notify("error", "加载文件树失败", String(err));
+  // Imperative refs per pane
+  const editorRefs = useRef<Record<EditorPaneId, UnifiedCodeEditorHandle | null>>({
+    left: null,
+    right: null,
+  });
+  const diffRefs = useRef<Record<EditorPaneId, DiffWorkbenchPaneHandle | null>>({
+    left: null,
+    right: null,
+  });
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingSplitRef = useRef(false);
+  const treeReqIdRef = useRef(0);
+  const jumpTokenRef = useRef(1);
+  const hydratedWorkspaceRef = useRef<string | null>(null);
+  const wasWideRef = useRef(
+    typeof window !== "undefined" ? window.innerWidth >= 1100 : true
+  );
+
+  // Auto-collapse sidebar on narrow viewports
+  useEffect(() => {
+    if (window.innerWidth < 1100) {
+      setSidebarOpen(false);
     }
-  }, [workspacePath, includeIgnored, notify]);
-
-  const loadFileWindow = useCallback(
-    async (path: string, start: number, limit: number) => {
-      try {
-        const data = await riffwaveApi.readFileWindow(workspacePath, path, start, limit);
-        setWindowData(data);
-        setJumpInput(String(data.startLine));
-      } catch (err) {
-        notify("error", "读取文件窗口失败", String(err));
+    const onResize = () => {
+      const isWide = window.innerWidth >= 1100;
+      if (wasWideRef.current && !isWide) {
+        setSidebarOpen(false);
       }
+      wasWideRef.current = isWide;
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [setSidebarOpen]);
+
+  // Hydrate persisted state (or preserve standalone external files when no workspace) on workspace switch
+  useEffect(() => {
+    if (!workspacePath.trim()) {
+      hydratedWorkspaceRef.current = workspacePath;
+      return;
+    }
+    const saved = loadPersistedCodeState(workspacePath);
+    if (saved) {
+      const normExpanded: Record<string, boolean> = {};
+      for (const [dir, isOpen] of Object.entries(saved.expandedDirs ?? {})) {
+        if (isOpen) {
+          const norm = dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+          if (norm) normExpanded[norm] = true;
+        }
+      }
+      setExpandedDirs(normExpanded);
+      setPanes({
+        left: {
+          tabs: Array.isArray(saved.panes?.left?.tabs) ? saved.panes.left.tabs : [],
+          activeTabId: saved.panes?.left?.activeTabId ?? null,
+          activeSymbol: null,
+        },
+        right: {
+          tabs: Array.isArray(saved.panes?.right?.tabs) ? saved.panes.right.tabs : [],
+          activeTabId: saved.panes?.right?.activeTabId ?? null,
+          activeSymbol: null,
+        },
+      });
+      setSplitEnabled(Boolean(saved.splitEnabled));
+      setSplitRatio(
+        typeof saved.splitRatio === "number" && Number.isFinite(saved.splitRatio)
+          ? Math.min(0.8, Math.max(0.2, saved.splitRatio))
+          : 0.5
+      );
+      setFocusedPane(saved.focusedPane === "right" ? "right" : "left");
+      setRecentPaths(Array.isArray(saved.recentPaths) ? saved.recentPaths.slice(0, MAX_RECENT_PATHS) : []);
+    } else {
+      setExpandedDirs({});
+      setPanes({ left: EMPTY_PANE, right: EMPTY_PANE });
+      setSplitEnabled(false);
+      setSplitRatio(0.5);
+      setFocusedPane("left");
+      setRecentPaths([]);
+    }
+
+    setClosedTabs([]);
+    setViewports({});
+    setBuffers({});
+    setWindowDataMap({});
+    setWindowLoadingMap({});
+    setWindowErrorMap({});
+    setSavingPaths({});
+    setDiffLeftCandidate(null);
+    hydratedWorkspaceRef.current = workspacePath;
+  }, [workspacePath]);
+
+  // Persist explorer & tab layout per workspace
+  useEffect(() => {
+    if (!workspacePath.trim()) return;
+    if (hydratedWorkspaceRef.current !== workspacePath) return;
+    savePersistedCodeState(workspacePath, {
+      expandedDirs,
+      panes: {
+        left: { tabs: panes.left.tabs, activeTabId: panes.left.activeTabId },
+        right: { tabs: panes.right.tabs, activeTabId: panes.right.activeTabId },
+      },
+      splitEnabled,
+      splitRatio,
+      focusedPane,
+      recentPaths,
+    });
+  }, [
+    workspacePath,
+    expandedDirs,
+    panes,
+    splitEnabled,
+    splitRatio,
+    focusedPane,
+    recentPaths,
+  ]);
+
+  const workspaceName = useMemo(() => {
+    const parts = workspacePath.split(/[\\/]/).filter(Boolean);
+    return parts[parts.length - 1] || workspacePath || "工作区";
+  }, [workspacePath]);
+
+  const totalTreeFiles = useMemo(() => countTreeFiles(tree), [tree]);
+
+  const dirtyPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const [path, buf] of Object.entries(buffers)) {
+      if (buf.loaded && !buf.readOnly && buf.draftContent !== buf.savedContent) {
+        set.add(path);
+      }
+    }
+    return set;
+  }, [buffers]);
+
+  // Build real gitStatusMap from WorkbenchContext.gitStatus
+  const gitStatusMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!gitStatus?.files) return map;
+    for (const f of gitStatus.files) {
+      const key = f.path.replace(/\\/g, "/");
+      if (f.isConflicted) map[key] = "U";
+      else if (f.isUntracked) map[key] = "?";
+      else {
+        const s = (f.unstagedStatus || f.stagedStatus || "").trim();
+        map[key] = s ? s[0].toUpperCase() : "M";
+      }
+    }
+    return map;
+  }, [gitStatus]);
+
+  const getActiveTab = useCallback(
+    (paneId: EditorPaneId): PaneTab | null => {
+      const p = panes[paneId];
+      if (!p.activeTabId) return null;
+      return p.tabs.find((t) => t.id === p.activeTabId) ?? null;
     },
-    [workspacePath, notify]
+    [panes]
   );
 
-  const loadFullForEditor = useCallback(
-    async (path: string) => {
-      setLoadingEditor(true);
-      setEditorBlockedReason(null);
-      setEditorLoadedPath(null);
-      try {
-        const full = await riffwaveApi.readFullFileText(workspacePath, path);
-        setEditorText(full.content);
-        setEditorLoadedPath(path);
-      } catch (err) {
-        setEditorText("");
-        setEditorBlockedReason(
-          `大文件分片审阅模式为只读，避免截断保存（${String(err)}）`
+  const focusedTab = getActiveTab(focusedPane);
+  const activeFilePath = focusedTab?.kind === "file" ? focusedTab.path : null;
+
+  // Load workspace file tree
+  const loadTree = useCallback(async () => {
+    if (!workspacePath.trim()) {
+      setTree([]);
+      return;
+    }
+    const reqId = ++treeReqIdRef.current;
+    setTreeLoading(true);
+    try {
+      const nodes = await riffwaveApi.buildFileTree(workspacePath, false);
+      if (reqId === treeReqIdRef.current) {
+        setTree(nodes);
+      }
+    } catch (err) {
+      if (reqId === treeReqIdRef.current) {
+        setTree([]);
+        notify(
+          "error",
+          "加载文件树失败",
+          err instanceof Error ? err.message : String(err)
         );
-      } finally {
-        setLoadingEditor(false);
       }
-    },
-    [workspacePath]
-  );
+    } finally {
+      if (reqId === treeReqIdRef.current) {
+        setTreeLoading(false);
+      }
+    }
+  }, [workspacePath, notify]);
 
   useEffect(() => {
     void loadTree();
   }, [loadTree]);
 
-  useEffect(() => {
-    void loadFileWindow(activePath, startLine, windowLimit);
-  }, [activePath, startLine, windowLimit, loadFileWindow]);
+  // Load file window (used for Mmap read-only large files & binary sniff)
+  const loadFileWindow = useCallback(
+    async (path: string, start: number, limit: number) => {
+      if (!path) return;
+      const { root, rel, isExternal } = splitFileForFs(workspacePath, path);
+      if (!isExternal && !root.trim()) return;
+      setWindowLoadingMap((prev) => ({ ...prev, [path]: true }));
+      setWindowErrorMap((prev) => ({ ...prev, [path]: null }));
+      try {
+        const data = await riffwaveApi.readFileWindow(root, rel, start, limit);
+        setWindowDataMap((prev) => ({ ...prev, [path]: data }));
+        setPanes((prev) => {
+          const patch = (tabs: PaneTab[]) =>
+            tabs.map((t) =>
+              t.kind === "file" && t.path === path
+                ? {
+                    ...t,
+                    language: data.language,
+                    readOnly: data.isBinary || data.fileSize > 2 * 1024 * 1024,
+                  }
+                : t
+            );
+          return {
+            left: { ...prev.left, tabs: patch(prev.left.tabs) },
+            right: { ...prev.right, tabs: patch(prev.right.tabs) },
+          };
+        });
+      } catch (err) {
+        setWindowDataMap((prev) => ({ ...prev, [path]: null }));
+        setWindowErrorMap((prev) => ({
+          ...prev,
+          [path]: err instanceof Error ? err.message : String(err),
+        }));
+      } finally {
+        setWindowLoadingMap((prev) => ({ ...prev, [path]: false }));
+      }
+    },
+    [workspacePath]
+  );
+
+  // Load full editable buffer (≤ 2 MB) cleanly; sets readOnly/blockedReason honestly if >2MB or binary
+  const loadFullBuffer = useCallback(
+    async (path: string, forceReload = false) => {
+      if (!path) return;
+      const { root, rel, isExternal } = splitFileForFs(workspacePath, path);
+      if (!isExternal && !root.trim()) return;
+      if (!forceReload && buffers[path]?.loading) return;
+      if (!forceReload && buffers[path]?.loaded) return;
+
+      setBuffers((prev) => ({
+        ...prev,
+        [path]: {
+          path,
+          savedContent: prev[path]?.savedContent ?? "",
+          draftContent: prev[path]?.draftContent ?? "",
+          fileSize: prev[path]?.fileSize ?? 0,
+          totalLines: prev[path]?.totalLines ?? 0,
+          language: prev[path]?.language ?? inferLanguageTag(path),
+          loaded: false,
+          loading: true,
+          blockedReason: null,
+        },
+      }));
+
+      try {
+        const full = await riffwaveApi.readFullFileText(root, rel);
+        setBuffers((prev) => ({
+          ...prev,
+          [path]: {
+            path,
+            savedContent: full.content,
+            draftContent: full.content,
+            fileSize: full.fileSize,
+            totalLines: full.totalLines,
+            language: full.language,
+            loaded: true,
+            loading: false,
+            readOnly: false,
+            isBinary: false,
+            blockedReason: null,
+          },
+        }));
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        setBuffers((prev) => ({
+          ...prev,
+          [path]: {
+            path,
+            savedContent: "",
+            draftContent: "",
+            fileSize: 0,
+            totalLines: 0,
+            language: inferLanguageTag(path),
+            loaded: false,
+            loading: false,
+            readOnly: true,
+            blockedReason: reason,
+          },
+        }));
+        // Ensure Mmap window is loaded so large/binary files render transparently!
+        void loadFileWindow(path, 1, 120);
+      }
+    },
+    [workspacePath, buffers, loadFileWindow]
+  );
+
+  // Ensure active file tab in each visible pane loads its buffer & sniff window
+  const ensureFileLoaded = useCallback(
+    (path: string, startLine = 1, limit = 120) => {
+      if (!windowDataMap[path] && !windowLoadingMap[path]) {
+        void loadFileWindow(path, startLine, limit);
+      }
+      if (!buffers[path]) {
+        void loadFullBuffer(path);
+      }
+    },
+    [windowDataMap, windowLoadingMap, buffers, loadFileWindow, loadFullBuffer]
+  );
 
   useEffect(() => {
-    if (viewMode === "editor") {
-      void loadFullForEditor(activePath);
+    const activeIds: EditorPaneId[] = splitEnabled ? ["left", "right"] : ["left"];
+    for (const pid of activeIds) {
+      const tab = getActiveTab(pid);
+      if (tab?.kind === "file") {
+        const vp = viewports[`${pid}:${tab.id}`] ?? DEFAULT_VIEWPORT;
+        ensureFileLoaded(tab.path, vp.startLine, vp.windowLimit);
+      }
     }
-  }, [viewMode, activePath, loadFullForEditor]);
+  }, [splitEnabled, panes, viewports, getActiveTab, ensureFileLoaded]);
 
+  // Open a file tab into target pane (defaults to focused pane)
+  const openFile = useCallback(
+    (
+      path: string,
+      opts?: { line?: number; col?: number; splitRight?: boolean; paneId?: EditorPaneId }
+    ) => {
+      const normalized = path.replace(/\\/g, "/");
+      const targetPane: EditorPaneId = opts?.splitRight
+        ? "right"
+        : opts?.paneId ?? focusedPane;
+
+      if (opts?.splitRight) {
+        setSplitEnabled(true);
+      }
+      setFocusedPane(targetPane);
+      setRecentPaths((prev) => [
+        normalized,
+        ...prev.filter((p) => p !== normalized),
+      ].slice(0, 30));
+
+      const tabId = `file:${normalized}`;
+      setPanes((prev) => {
+        const cur = prev[targetPane];
+        const exists = cur.tabs.some((t) => t.id === tabId);
+        const nextTabs = exists
+          ? cur.tabs
+          : sortPinnedFirst([...cur.tabs, makeFileTab(normalized)]);
+        return {
+          ...prev,
+          [targetPane]: { ...cur, tabs: nextTabs, activeTabId: tabId },
+        };
+      });
+
+      if (typeof opts?.line === "number" && opts.line > 0) {
+        const token = jumpTokenRef.current++;
+        const nextStart = Math.max(1, opts.line - 12);
+        setViewports((prev) => {
+          const curVp = prev[`${targetPane}:${tabId}`] ?? DEFAULT_VIEWPORT;
+          return {
+            ...prev,
+            [`${targetPane}:${tabId}`]: {
+              ...curVp,
+              startLine: nextStart,
+              highlightLine: opts.line ?? null,
+              jumpTarget: { line: opts.line!, col: opts.col, token },
+            },
+          };
+        });
+        // If file is large Mmap, reload window at jumped line
+        const buf = buffers[normalized];
+        if (buf?.readOnly || (windowDataMap[normalized]?.fileSize ?? 0) > 2 * 1024 * 1024) {
+          void loadFileWindow(normalized, nextStart, 120);
+        }
+      }
+    },
+    [focusedPane, buffers, windowDataMap, loadFileWindow]
+  );
+
+  // Open a Diff tab cleanly alongside file tabs
+  const openDiffTab = useCallback(
+    (
+      left: DiffSourceSpec,
+      right: DiffSourceSpec,
+      opts?: { title?: string; paneId?: EditorPaneId; splitRight?: boolean }
+    ) => {
+      const targetPane: EditorPaneId = opts?.splitRight
+        ? "right"
+        : opts?.paneId ?? focusedPane;
+      if (opts?.splitRight) setSplitEnabled(true);
+      setFocusedPane(targetPane);
+      const tab = makeDiffTab(left, right, opts?.title);
+      setPanes((prev) => ({
+        ...prev,
+        [targetPane]: {
+          ...prev[targetPane],
+          tabs: sortPinnedFirst([...prev[targetPane].tabs, tab]),
+          activeTabId: tab.id,
+        },
+      }));
+    },
+    [focusedPane]
+  );
+
+  const handleCompareWithSaved = useCallback(
+    (path: string, paneId?: EditorPaneId) => {
+      openDiffTab(
+        { kind: "disk", path, label: `${getFileName(path)} (已保存)` },
+        { kind: "buffer", path, label: `${getFileName(path)} (编辑中)` },
+        { title: `未保存: ${getFileName(path)}`, paneId }
+      );
+    },
+    [openDiffTab]
+  );
+
+  const handleCompareWithGitHead = useCallback(
+    (path: string, paneId?: EditorPaneId) => {
+      if (!hasWorkspace || isAbsoluteFilePath(path)) {
+        notify("info", "外部独立文件不支持与 Git HEAD 对比");
+        return;
+      }
+      const hasDirty = dirtyPaths.has(path);
+      openDiffTab(
+        { kind: "git_head", path, label: `${getFileName(path)} (HEAD)` },
+        {
+          kind: hasDirty ? "buffer" : "disk",
+          path,
+          label: `${getFileName(path)} (${hasDirty ? "缓冲区" : "工作区"})`,
+        },
+        { title: `HEAD: ${getFileName(path)}`, paneId }
+      );
+    },
+    [dirtyPaths, hasWorkspace, notify, openDiffTab]
+  );
+
+  // Drain queued standalone / OS "Open With" files once CodeDiffWorkspace is ready
   useEffect(() => {
-    void (async () => {
-      const res = await riffwaveApi.computeWordDiff(DEFAULT_OLD_DIFF, DEFAULT_NEW_DIFF);
-      setWordDiff(res);
-    })();
+    if (queuedOpenFiles.length === 0) return;
+    const batch = queuedOpenFiles;
+    setMaximizedGitView(null);
+    for (const item of batch) {
+      openFile(item.path);
+    }
+    ackQueuedOpenFiles(batch.map((item) => item.id));
+  }, [queuedOpenFiles, ackQueuedOpenFiles, openFile]);
+
+  // Collapse sidebar once when entering standalone-only mode with no workspace
+  const autoCollapsedStandaloneRef = useRef(false);
+  useEffect(() => {
+    if (!hasWorkspace && standaloneFiles.length > 0 && !autoCollapsedStandaloneRef.current) {
+      autoCollapsedStandaloneRef.current = true;
+      setSidebarOpen(false);
+    }
+    if (hasWorkspace) {
+      autoCollapsedStandaloneRef.current = false;
+    }
+  }, [hasWorkspace, standaloneFiles.length, setSidebarOpen]);
+
+  // Tab management
+  // Listen for Omnibar file open & full-text search handoff events
+  useEffect(() => {
+    const onOpenFile = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ path?: string; splitRight?: boolean }>).detail;
+      if (detail?.path) {
+        void openFile(detail.path, { splitRight: detail.splitRight });
+      }
+    };
+    const onOpenFind = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ query?: string }>).detail;
+      setFindModal({
+        open: true,
+        mode: "search",
+        initialScopePath: null,
+        initialQuery: detail?.query,
+      });
+    };
+    window.addEventListener("riffwave:open-file", onOpenFile);
+    window.addEventListener("riffwave:open-find", onOpenFind);
+    return () => {
+      window.removeEventListener("riffwave:open-file", onOpenFile);
+      window.removeEventListener("riffwave:open-find", onOpenFind);
+    };
+  }, [openFile]);
+
+  const handleCloseTab = useCallback(
+    (paneId: EditorPaneId, tabId: string) => {
+      setPanes((prev) => {
+        const cur = prev[paneId];
+        const idx = cur.tabs.findIndex((t) => t.id === tabId);
+        if (idx === -1) return prev;
+        const closing = cur.tabs[idx];
+        const nextTabs = cur.tabs.filter((t) => t.id !== tabId);
+        setClosedTabs((stack) =>
+          [{ tab: closing, paneId, index: idx }, ...stack].slice(0, 25)
+        );
+        let nextActive = cur.activeTabId;
+        if (cur.activeTabId === tabId) {
+          nextActive = nextTabs[Math.min(idx, nextTabs.length - 1)]?.id ?? null;
+        }
+        const otherPaneId: EditorPaneId = paneId === "left" ? "right" : "left";
+        const stillOpenInOther = prev[otherPaneId].tabs.some((t) => t.id === tabId);
+        if (
+          closing.kind === "file" &&
+          isAbsoluteFilePath(closing.path) &&
+          !stillOpenInOther &&
+          !nextTabs.some((t) => t.id === tabId)
+        ) {
+          const closingPath = closing.path;
+          window.setTimeout(() => removeStandaloneFile(closingPath), 0);
+        }
+        return {
+          ...prev,
+          [paneId]: {
+            ...cur,
+            tabs: nextTabs,
+            activeTabId: nextActive,
+            activeSymbol: nextActive === cur.activeTabId ? cur.activeSymbol : null,
+          },
+        };
+      });
+    },
+    [removeStandaloneFile]
+  );
+
+  const handleReopenClosedTab = useCallback(() => {
+    setClosedTabs((stack) => {
+      if (stack.length === 0) return stack;
+      const [entry, ...rest] = stack;
+      const targetPane: EditorPaneId =
+        entry.paneId === "right" && !splitEnabled ? "left" : entry.paneId;
+      setFocusedPane(targetPane);
+      setPanes((prev) => {
+        const cur = prev[targetPane];
+        if (cur.tabs.some((t) => t.id === entry.tab.id)) {
+          return {
+            ...prev,
+            [targetPane]: { ...cur, activeTabId: entry.tab.id },
+          };
+        }
+        const inserted = [...cur.tabs];
+        inserted.splice(Math.min(entry.index, inserted.length), 0, entry.tab);
+        return {
+          ...prev,
+          [targetPane]: {
+            ...cur,
+            tabs: sortPinnedFirst(inserted),
+            activeTabId: entry.tab.id,
+          },
+        };
+      });
+      return rest;
+    });
+  }, [splitEnabled]);
+
+  const handleCloseOtherTabs = useCallback(
+    (paneId: EditorPaneId, keepTabId: string) => {
+      setPanes((prev) => {
+        const cur = prev[paneId];
+        const nextTabs = cur.tabs.filter(
+          (t) =>
+            t.id === keepTabId ||
+            t.pinned ||
+            (t.kind === "file" && dirtyPaths.has(t.path))
+        );
+        return {
+          ...prev,
+          [paneId]: { ...cur, tabs: nextTabs, activeTabId: keepTabId },
+        };
+      });
+    },
+    [dirtyPaths]
+  );
+
+  const handleCloseTabsToRight = useCallback(
+    (paneId: EditorPaneId, tabId: string) => {
+      setPanes((prev) => {
+        const cur = prev[paneId];
+        const idx = cur.tabs.findIndex((t) => t.id === tabId);
+        if (idx === -1) return prev;
+        const nextTabs = cur.tabs.filter(
+          (t, i) =>
+            i <= idx ||
+            t.pinned ||
+            (t.kind === "file" && dirtyPaths.has(t.path))
+        );
+        const nextActive = nextTabs.some((t) => t.id === cur.activeTabId)
+          ? cur.activeTabId
+          : tabId;
+        return {
+          ...prev,
+          [paneId]: { ...cur, tabs: nextTabs, activeTabId: nextActive },
+        };
+      });
+    },
+    [dirtyPaths]
+  );
+
+  const handleTogglePinTab = useCallback((paneId: EditorPaneId, tabId: string) => {
+    setPanes((prev) => {
+      const cur = prev[paneId];
+      const nextTabs = sortPinnedFirst(
+        cur.tabs.map((t) => (t.id === tabId ? { ...t, pinned: !t.pinned } : t))
+      );
+      return {
+        ...prev,
+        [paneId]: { ...cur, tabs: nextTabs },
+      };
+    });
   }, []);
 
-  const handleSearch = async () => {
-    try {
-      const res = await riffwaveApi.searchWorkspace(
-        workspacePath,
-        searchQuery,
-        isRegex,
-        caseSensitive,
-        globFilter.trim() || undefined
-      );
-      setMatches(res);
-    } catch (err) {
-      notify("error", "工作区搜索失败", String(err));
-    }
+  const handleReorderTabs = useCallback((paneId: EditorPaneId, fromTabId: string, toTabId: string) => {
+    setPanes((prev) => {
+      const cur = prev[paneId];
+      const fromIdx = cur.tabs.findIndex((t) => t.id === fromTabId);
+      const toIdx = cur.tabs.findIndex((t) => t.id === toTabId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const next = [...cur.tabs];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return {
+        ...prev,
+        [paneId]: { ...cur, tabs: sortPinnedFirst(next) },
+      };
+    });
+  }, []);
+
+  const handleSplitRightTab = useCallback((tab: PaneTab) => {
+    setSplitEnabled(true);
+    setFocusedPane("right");
+    setPanes((prev) => {
+      const r = prev.right;
+      const exists = r.tabs.some((t) => t.id === tab.id);
+      return {
+        ...prev,
+        right: {
+          ...r,
+          tabs: exists ? r.tabs : sortPinnedFirst([...r.tabs, tab]),
+          activeTabId: tab.id,
+        },
+      };
+    });
+  }, []);
+
+  const handleToggleSplit = useCallback(() => {
+    setSplitEnabled((prev) => {
+      if (!prev) {
+        // Opening split: clone active left tab into right if right is empty
+        setPanes((p) => {
+          if (p.right.tabs.length > 0) return p;
+          const activeLeft = p.left.tabs.find((t) => t.id === p.left.activeTabId);
+          if (!activeLeft) return p;
+          return {
+            ...p,
+            right: {
+              tabs: [activeLeft],
+              activeTabId: activeLeft.id,
+              activeSymbol: null,
+            },
+          };
+        });
+        return true;
+      }
+      setFocusedPane("left");
+      return false;
+    });
+  }, []);
+
+  // IDEA-style Back / Forward navigation (Alt+Left / Alt+Right & Mouse side buttons)
+  navHandlersRef.current = {
+    goBack: () => {
+      const target = navBackRef.current.pop();
+      if (!target) return;
+      const curTab = panes[focusedPane]?.tabs.find((t) => t.id === panes[focusedPane]?.activeTabId);
+      if (curTab?.kind === "file" && curTab.path) {
+        const curVp = viewports[`${focusedPane}:${curTab.id}`];
+        const curLine = curVp?.highlightLine ?? curVp?.jumpTarget?.line ?? curVp?.startLine ?? 1;
+        navForwardRef.current.push({
+          path: curTab.path,
+          line: curLine,
+          col: curVp?.jumpTarget?.col ?? 1,
+        });
+      }
+      setNavVersion((v) => v + 1);
+      openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
+    },
+    goForward: () => {
+      const target = navForwardRef.current.pop();
+      if (!target) return;
+      const curTab = panes[focusedPane]?.tabs.find((t) => t.id === panes[focusedPane]?.activeTabId);
+      if (curTab?.kind === "file" && curTab.path) {
+        const curVp = viewports[`${focusedPane}:${curTab.id}`];
+        const curLine = curVp?.highlightLine ?? curVp?.jumpTarget?.line ?? curVp?.startLine ?? 1;
+        navBackRef.current.push({
+          path: curTab.path,
+          line: curLine,
+          col: curVp?.jumpTarget?.col ?? 1,
+        });
+      }
+      setNavVersion((v) => v + 1);
+      openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
+    },
   };
 
   useEffect(() => {
-    if (leftTab === "search") {
-      void handleSearch();
-    }
-  }, [leftTab]);
+    if (!isWorkspaceVisible || maximizedGitView) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "ArrowLeft") {
+        if (navBackRef.current.length > 0) {
+          e.preventDefault();
+          navHandlersRef.current.goBack();
+        }
+      } else if (e.key === "ArrowRight") {
+        if (navForwardRef.current.length > 0) {
+          e.preventDefault();
+          navHandlersRef.current.goForward();
+        }
+      }
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3 && navBackRef.current.length > 0) {
+        e.preventDefault();
+        navHandlersRef.current.goBack();
+      } else if (e.button === 4 && navForwardRef.current.length > 0) {
+        e.preventDefault();
+        navHandlersRef.current.goForward();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [isWorkspaceVisible, maximizedGitView]);
 
-  const handleSaveEditor = async () => {
-    if (editorBlockedReason || editorLoadedPath !== activePath) {
-      notify("warn", "当前文件不可保存", editorBlockedReason || "请等待完整文件加载完成");
-      return;
-    }
-    setSaving(true);
-    try {
-      await riffwaveApi.writeFileAtomic(workspacePath, activePath, editorText);
-      notify("success", "文件已原子写入保存", activePath);
-      await loadFileWindow(activePath, startLine, windowLimit);
-    } catch (err) {
-      notify("error", "保存失败", String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  // Keep refs in sync for auto-save timers and window-blur listeners
+  buffersRef.current = buffers;
+  savingPathsRef.current = savingPaths;
+  dirtyPathsRef.current = dirtyPaths;
 
-  const renderTreeNodes = (nodes: FileTreeNode[], depth = 0) => {
-    return nodes.map((node) => {
-      const isOpen = expandedDirs[node.path] ?? depth < 1;
-      const isSelected = !node.isDir && activePath === node.path;
+  // Keep open non-dirty editor tabs synced when files are edited & saved from Git Pro Diff view
+  useEffect(() => {
+    const onExternalFileSaved = (e: Event) => {
+      const detail = (e as CustomEvent<{ workspacePath?: string; path?: string }>).detail;
+      const savedPath = detail?.path;
+      if (!savedPath) return;
+      if (buffersRef.current[savedPath] && !dirtyPathsRef.current.has(savedPath)) {
+        void loadFullBuffer(savedPath, true);
+      }
+    };
+    window.addEventListener("riffwave:file-saved", onExternalFileSaved);
+    return () => window.removeEventListener("riffwave:file-saved", onExternalFileSaved);
+  }, [loadFullBuffer]);
 
-      return (
-        <div key={node.path}>
-          <button
-            type="button"
-            onClick={() => {
-              if (node.isDir) {
-                setExpandedDirs((prev) => ({ ...prev, [node.path]: !isOpen }));
-              } else {
-                setActivePath(node.path);
-                setStartLine(1);
-                if (viewMode === "diff") setViewMode("viewer");
-              }
-            }}
-            className="w-full flex items-center justify-between gap-1.5 py-1 pr-2 rounded-md text-left text-[12px] transition-colors cursor-pointer"
-            style={{
-              paddingLeft: `${depth * 14 + 8}px`,
-              backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
-              color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
-            }}
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              {node.isDir ? (
-                <>
-                  {isOpen ? (
-                    <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-orange)] shrink-0" />
-                  ) : (
-                    <Folder className="w-3.5 h-3.5 text-[var(--accent-orange)] shrink-0" />
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="w-3 shrink-0" />
-                  {node.path.endsWith(".log") ? (
-                    <FileText className="w-3.5 h-3.5 text-[var(--status-warn)] shrink-0" />
-                  ) : (
-                    <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                  )}
-                </>
-              )}
-              <span className="truncate font-mono-code text-[11.5px]">{node.name}</span>
-            </span>
-            {!node.isDir && node.size > 1024 * 1024 && (
-              <span
-                className="rw-badge font-mono-code text-[9.5px]"
-                style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
-              >
-                {formatBytes(node.size)}
-              </span>
-            )}
-          </button>
-          {node.isDir && isOpen && node.children && renderTreeNodes(node.children, depth + 1)}
-        </div>
-      );
-    });
-  };
+  // Save buffer atomically (supports silent auto-save and formatOnSave)
+  const handleSaveFile = useCallback(
+    async (path: string, opts?: { silent?: boolean }) => {
+      const buf = buffersRef.current[path];
+      if (!buf || !buf.loaded || buf.readOnly || savingPathsRef.current[path]) return;
+      if (opts?.silent && buf.draftContent === buf.savedContent) return;
 
-  const totalLines = windowData?.totalLines ?? 0;
-  const endLine = windowData ? Math.min(totalLines, windowData.startLine + windowData.lines.length - 1) : 0;
+      const pendingTimer = autoSaveTimersRef.current.get(path);
+      if (pendingTimer !== undefined) {
+        window.clearTimeout(pendingTimer);
+        autoSaveTimersRef.current.delete(path);
+      }
 
-  return (
-    <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* LEFT SIDEBAR: File Tree & Regex Search */}
-      <section
-        className="w-[290px] shrink-0 border-r flex flex-col min-h-0"
-        style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+      setSavingPaths((prev) => ({ ...prev, [path]: true }));
+      try {
+        const { root, rel, isExternal } = splitFileForFs(workspacePath, path);
+        let contentToWrite = buf.draftContent;
+        if (preferences.formatOnSave) {
+          try {
+            const fmt = await riffwaveApi.formatDocument(
+              root,
+              rel,
+              contentToWrite,
+              buf.language,
+              resolveFormatOptionsForLanguage(preferences, buf.language)
+            );
+            if (fmt.changed) {
+              contentToWrite = fmt.formatted;
+            }
+          } catch {
+            // Soft fallback: still save original draft if formatter is unavailable
+          }
+        }
+        await riffwaveApi.writeFileAtomic(root, rel, contentToWrite);
+        setBuffers((prev) => {
+          const cur = prev[path];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [path]: {
+              ...cur,
+              draftContent: contentToWrite,
+              savedContent: contentToWrite,
+              totalLines: contentToWrite.split("\n").length,
+            },
+          };
+        });
+        setJustSavedPaths((prev) => ({ ...prev, [path]: true }));
+        window.setTimeout(() => {
+          setJustSavedPaths((prev) => {
+            if (!prev[path]) return prev;
+            const next = { ...prev };
+            delete next[path];
+            return next;
+          });
+        }, 1200);
+        if (!opts?.silent) {
+          notify("success", "文件已原子写入保存", path);
+        }
+        void loadFileWindow(path, 1, 120);
+        if (!isExternal && hasWorkspace) {
+          void refreshGitStatus();
+        }
+      } catch (err) {
+        notify(
+          "error",
+          "保存文件失败",
+          err instanceof Error ? err.message : String(err)
+        );
+      } finally {
+        setSavingPaths((prev) => ({ ...prev, [path]: false }));
+      }
+    },
+    [workspacePath, hasWorkspace, preferences.formatOnSave, notify, loadFileWindow, refreshGitStatus]
+  );
+
+  // Clean up pending auto-save timers on unmount or mode change
+  useEffect(() => {
+    const timers = autoSaveTimersRef.current;
+    return () => {
+      for (const id of timers.values()) window.clearTimeout(id);
+      timers.clear();
+    };
+  }, [preferences.autoSave]);
+
+  // onWindowChange auto-save: save all dirty files on window blur / hidden
+  useEffect(() => {
+    if (preferences.autoSave !== "onWindowChange") return;
+    const flushAllDirty = () => {
+      for (const path of dirtyPathsRef.current) {
+        void handleSaveFile(path, { silent: true });
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) flushAllDirty();
+    };
+    window.addEventListener("blur", flushAllDirty);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("blur", flushAllDirty);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [handleSaveFile, preferences.autoSave]);
+
+  const scheduleAutoSave = useCallback(
+    (path: string) => {
+      if (preferences.autoSave !== "afterDelay") return;
+      const existing = autoSaveTimersRef.current.get(path);
+      if (existing !== undefined) window.clearTimeout(existing);
+      const timer = window.setTimeout(() => {
+        autoSaveTimersRef.current.delete(path);
+        void handleSaveFile(path, { silent: true });
+      }, preferences.autoSaveDelay);
+      autoSaveTimersRef.current.set(path, timer);
+    },
+    [handleSaveFile, preferences.autoSave, preferences.autoSaveDelay]
+  );
+
+  const handleRevertFile = useCallback(
+    (path: string) => {
+      setBuffers((prev) => {
+        const cur = prev[path];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          [path]: { ...cur, draftContent: cur.savedContent },
+        };
+      });
+      notify("info", "已还原未保存修改", getFileName(path));
+    },
+    [notify]
+  );
+
+  // Explorer CRUD callbacks
+  const handleCreateFile = useCallback(
+    async (relativePath: string) => {
+      try {
+        await riffwaveApi.createFile(workspacePath, relativePath, "");
+        await loadTree();
+        openFile(relativePath);
+        notify("success", "已创建文件", relativePath);
+      } catch (err) {
+        notify("error", "创建文件失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspacePath, loadTree, openFile, notify]
+  );
+
+  const handleCreateDir = useCallback(
+    async (relativePath: string) => {
+      try {
+        await riffwaveApi.createDir(workspacePath, relativePath);
+        await loadTree();
+        setExpandedDirs((prev) => ({ ...prev, [relativePath]: true }));
+        notify("success", "已创建目录", relativePath);
+      } catch (err) {
+        notify("error", "创建目录失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspacePath, loadTree, notify]
+  );
+
+  const handleRenamePath = useCallback(
+    async (oldPath: string, newPath: string) => {
+      try {
+        await riffwaveApi.renamePath(workspacePath, oldPath, newPath);
+        await loadTree();
+        void refreshGitStatus();
+        // Remap open tabs & buffer key
+        const oldId = `file:${oldPath.replace(/\\/g, "/")}`;
+        const newNorm = newPath.replace(/\\/g, "/");
+        const newId = `file:${newNorm}`;
+        setPanes((prev) => {
+          const remap = (p: PaneState): PaneState => ({
+            ...p,
+            tabs: p.tabs.map((t) =>
+              t.id === oldId ? { ...t, id: newId, path: newNorm, name: getFileName(newNorm) } : t
+            ),
+            activeTabId: p.activeTabId === oldId ? newId : p.activeTabId,
+          });
+          return { left: remap(prev.left), right: remap(prev.right) };
+        });
+        setBuffers((prev) => {
+          if (!(oldPath in prev)) return prev;
+          const copy = { ...prev };
+          copy[newNorm] = { ...copy[oldPath], path: newNorm };
+          delete copy[oldPath];
+          return copy;
+        });
+        notify("success", "已重命名", `${oldPath} → ${newPath}`);
+      } catch (err) {
+        notify("error", "重命名失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspacePath, loadTree, refreshGitStatus, notify]
+  );
+
+  const handleDeletePath = useCallback(
+    async (relativePath: string) => {
+      try {
+        await riffwaveApi.deletePath(workspacePath, relativePath);
+        await loadTree();
+        void refreshGitStatus();
+        const norm = relativePath.replace(/\\/g, "/");
+        setPanes((prev) => {
+          const prune = (p: PaneState): PaneState => {
+            const nextTabs = p.tabs.filter(
+              (t) => !(t.kind === "file" && (t.path === norm || t.path.startsWith(`${norm}/`)))
+            );
+            const nextActive = nextTabs.some((t) => t.id === p.activeTabId)
+              ? p.activeTabId
+              : nextTabs[0]?.id ?? null;
+            return { ...p, tabs: nextTabs, activeTabId: nextActive };
+          };
+          return { left: prune(prev.left), right: prune(prev.right) };
+        });
+        notify("success", "已删除", relativePath);
+      } catch (err) {
+        notify("error", "删除失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspacePath, loadTree, refreshGitStatus, notify]
+  );
+
+  // Subscribe cleanly to all KeymapContext `code.*` actions (routed to focused pane, only while visible)
+  useEffect(() => {
+    if (!isWorkspaceVisible) return;
+    const unsubs = [
+      subscribeAction("code.findInFiles", () => {
+        if (!hasWorkspace) {
+          notify("info", "跨文件搜索需要先打开本地项目目录");
+          return true;
+        }
+        setFindModal({ open: true, mode: "search", initialScopePath: null });
+        return true;
+      }),
+      subscribeAction("code.replaceInFiles", () => {
+        if (!hasWorkspace) {
+          notify("info", "跨文件替换需要先打开本地项目目录");
+          return true;
+        }
+        setFindModal({ open: true, mode: "replace", initialScopePath: null });
+        return true;
+      }),
+      subscribeAction("code.quickOpen", () => {
+        if (!hasWorkspace) {
+          notify("info", "快速打开项目文件需要先打开本地项目目录");
+          return true;
+        }
+        setQuickOpenOpen(true);
+        return true;
+      }),
+      subscribeAction("code.find", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.openFind();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.replace", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.openReplace();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.goToLine", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.openGoToLine();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.goToDefinition", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.goToDefinition();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.findUsages", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.findUsages();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.fileOutline", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.openOutline();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.formatDocument", () => {
+        if (focusedTab?.kind === "file") {
+          editorRefs.current[focusedPane]?.formatDocument();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.save", () => {
+        if (focusedTab?.kind === "file") {
+          void handleSaveFile(focusedTab.path);
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.closeTab", () => {
+        if (focusedTab) {
+          if (focusedTab.pinned) {
+            notify("info", "该标签已固定，请先取消固定后再关闭");
+            return true;
+          }
+          handleCloseTab(focusedPane, focusedTab.id);
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.reopenClosedTab", () => {
+        handleReopenClosedTab();
+        return true;
+      }),
+      subscribeAction("code.splitEditor", () => {
+        handleToggleSplit();
+        return true;
+      }),
+      subscribeAction("code.compareDiff", () => {
+        if (focusedTab?.kind === "file") {
+          if (dirtyPaths.has(focusedTab.path)) {
+            handleCompareWithSaved(focusedTab.path, focusedPane);
+          } else {
+            handleCompareWithGitHead(focusedTab.path, focusedPane);
+          }
+        } else {
+          openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: "文本比对" });
+        }
+        return true;
+      }),
+      subscribeAction("code.nextDiff", () => {
+        if (focusedTab?.kind === "diff") {
+          diffRefs.current[focusedPane]?.nextDiff();
+          return true;
+        }
+        return false;
+      }),
+      subscribeAction("code.prevDiff", () => {
+        if (focusedTab?.kind === "diff") {
+          diffRefs.current[focusedPane]?.prevDiff();
+          return true;
+        }
+        return false;
+      }),
+    ];
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [
+    isWorkspaceVisible,
+    subscribeAction,
+    focusedPane,
+    focusedTab,
+    dirtyPaths,
+    handleSaveFile,
+    handleCloseTab,
+    handleReopenClosedTab,
+    handleToggleSplit,
+    handleCompareWithSaved,
+    handleCompareWithGitHead,
+    openDiffTab,
+    notify,
+  ]);
+
+  // AI handoffs
+  const handleHandoffFileToAi = useCallback(
+    (path: string) => {
+      const buf = buffers[path];
+      const win = windowDataMap[path];
+      if (buf?.loaded && !buf.readOnly) {
+        const diag = buildCodeDiagnostic({
+          title: `代码审阅：${getFileName(path)}`,
+          summary: `${path}（${dirtyPaths.has(path) ? "含未保存修改" : "与磁盘同步"} · ${buf.language}）`,
+          filePath: path,
+          excerpt: buf.draftContent.slice(0, 6500),
+          metadata: { language: buf.language },
+          suggestedPromptZh: `请审查 ${path} 的代码结构、类型安全与潜在边界 Bug，并给出改进建议。`,
+        });
+        handoffToAi(diag);
+      } else if (win && !win.isBinary) {
+        const endLine = Math.min(
+          win.totalLines,
+          win.startLine + Math.max(0, win.lines.length - 1)
+        );
+        const diag = buildCodeDiagnostic({
+          title: `代码审阅：${getFileName(path)}`,
+          summary: `${path}（第 ${win.startLine}–${endLine} 行 · ${win.language}）`,
+          filePath: path,
+          excerpt: win.lines.slice(0, 140).join("\n").slice(0, 6500),
+          metadata: { language: win.language, range: `${win.startLine}-${endLine}` },
+          suggestedPromptZh: `请审查 ${path}（第 ${win.startLine}–${endLine} 行）的潜在缺陷与改进空间。`,
+        });
+        handoffToAi(diag);
+      }
+    },
+    [buffers, windowDataMap, dirtyPaths, handoffToAi]
+  );
+
+  const handleHandoffDiffToAi = useCallback(
+    (diff: WordDiffResult, leftLabel: string, rightLabel: string) => {
+      const lines: string[] = [];
+      for (const hunk of diff.hunks) {
+        lines.push(hunk.header);
+        for (const l of hunk.lines) {
+          const prefix = l.kind === "added" ? "+" : l.kind === "removed" ? "-" : " ";
+          lines.push(`${prefix}${l.spans.map((s) => s.text).join("")}`);
+        }
+      }
+      const diag = buildCodeDiagnostic({
+        title: `差异分析：${leftLabel} → ${rightLabel}`,
+        summary: `共 +${diff.additions} 行新增，-${diff.deletions} 行删除（${diff.hunks.length} 个变更块）`,
+        filePath: activeFilePath ?? undefined,
+        excerpt: lines.join("\n").slice(0, 6500),
+        metadata: {
+          additions: String(diff.additions),
+          deletions: String(diff.deletions),
+        },
+        suggestedPromptZh: "请逐块审查这段差异的变更影响、回归风险与边界条件。",
+      });
+      handoffToAi(diag);
+    },
+    [activeFilePath, handoffToAi]
+  );
+
+  const renderEmptyPaneState = (paneId: EditorPaneId) => (
+    <div
+      className="flex-1 flex items-center justify-center p-8 overflow-y-auto rw-scroll"
+      onMouseDown={() => setFocusedPane(paneId)}
+    >
+      <div
+        className="max-w-[460px] w-full rounded-[var(--radius-lg)] border p-6 text-center space-y-4"
+        style={{
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-subtle)",
+          boxShadow: "var(--shadow-card)",
+        }}
       >
         <div
-          className="h-10 px-2 border-b flex items-center justify-between gap-1 shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
+          className="w-11 h-11 rounded-[var(--radius-md)] mx-auto flex items-center justify-center border"
+          style={{
+            backgroundColor: "var(--bg-panel)",
+            borderColor: "var(--border-default)",
+          }}
         >
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setLeftTab("tree")}
-              className="px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer"
-              style={
-                leftTab === "tree"
-                  ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)" }
-                  : { color: "var(--text-muted)" }
-              }
-            >
-              文件树
-            </button>
-            <button
-              type="button"
-              onClick={() => setLeftTab("search")}
-              className="px-2.5 py-1 rounded-md text-[12px] font-medium cursor-pointer flex items-center gap-1"
-              style={
-                leftTab === "search"
-                  ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)" }
-                  : { color: "var(--text-muted)" }
-              }
-            >
-              <Search className="w-3 h-3" />
-              全局搜索
-            </button>
-          </div>
+          {isTauri ? (
+            <FileCode2 className="w-5 h-5 text-[var(--accent-primary)]" />
+          ) : (
+            <Terminal className="w-5 h-5 text-[var(--accent-primary)]" />
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <h3 className="m-0 text-title font-semibold text-[var(--text-primary)]">
+            {isTauri ? "统一代码编辑与差异工作台" : "本地文件索引需桌面端运行"}
+          </h3>
+          <p className="m-0 text-footnote text-[var(--text-muted)] leading-relaxed">
+            {isTauri
+              ? `工作区「${workspaceName}」已索引 ${totalTreeFiles.toLocaleString()} 个文件。打开任意文件即可直接语法高亮编辑（>2 MB 自动切换 Mmap 只读浏览）。`
+              : "浏览器预览模式无法访问本地磁盘文件，可直接使用自定义粘贴 Diff 工作台。"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {isTauri && (
+            <>
+              <button
+                type="button"
+                onClick={() => setQuickOpenOpen(true)}
+                className="rw-btn rw-btn-primary text-footnote"
+              >
+                <Search className="w-3.5 h-3.5" />
+                快速打开 ({formatShortcut("code.quickOpen")})
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFindModal({ open: true, mode: "search", initialScopePath: null })
+                }
+                className="rw-btn text-footnote"
+              >
+                全文搜索 ({formatShortcut("code.findInFiles")})
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={() => void loadTree()}
-            className="rw-btn rw-btn-ghost p-1"
-            title="刷新工作区索引"
+            onClick={() =>
+              openDiffTab(
+                { kind: "paste", text: "" },
+                { kind: "paste", text: "" },
+                { title: "文本比对", paneId }
+              )
+            }
+            className="rw-btn text-footnote"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <GitCompareArrows className="w-3.5 h-3.5" />
+            新建差异比对
           </button>
         </div>
+      </div>
+    </div>
+  );
 
-        {leftTab === "tree" ? (
-          <>
-            <div
-              className="px-3 py-1.5 border-b flex items-center justify-between text-[11px] text-[var(--text-muted)]"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}
-            >
-              <span>.gitignore 感知索引</span>
-              <label className="flex items-center gap-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeIgnored}
-                  onChange={(e) => setIncludeIgnored(e.target.checked)}
-                  className="accent-[var(--accent-cyan)]"
-                />
-                含忽略文件
-              </label>
-            </div>
-            <div className="flex-1 overflow-y-auto p-1.5">{renderTreeNodes(tree)}</div>
-          </>
-        ) : (
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="p-2.5 border-b space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void handleSearch();
-                  }}
-                  placeholder="输入关键词或正则表达式..."
-                  className="rw-input flex-1 font-mono-code"
-                />
-                <button type="button" onClick={() => void handleSearch()} className="rw-btn rw-btn-primary px-2.5">
-                  搜索
-                </button>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={isRegex}
-                      onChange={(e) => setIsRegex(e.target.checked)}
-                      className="accent-[var(--accent-orange)]"
-                    />
-                    Regex
-                  </label>
-                  <label className="flex items-center gap-1 cursor-pointer text-[var(--text-secondary)]">
-                    <input
-                      type="checkbox"
-                      checked={caseSensitive}
-                      onChange={(e) => setCaseSensitive(e.target.checked)}
-                      className="accent-[var(--accent-orange)]"
-                    />
-                    区分大小写
-                  </label>
-                </div>
-                <input
-                  type="text"
-                  value={globFilter}
-                  onChange={(e) => setGlobFilter(e.target.value)}
-                  placeholder="*.rs"
-                  className="rw-input w-20 py-0.5 text-[11px] font-mono-code"
-                />
-              </div>
-            </div>
+  const renderPane = (paneId: EditorPaneId) => {
+    const pane = panes[paneId];
+    const activeTab = getActiveTab(paneId);
+    const isFocused = focusedPane === paneId;
+    const vpKey = activeTab ? `${paneId}:${activeTab.id}` : "";
+    const vp = (vpKey && viewports[vpKey]) || DEFAULT_VIEWPORT;
+    const activeBuf = activeTab?.kind === "file" ? buffers[activeTab.path] : undefined;
+    const activeWin = activeTab?.kind === "file" ? windowDataMap[activeTab.path] : null;
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-              {matches.map((m, idx) => (
-                <button
-                  key={`${m.path}-${m.lineNumber}-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    setActivePath(m.path);
-                    setStartLine(Math.max(1, m.lineNumber - 10));
-                    setViewMode("viewer");
-                  }}
-                  className="w-full text-left rounded-lg p-2 border hover:border-[var(--accent-cyan)] transition-colors cursor-pointer"
-                  style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="flex items-center justify-between text-[11px] font-mono-code">
-                    <span className="text-[var(--accent-cyan)] truncate">{m.path}</span>
-                    <span className="text-[var(--text-muted)] shrink-0">:{m.lineNumber}</span>
-                  </div>
-                  <div className="mt-1 text-[11px] font-mono-code text-[var(--text-secondary)] truncate">
-                    {m.lineText.trim()}
-                  </div>
-                </button>
-              ))}
-              {matches.length === 0 && (
-                <div className="py-8 text-center text-[12px] text-[var(--text-muted)]">无匹配结果</div>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
+    const showLeftSlot = paneId === "left";
+    const showRightSlot = (!splitEnabled && paneId === "left") || (splitEnabled && paneId === "right");
+    const showTabStrip = pane.tabs.length > 0 || showLeftSlot || showRightSlot;
 
-      {/* MAIN CODE & DIFF VIEWPORT */}
-      <section className="flex-1 flex flex-col min-w-0 min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
-        {/* File Header & Mode Tabs */}
-        <div
-          className="h-10 px-3.5 border-b flex items-center justify-between gap-3 shrink-0"
-          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+    const tabLeftSlot = showLeftSlot ? (
+      <button
+        type="button"
+        onClick={() => setSidebarOpen((v) => !v)}
+        className="rw-btn rw-btn-ghost p-1 shrink-0"
+        title={`切换左侧栏 (${formatShortcut("workbench.toggleSidebar")})`}
+        aria-label="切换左侧栏"
+      >
+        <PanelLeft className="w-3.5 h-3.5" />
+      </button>
+    ) : undefined;
+
+    const tabRightSlot = showRightSlot ? (
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => setQuickOpenOpen(true)}
+          className="rw-btn rw-btn-ghost p-1 text-caption"
+          title={`快速打开文件 / 符号 (${formatShortcut("code.quickOpen")})`}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <FileCode2 className="w-4 h-4 text-[var(--accent-orange)] shrink-0" />
-            <span className="font-mono-code text-[12px] font-medium truncate">{activePath}</span>
-            {windowData && (
-              <>
-                <span
-                  className="rw-badge font-mono-code"
-                  style={{ backgroundColor: "var(--bg-hover)", color: "var(--text-secondary)" }}
-                >
-                  {windowData.language}
-                </span>
-                <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
-                  {formatBytes(windowData.fileSize)} · {windowData.totalLines.toLocaleString()} 行
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <div
-              className="flex items-center p-0.5 rounded-lg border"
-              style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode("viewer")}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] cursor-pointer"
-                style={
-                  viewMode === "viewer"
-                    ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)", fontWeight: 600 }
-                    : { color: "var(--text-muted)" }
-                }
-              >
-                <Eye className="w-3 h-3" /> 窗口审阅
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("diff")}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] cursor-pointer"
-                style={
-                  viewMode === "diff"
-                    ? { backgroundColor: "var(--accent-orange-soft)", color: "var(--accent-orange)", fontWeight: 600 }
-                    : { color: "var(--text-muted)" }
-                }
-              >
-                <GitCompareArrows className="w-3 h-3" /> 词级 Diff
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("editor")}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11.5px] cursor-pointer"
-                style={
-                  viewMode === "editor"
-                    ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)", fontWeight: 600 }
-                    : { color: "var(--text-muted)" }
-                }
-              >
-                编辑模式
-              </button>
-            </div>
-
-            {viewMode === "editor" && (
-              <button
-                type="button"
-                onClick={() => void handleSaveEditor()}
-                disabled={saving || loadingEditor || Boolean(editorBlockedReason) || editorLoadedPath !== activePath}
-                className="rw-btn rw-btn-primary text-[11.5px]"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {saving ? "保存中..." : "原子保存"}
-              </button>
-            )}
-            {viewMode === "diff" && (
-              <button
-                type="button"
-                onClick={() => setDiffLayout((l) => (l === "split" ? "inline" : "split"))}
-                className="rw-btn text-[11.5px]"
-              >
-                <Columns2 className="w-3.5 h-3.5" />
-                {diffLayout === "split" ? "双栏并排" : "行内视图"}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Large-File Windowed Pagination Bar (viewer mode only) */}
-        {viewMode === "viewer" && windowData && (
-          <div
-            className="h-9 px-3.5 border-b flex items-center justify-between gap-3 text-[11.5px] shrink-0"
-            style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-          >
-            <div className="flex items-center gap-2 font-mono-code text-[var(--text-secondary)]">
-              <span>
-                安全窗口分片：第 <strong className="text-[var(--accent-cyan)]">{windowData.startLine.toLocaleString()}</strong> –{" "}
-                <strong className="text-[var(--accent-cyan)]">{endLine.toLocaleString()}</strong> 行 / 共{" "}
-                {totalLines.toLocaleString()} 行
-              </span>
-              {windowData.fileSize > 10 * 1024 * 1024 && (
-                <span
-                  className="rw-badge"
-                  style={{ backgroundColor: "var(--accent-teal-soft)", color: "var(--accent-teal)" }}
-                >
-                  大文件零拷贝索引模式
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-[var(--text-muted)]">跳转行</span>
-              <input
-                type="number"
-                min={1}
-                max={Math.max(1, totalLines)}
-                value={jumpInput}
-                onChange={(e) => setJumpInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    const n = Number(jumpInput) || 1;
-                    setStartLine(Math.max(1, Math.min(n, Math.max(1, totalLines))));
+          <Search className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            openDiffTab(
+              activeFilePath
+                ? dirtyPaths.has(activeFilePath)
+                  ? { kind: "disk", path: activeFilePath }
+                  : { kind: "git_head", path: activeFilePath }
+                : { kind: "paste", text: "" },
+              activeFilePath
+                ? {
+                    kind: dirtyPaths.has(activeFilePath) ? "buffer" : "disk",
+                    path: activeFilePath,
                   }
-                }}
-                className="rw-input w-20 py-0.5 font-mono-code text-[11px]"
-              />
-              <select
-                value={windowLimit}
-                onChange={(e) => setWindowLimit(Number(e.target.value))}
-                className="rw-input py-0.5 font-mono-code text-[11px]"
-              >
-                <option value={120}>120 行/页</option>
-                <option value={300}>300 行/页</option>
-                <option value={800}>800 行/页</option>
-              </select>
-              <button
-                type="button"
-                disabled={startLine <= 1}
-                onClick={() => setStartLine((s) => Math.max(1, s - windowLimit))}
-                className="rw-btn p-1"
-                aria-label="上一页"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={endLine >= totalLines}
-                onClick={() => setStartLine((s) => Math.min(totalLines, s + windowLimit))}
-                className="rw-btn p-1"
-                aria-label="下一页"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+                : { kind: "paste", text: "" }
+            )
+          }
+          className="rw-btn rw-btn-ghost p-1 text-caption"
+          title={`新建差异比对标签 (${formatShortcut("code.compareDiff")})`}
+        >
+          <GitCompareArrows className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleSplit}
+          className="rw-btn rw-btn-ghost p-1 text-caption"
+          style={
+            splitEnabled
+              ? {
+                  backgroundColor: "var(--bg-selected)",
+                  color: "var(--accent-primary)",
+                }
+              : undefined
+          }
+          title={`切换左右分栏 (${formatShortcut("code.splitEditor")})`}
+          aria-pressed={splitEnabled}
+        >
+          <Columns2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    ) : undefined;
+
+    return (
+      <div
+        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
+        onMouseDown={() => setFocusedPane(paneId)}
+        style={{
+          backgroundColor: "var(--bg-canvas)",
+        }}
+      >
+        {showTabStrip && (
+          <OpenTabsStrip
+            tabs={pane.tabs}
+            activeTabId={pane.activeTabId}
+            dirtyPaths={dirtyPaths}
+            justSavedPaths={justSavedPaths}
+            agentEditingPaths={agentEditingPaths}
+            leftSlot={tabLeftSlot}
+            rightSlot={tabRightSlot}
+            activeLanguage={
+              activeTab?.kind === "file"
+                ? activeBuf?.loaded
+                  ? activeBuf.language
+                  : activeWin?.language
+                : undefined
+            }
+            activeFileSize={
+              activeTab?.kind === "file"
+                ? activeBuf?.loaded
+                  ? activeBuf.fileSize
+                  : activeWin?.fileSize
+                : undefined
+            }
+            activeTotalLines={
+              activeTab?.kind === "file"
+                ? activeBuf?.loaded
+                  ? activeBuf.totalLines
+                  : activeWin?.totalLines
+                : undefined
+            }
+            activeReadOnly={
+              activeTab?.kind === "file"
+                ? Boolean(
+                    activeBuf?.readOnly ||
+                      activeWin?.isBinary ||
+                      (activeWin?.fileSize ?? 0) > 2 * 1024 * 1024
+                  )
+                : false
+            }
+            activeSymbol={pane.activeSymbol}
+            isFocusedPane={isFocused}
+            isSplit={splitEnabled}
+            canReopenClosed={closedTabs.length > 0}
+            onSelectTab={(tabId) => {
+              if (
+                preferences.autoSave === "onFocusChange" &&
+                pane.activeTabId &&
+                pane.activeTabId !== tabId
+              ) {
+                const prevTab = pane.tabs.find((t) => t.id === pane.activeTabId);
+                if (prevTab?.kind === "file" && dirtyPaths.has(prevTab.path)) {
+                  void handleSaveFile(prevTab.path, { silent: true });
+                }
+              }
+              setFocusedPane(paneId);
+              setPanes((prev) => ({
+                ...prev,
+                [paneId]: { ...prev[paneId], activeTabId: tabId },
+              }));
+            }}
+            onCloseTab={(tabId) => handleCloseTab(paneId, tabId)}
+            onCloseOtherTabs={(keepTabId) => handleCloseOtherTabs(paneId, keepTabId)}
+            onCloseTabsToRight={(tabId) => handleCloseTabsToRight(paneId, tabId)}
+            onTogglePinTab={(tabId) => handleTogglePinTab(paneId, tabId)}
+            onReorderTabs={(fromId, toId) => handleReorderTabs(paneId, fromId, toId)}
+            onSplitRight={handleSplitRightTab}
+            onCompareWithSaved={(path) => handleCompareWithSaved(path, paneId)}
+            onCompareWithGitHead={(path) => handleCompareWithGitHead(path, paneId)}
+            onCopyRelativePath={(path) => {
+              void navigator.clipboard.writeText(path).catch(() => {});
+              notify("info", "已复制相对路径", path);
+            }}
+            onReopenClosedTab={handleReopenClosedTab}
+            onFocusPane={() => setFocusedPane(paneId)}
+          />
         )}
 
-        {/* Viewport Body */}
-        {viewMode === "viewer" && windowData && (
-          <div className="flex-1 overflow-auto font-mono-code text-[12px] leading-[1.6] py-2 selectable">
-            {windowData.isBinary ? (
-              <div className="h-full flex items-center justify-center text-[var(--text-muted)]">
-                检测到二进制文件（{formatBytes(windowData.fileSize)}），已自动跳过文本渲染。
-              </div>
-            ) : (
-              windowData.lines.map((line, i) => {
-                const ln = windowData.startLine + i;
-                const isLogErr = windowData.language === "log" && line.includes("ERROR");
-                const isLogWarn = windowData.language === "log" && line.includes("WARN");
-                return (
-                  <div
-                    key={ln}
-                    className="flex hover:bg-[var(--bg-hover)] px-3"
-                    style={
-                      isLogErr
-                        ? { backgroundColor: "var(--status-err-soft)" }
-                        : isLogWarn
-                          ? { backgroundColor: "var(--status-warn-soft)" }
-                          : undefined
-                    }
-                  >
-                    <span className="w-14 shrink-0 pr-3 text-right select-none text-[var(--text-faint)]">
-                      {ln}
-                    </span>
-                    <span className="whitespace-pre flex-1">
-                      {tokenizeCodeLine(line, windowData.language).map((tok, ti) => (
-                        <span key={ti} className={tok.cls}>
-                          {tok.text}
-                        </span>
-                      ))}
-                    </span>
-                  </div>
-                );
+        {!activeTab ? (
+          renderEmptyPaneState(paneId)
+        ) : activeTab.kind === "git_diff" && activeTab.gitDiff ? (
+          <GitDiffEditorTab
+            workspacePath={workspacePath}
+            repoRoot={gitStatus?.repoRoot}
+            branchName={gitStatus?.branch}
+            meta={activeTab.gitDiff}
+            diffNonce={gitDiffNonce}
+            isActive={isWorkspaceVisible && isFocused && !maximizedGitView}
+            onOpenSourceFile={(path, opts) =>
+              openFile(path, {
+                line: opts?.line,
+                splitRight: opts?.splitRight,
+                paneId: opts?.splitRight ? undefined : paneId,
               })
-            )}
-          </div>
-        )}
-
-        {viewMode === "editor" && (
-          loadingEditor ? (
-            <div className="flex-1 flex items-center justify-center text-[12.5px] text-[var(--text-muted)]">
-              正在安全加载完整文件内容...
-            </div>
-          ) : editorBlockedReason ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center">
-              <div
-                className="max-w-[520px] rounded-xl border px-4 py-3 text-[12.5px]"
-                style={{
-                  backgroundColor: "var(--status-warn-soft)",
-                  borderColor: "rgba(245, 158, 11, 0.38)",
-                  color: "var(--status-warn)",
-                }}
-              >
-                {editorBlockedReason}
+            }
+            onAfterWorkingMutation={async (changedPath) => {
+              await refreshGitStatus();
+              setGitDiffNonce((n) => n + 1);
+              if (buffers[changedPath]) {
+                void loadFullBuffer(changedPath, true);
+              }
+            }}
+            onOpenFileHistory={(fp, tab) =>
+              setHistoryModal({ open: true, filePath: fp, tab })
+            }
+            onHandoffDiffToAi={handoffToAi}
+            onNotify={notify}
+          />
+        ) : activeTab.kind === "diff" && activeTab.diff ? (
+          <DiffWorkbenchPane
+            ref={(el) => {
+              diffRefs.current[paneId] = el;
+            }}
+            workspacePath={workspacePath}
+            isTauri={isTauri}
+            leftSource={activeTab.diff.left}
+            rightSource={activeTab.diff.right}
+            activeFilePath={activeFilePath}
+            buffers={buffers}
+            isFocusedPane={isFocused}
+            onFocusPane={() => setFocusedPane(paneId)}
+            onUpdateSources={(next) => {
+              const titlePath = next.right.path || next.left.path || "";
+              setPanes((prev) => ({
+                ...prev,
+                [paneId]: {
+                  ...prev[paneId],
+                  tabs: prev[paneId].tabs.map((t) =>
+                    t.id === activeTab.id
+                      ? {
+                          ...t,
+                          path: titlePath,
+                          name: titlePath
+                            ? `差异: ${getFileName(titlePath)}`
+                            : "文本比对",
+                          diff: next,
+                        }
+                      : t
+                  ),
+                },
+              }));
+            }}
+            onApplyRightContent={(path, nextContent, savedToDisk) => {
+              setBuffers((prev) => {
+                const cur = prev[path];
+                if (!cur) return prev;
+                return {
+                  ...prev,
+                  [path]: {
+                    ...cur,
+                    draftContent: nextContent,
+                    savedContent: savedToDisk ? nextContent : cur.savedContent,
+                  },
+                };
+              });
+              if (savedToDisk) {
+                void refreshGitStatus();
+              }
+            }}
+            onHandoffDiffToAi={handleHandoffDiffToAi}
+            onNotify={notify}
+          />
+        ) : Boolean(
+            activeBuf?.isBinary ||
+              activeWin?.isBinary ||
+              (activeBuf?.loaded ? activeBuf.fileSize : activeWin?.fileSize ?? 0) > 2 * 1024 * 1024 ||
+              activeBuf?.blockedReason
+          ) ? (
+          <UnifiedCodeEditor
+            ref={(el) => {
+              editorRefs.current[paneId] = el;
+            }}
+            workspacePath={workspacePath}
+            isTauri={isTauri}
+            filePath={activeTab.path}
+            buffer={activeBuf}
+            windowData={activeWin ?? null}
+            windowLoading={Boolean(windowLoadingMap[activeTab.path])}
+            windowError={windowErrorMap[activeTab.path] ?? null}
+            startLine={vp.startLine}
+            windowLimit={vp.windowLimit}
+            highlightLine={vp.highlightLine}
+            jumpTarget={vp.jumpTarget}
+            saving={Boolean(savingPaths[activeTab.path])}
+            isFocusedPane={isFocused}
+            onFocusPane={() => setFocusedPane(paneId)}
+            onChangeStartLine={(nextStart) => {
+              setViewports((prev) => ({
+                ...prev,
+                [vpKey]: { ...vp, startLine: nextStart, highlightLine: null },
+              }));
+              void loadFileWindow(activeTab.path, nextStart, vp.windowLimit);
+            }}
+            onChangeWindowLimit={(nextLimit) => {
+              setViewports((prev) => ({
+                ...prev,
+                [vpKey]: { ...vp, windowLimit: nextLimit, highlightLine: null },
+              }));
+              void loadFileWindow(activeTab.path, vp.startLine, nextLimit);
+            }}
+            onChangeDraft={(nextText) => {
+              setBuffers((prev) => {
+                const cur = prev[activeTab.path];
+                if (!cur) return prev;
+                return {
+                  ...prev,
+                  [activeTab.path]: { ...cur, draftContent: nextText },
+                };
+              });
+              scheduleAutoSave(activeTab.path);
+            }}
+            onSave={() => void handleSaveFile(activeTab.path)}
+            onRevert={() => handleRevertFile(activeTab.path)}
+            onCompareWithSaved={() => handleCompareWithSaved(activeTab.path, paneId)}
+            onCompareWithGitHead={() => handleCompareWithGitHead(activeTab.path, paneId)}
+            onOpenLocation={(path, opts) =>
+              openFile(path, { line: opts?.line, col: opts?.col, paneId })
+            }
+            onActiveSymbolChange={(sym) => {
+              setPanes((prev) => {
+                if (prev[paneId].activeSymbol === sym) return prev;
+                return {
+                  ...prev,
+                  [paneId]: { ...prev[paneId], activeSymbol: sym },
+                };
+              });
+            }}
+            onHandoffToAi={() => handleHandoffFileToAi(activeTab.path)}
+            onNotify={notify}
+          />
+        ) : (
+          <Suspense
+            fallback={
+              <div className="flex-1 p-4 space-y-2.5">
+                <Skeleton height={14} width="35%" />
+                <Skeleton height={14} width="72%" />
+                <Skeleton height={14} width="58%" />
+                <Skeleton height={14} width="84%" />
+                <Skeleton height={14} width="46%" />
               </div>
-              <button
-                type="button"
-                onClick={() => setViewMode("viewer")}
-                className="rw-btn mt-1"
-              >
-                返回分片窗口审阅
-              </button>
-            </div>
-          ) : (
-            <textarea
-              value={editorText}
-              onChange={(e) => setEditorText(e.target.value)}
-              spellCheck={false}
-              className="flex-1 w-full p-4 bg-transparent border-0 outline-none resize-none font-mono-code text-[12.5px] leading-[1.6] text-[var(--text-primary)]"
+            }
+          >
+            <LazyMonacoCodeEditor
+              ref={(el) => {
+                editorRefs.current[paneId] = el;
+              }}
+              workspacePath={workspacePath}
+              filePath={activeTab.path}
+              buffer={activeBuf}
+              highlightLine={vp.highlightLine}
+              jumpTarget={vp.jumpTarget}
+              saving={Boolean(savingPaths[activeTab.path])}
+              isFocusedPane={isFocused}
+              onFocusPane={() => setFocusedPane(paneId)}
+              onChangeDraft={(nextText) => {
+                setBuffers((prev) => {
+                  const cur = prev[activeTab.path];
+                  if (!cur) return prev;
+                  return {
+                    ...prev,
+                    [activeTab.path]: { ...cur, draftContent: nextText },
+                  };
+                });
+                scheduleAutoSave(activeTab.path);
+              }}
+              onSave={() => void handleSaveFile(activeTab.path)}
+              onRevert={() => handleRevertFile(activeTab.path)}
+              onCompareWithSaved={() => handleCompareWithSaved(activeTab.path, paneId)}
+              onCompareWithGitHead={() => handleCompareWithGitHead(activeTab.path, paneId)}
+              onOpenLocation={(path, opts) =>
+                openFile(path, { line: opts?.line, col: opts?.col, paneId })
+              }
+              onBeforeJump={(from) => {
+                const back = navBackRef.current;
+                const top = back[back.length - 1];
+                if (!top || top.path !== from.path || Math.abs(top.line - from.line) > 1) {
+                  back.push(from);
+                  if (back.length > 60) back.shift();
+                }
+                navForwardRef.current = [];
+                setNavVersion((v) => v + 1);
+              }}
+              canGoBack={navBackRef.current.length > 0 && navVersion >= 0}
+              canGoForward={navForwardRef.current.length > 0 && navVersion >= 0}
+              onGoBack={() => {
+                const target = navBackRef.current.pop();
+                if (!target) return;
+                if (activeTab.path) {
+                  const curLine = vp.highlightLine ?? vp.jumpTarget?.line ?? vp.startLine ?? 1;
+                  navForwardRef.current.push({
+                    path: activeTab.path,
+                    line: curLine,
+                    col: vp.jumpTarget?.col ?? 1,
+                  });
+                }
+                setNavVersion((v) => v + 1);
+                openFile(target.path, { line: target.line, col: target.col, paneId });
+              }}
+              onGoForward={() => {
+                const target = navForwardRef.current.pop();
+                if (!target) return;
+                if (activeTab.path) {
+                  const curLine = vp.highlightLine ?? vp.jumpTarget?.line ?? vp.startLine ?? 1;
+                  navBackRef.current.push({
+                    path: activeTab.path,
+                    line: curLine,
+                    col: vp.jumpTarget?.col ?? 1,
+                  });
+                }
+                setNavVersion((v) => v + 1);
+                openFile(target.path, { line: target.line, col: target.col, paneId });
+              }}
+              onActiveSymbolChange={(sym) => {
+                setPanes((prev) => {
+                  if (prev[paneId].activeSymbol === sym) return prev;
+                  return {
+                    ...prev,
+                    [paneId]: { ...prev[paneId], activeSymbol: sym },
+                  };
+                });
+              }}
+              onCursorReport={(info) => {
+                setActiveEditorStatus({
+                  path: activeTab.path,
+                  language: activeBuf?.language || "text",
+                  content: activeBuf?.draftContent ?? "",
+                  line: info.line,
+                  col: info.col,
+                  totalLines: info.totalLines,
+                  eol: info.eol,
+                  onOpenFile: (p, ln) => openFile(p, { line: ln, paneId }),
+                  onJumpLine: (ln) => editorRefs.current[paneId]?.jumpToLine(ln),
+                });
+              }}
+              onBlurEditor={() => {
+                if (preferences.autoSave === "onFocusChange") {
+                  void handleSaveFile(activeTab.path, { silent: true });
+                }
+              }}
+              onHandoffToAi={() => handleHandoffFileToAi(activeTab.path)}
+              onAskAiSelection={(payload) => {
+                const diag = buildCodeDiagnostic({
+                  title: `选区询问：${getFileName(payload.path)} (L${payload.startLine}-L${payload.endLine})`,
+                  summary: `${payload.path} · 第 ${payload.startLine}–${payload.endLine} 行（${payload.language}）`,
+                  filePath: payload.path,
+                  excerpt: payload.excerpt,
+                  metadata: {
+                    language: payload.language,
+                    startLine: String(payload.startLine),
+                    endLine: String(payload.endLine),
+                  },
+                  suggestedPromptZh: `请解释并优化 ${payload.path} 第 ${payload.startLine}–${payload.endLine} 行这段代码：`,
+                });
+                handoffToAi(diag);
+              }}
+              onNotify={notify}
             />
-          )
+          </Suspense>
         )}
+      </div>
+    );
+  };
 
-        {viewMode === "diff" && wordDiff && (
-          <div className="flex-1 overflow-auto p-4 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="text-[12.5px] font-semibold">词级精确比对（Word-Level Diff）</span>
-                <span
-                  className="rw-badge font-mono-code"
-                  style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
-                >
-                  +{wordDiff.additions}
-                </span>
-                <span
-                  className="rw-badge font-mono-code"
-                  style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
-                >
-                  -{wordDiff.deletions}
-                </span>
-              </div>
-              <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
-                由 Rust core-code (similar) 实时驱动
-              </span>
-            </div>
+  const openGitDiffTab = useCallback(
+    (meta: GitDiffTabMeta) => {
+      setMaximizedGitView(null);
+      const targetPane: EditorPaneId = focusedPane;
+      const isWorking = meta.mode === "working";
+      const tabId = isWorking
+        ? `gitdiff:working:${meta.filePath}`
+        : `gitdiff:commit-preview`;
+      const tabName = getFileName(meta.filePath);
 
-            {wordDiff.hunks.map((hunk, hi) => (
+      setPanes((prev) => {
+        const cur = prev[targetPane];
+        const existingIdx = cur.tabs.findIndex((t) =>
+          isWorking
+            ? t.id === tabId
+            : t.id === tabId && !t.pinned
+        );
+
+        let nextTabId = tabId;
+        if (!isWorking && existingIdx < 0 && cur.tabs.some((t) => t.id === tabId && t.pinned)) {
+          nextTabId = `gitdiff:commit:${meta.commitShortOid ?? "c"}:${meta.filePath}`;
+        }
+
+        const nextTab: PaneTab = {
+          id: nextTabId,
+          kind: "git_diff",
+          path: meta.filePath,
+          name: tabName,
+          language: inferLanguageTag(meta.filePath),
+          gitDiff: meta,
+        };
+
+        const exactIdx = cur.tabs.findIndex((t) => t.id === nextTabId);
+        const nextTabs =
+          exactIdx >= 0
+            ? cur.tabs.map((t, i) => (i === exactIdx ? { ...nextTab, pinned: t.pinned } : t))
+            : sortPinnedFirst([...cur.tabs, nextTab]);
+
+        return {
+          ...prev,
+          [targetPane]: {
+            ...cur,
+            tabs: nextTabs,
+            activeTabId: nextTabId,
+          },
+        };
+      });
+    },
+    [focusedPane]
+  );
+
+  const handleAfterGitMutation = useCallback(
+    async (changedPaths?: string[]) => {
+      await refreshGitStatus();
+      setGitDiffNonce((n) => n + 1);
+      if (changedPaths && changedPaths.length > 0) {
+        for (const p of changedPaths) {
+          if (buffers[p]) void loadFullBuffer(p, true);
+        }
+      } else {
+        void loadTree();
+      }
+    },
+    [buffers, loadFullBuffer, loadTree, refreshGitStatus]
+  );
+
+  const activeGitDiffMeta =
+    focusedTab?.kind === "git_diff" ? focusedTab.gitDiff ?? null : null;
+  const activeCommitFileKey =
+    activeGitDiffMeta?.mode === "commit" && activeGitDiffMeta.commitOid
+      ? `${activeGitDiffMeta.commitOid}:${activeGitDiffMeta.filePath}`
+      : undefined;
+  const gitChangedCount = gitStatus?.files.length ?? 0;
+  const gitConflictCount = gitStatus?.conflictCount ?? 0;
+
+  // Flatten file tree once for Winc bottom-left breadcrumb folder sibling picker
+  const allFilePaths = useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: FileTreeNode[]) => {
+      for (const n of nodes) {
+        if (n.isDir) {
+          if (n.children) walk(n.children);
+        } else {
+          out.push(n.path);
+        }
+      }
+    };
+    walk(tree);
+    return out;
+  }, [tree]);
+
+  // Publish active editor status to bottom Winc StatusBar (breadcrumb + class/method outline + line/EOL/lang)
+  useEffect(() => {
+    if (!isWorkspaceVisible || !focusedTab || !focusedTab.path || maximizedGitView) {
+      setActiveEditorStatus(null);
+      return;
+    }
+    const targetPath = focusedTab.path;
+    const buf = buffers[targetPath];
+    const win = windowDataMap[targetPath];
+    const vpKey = `${focusedPane}:${focusedTab.id}`;
+    const vp = viewports[vpKey];
+    const content = buf?.draftContent ?? "";
+    const lang = inferLanguageTag(targetPath, buf?.language || win?.language || focusedTab.language);
+    const eol: "LF" | "CRLF" = content.includes("\r\n") ? "CRLF" : "LF";
+    const line = vp?.highlightLine ?? vp?.jumpTarget?.line ?? vp?.startLine ?? 1;
+    const col = vp?.jumpTarget?.col ?? 1;
+    const totalLines = buf?.loaded ? buf.totalLines : win?.totalLines ?? 0;
+
+    setActiveEditorStatus({
+      path: targetPath,
+      language: lang,
+      content,
+      line,
+      col,
+      totalLines,
+      eol,
+      siblingFiles: allFilePaths,
+      onOpenFile: (fp, ln) => openFile(fp, { line: ln }),
+      onJumpLine: (ln) => openFile(targetPath, { line: ln, paneId: focusedPane }),
+    });
+  }, [
+    allFilePaths,
+    buffers,
+    focusedPane,
+    focusedTab,
+    isWorkspaceVisible,
+    maximizedGitView,
+    openFile,
+    setActiveEditorStatus,
+    viewports,
+    windowDataMap,
+  ]);
+
+  useEffect(() => () => setActiveEditorStatus(null), [setActiveEditorStatus]);
+
+  return (
+    <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+      {/* Unified Left Sidebar: Project Explorer/Changes OR Standalone Open Files */}
+      {sidebarOpen && !maximizedGitView && (
+        <aside
+          className="w-[280px] shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
+          style={{
+            backgroundColor: "var(--bg-panel)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {!hasWorkspace ? (
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               <div
-                key={hi}
-                className="rounded-xl border overflow-hidden"
-                style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-panel)" }}
+                className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0"
+                style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
-                <div
-                  className="px-3 py-1.5 border-b font-mono-code text-[11px] text-[var(--accent-cyan)]"
-                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-                >
-                  {hunk.header}
-                </div>
-
-                {diffLayout === "inline" ? (
-                  <div className="font-mono-code text-[12px] leading-[1.65] selectable">
-                    {hunk.lines.map((line, li) => (
-                      <div
-                        key={li}
-                        className="flex px-2"
-                        style={{
-                          backgroundColor:
-                            line.kind === "added"
-                              ? "var(--diff-add-bg)"
-                              : line.kind === "removed"
-                                ? "var(--diff-del-bg)"
-                                : "transparent",
-                        }}
-                      >
-                        <span className="w-10 text-right pr-2 text-[var(--text-faint)] select-none">
-                          {line.oldLine ?? ""}
-                        </span>
-                        <span className="w-10 text-right pr-2 text-[var(--text-faint)] select-none">
-                          {line.newLine ?? ""}
-                        </span>
-                        <span className="w-5 text-center select-none font-bold">
-                          {line.kind === "added" ? (
-                            <span className="text-[var(--status-ok)]">+</span>
-                          ) : line.kind === "removed" ? (
-                            <span className="text-[var(--status-err)]">-</span>
-                          ) : (
-                            " "
-                          )}
-                        </span>
-                        <span className="whitespace-pre-wrap flex-1">
-                          {line.spans.map((sp, si) => (
-                            <span
-                              key={si}
-                              className="rounded-[3px]"
-                              style={
-                                sp.emphasized
-                                  ? {
-                                      backgroundColor:
-                                        line.kind === "added"
-                                          ? "var(--diff-add-word)"
-                                          : "var(--diff-del-word)",
-                                    }
-                                  : undefined
-                              }
-                            >
-                              {sp.text}
-                            </span>
-                          ))}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 divide-x font-mono-code text-[11.5px] leading-[1.65] selectable" style={{ borderColor: "var(--border-subtle)" }}>
-                    {/* Left: Old */}
-                    <div>
-                      {hunk.lines
-                        .filter((l) => l.kind !== "added")
-                        .map((line, li) => (
-                          <div
-                            key={li}
-                            className="flex px-2"
-                            style={{
-                              backgroundColor: line.kind === "removed" ? "var(--diff-del-bg)" : "transparent",
-                            }}
-                          >
-                            <span className="w-9 text-right pr-2 text-[var(--text-faint)] select-none">
-                              {line.oldLine ?? ""}
-                            </span>
-                            <span className="whitespace-pre-wrap flex-1">
-                              {line.spans.map((sp, si) => (
-                                <span
-                                  key={si}
-                                  className="rounded-[3px]"
-                                  style={sp.emphasized ? { backgroundColor: "var(--diff-del-word)" } : undefined}
-                                >
-                                  {sp.text}
-                                </span>
-                              ))}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                    {/* Right: New */}
-                    <div>
-                      {hunk.lines
-                        .filter((l) => l.kind !== "removed")
-                        .map((line, li) => (
-                          <div
-                            key={li}
-                            className="flex px-2"
-                            style={{
-                              backgroundColor: line.kind === "added" ? "var(--diff-add-bg)" : "transparent",
-                            }}
-                          >
-                            <span className="w-9 text-right pr-2 text-[var(--text-faint)] select-none">
-                              {line.newLine ?? ""}
-                            </span>
-                            <span className="whitespace-pre-wrap flex-1">
-                              {line.spans.map((sp, si) => (
-                                <span
-                                  key={si}
-                                  className="rounded-[3px]"
-                                  style={sp.emphasized ? { backgroundColor: "var(--diff-add-word)" } : undefined}
-                                >
-                                  {sp.text}
-                                </span>
-                              ))}
-                            </span>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
+                <span className="text-footnote font-semibold text-[var(--text-primary)] truncate">
+                  已打开的外部文件
+                </span>
+                {isTauri && (
+                  <button
+                    type="button"
+                    onClick={() => void pickAndOpenFiles()}
+                    className="rw-btn py-0.5 px-2 text-caption"
+                  >
+                    <FileText className="w-3 h-3" />
+                    打开
+                  </button>
                 )}
               </div>
-            ))}
+              <div className="flex-1 overflow-y-auto rw-scroll p-2 space-y-1">
+                {standaloneFiles.length === 0 ? (
+                  <div className="py-8 px-3 text-center text-caption text-[var(--text-muted)]">
+                    暂无已打开的外部文件
+                  </div>
+                ) : (
+                  standaloneFiles.map((fp) => {
+                    const norm = fp.replace(/\\/g, "/");
+                    const isCur =
+                      Boolean(activeFilePath) &&
+                      normalizePathForCompare(activeFilePath!) === normalizePathForCompare(norm);
+                    const dir = getPathDirname(norm);
+                    return (
+                      <div
+                        key={norm}
+                        className="group rounded-[var(--radius-sm)] border p-2 space-y-1.5 transition-colors"
+                        style={{
+                          backgroundColor: isCur ? "var(--bg-selected)" : "var(--bg-elevated)",
+                          borderColor: isCur ? "var(--border-strong)" : "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openFile(norm)}
+                            className="min-w-0 flex-1 text-left cursor-pointer"
+                            title={norm}
+                          >
+                            <div className="text-footnote font-medium text-[var(--text-primary)] truncate">
+                              {getFileName(norm)}
+                            </div>
+                            <div className="text-micro font-mono-code text-[var(--text-muted)] truncate">
+                              {norm}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCloseTab(focusedPane, `file:${norm}`)}
+                            className="p-0.5 rounded text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)] cursor-pointer"
+                            title="关闭标签页"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                        {dir && (
+                          <button
+                            type="button"
+                            onClick={() => void requestOpenWorkspace(dir)}
+                            className="inline-flex items-center gap-1 text-micro text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            <FolderOpen className="w-3 h-3" />
+                            <span>打开所在目录为项目</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+          {/* 2-Tab Sidebar Mode Switcher */}
+          <div
+            className="h-9 px-2 border-b flex items-center gap-1 shrink-0 select-none"
+            style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+            role="tablist"
+            aria-label="左侧栏模式切换"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarMode === "files"}
+              onClick={() => setSidebarMode("files")}
+              className="flex-1 h-[26px] rounded-[var(--radius-sm)] flex items-center justify-center gap-1.5 text-footnote transition-colors cursor-pointer border"
+              style={
+                sidebarMode === "files"
+                  ? {
+                      backgroundColor: "var(--bg-selected)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--text-primary)",
+                      fontWeight: 600,
+                    }
+                  : {
+                      backgroundColor: "transparent",
+                      borderColor: "transparent",
+                      color: "var(--text-muted)",
+                    }
+              }
+            >
+              <FolderTree className="w-3.5 h-3.5 shrink-0" />
+              <span>文件</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarMode === "changes"}
+              onClick={() => setSidebarMode("changes")}
+              className="flex-1 h-[26px] rounded-[var(--radius-sm)] flex items-center justify-center gap-1.5 text-footnote transition-colors cursor-pointer border"
+              style={
+                sidebarMode === "changes"
+                  ? {
+                      backgroundColor: "var(--bg-selected)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--text-primary)",
+                      fontWeight: 600,
+                    }
+                  : {
+                      backgroundColor: "transparent",
+                      borderColor: "transparent",
+                      color: "var(--text-muted)",
+                    }
+              }
+            >
+              <GitBranch
+                className="w-3.5 h-3.5 shrink-0"
+                style={{
+                  color:
+                    gitConflictCount > 0
+                      ? "var(--status-err)"
+                      : sidebarMode === "changes"
+                        ? "var(--accent-primary)"
+                        : "currentColor",
+                }}
+              />
+              <span>变更</span>
+              {gitChangedCount > 0 && (
+                <span
+                  className="px-1.5 py-0 rounded-full text-micro font-mono-code font-semibold tabular-nums leading-[15px]"
+                  style={
+                    gitConflictCount > 0
+                      ? { backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }
+                      : {
+                          backgroundColor: "var(--accent-primary-soft)",
+                          color: "var(--accent-primary)",
+                        }
+                  }
+                >
+                  {gitChangedCount > 99 ? "99+" : gitChangedCount}
+                </span>
+              )}
+            </button>
           </div>
+
+          {sidebarMode === "files" ? (
+            <ExplorerSidebar
+              workspaceName={workspaceName}
+              workspacePath={workspacePath}
+              isTauri={isTauri}
+              tree={tree}
+              treeLoading={treeLoading}
+              onRefreshTree={() => void loadTree()}
+              expandedDirs={expandedDirs}
+              onToggleDir={(path, currentOpen) => {
+                const norm = path.replace(/\\/g, "/");
+                setExpandedDirs((prev) => {
+                  const next = { ...prev };
+                  if (currentOpen) {
+                    delete next[norm];
+                    delete next[path];
+                  } else {
+                    next[norm] = true;
+                  }
+                  return next;
+                });
+
+                if (!currentOpen && !loadingDirsRef.current.has(norm)) {
+                  const node = findTreeNode(tree, norm);
+                  if (
+                    node?.isDir &&
+                    (!node.children || node.children.length === 0) &&
+                    node.hasChildren !== false
+                  ) {
+                    loadingDirsRef.current.add(norm);
+                    void riffwaveApi
+                      .listDirectory(workspacePath, norm, false)
+                      .then((loaded) => {
+                        setTree((prev) => patchTreeChildren(prev, norm, loaded));
+                      })
+                      .catch(() => {
+                        // ignore transient fs errors
+                      })
+                      .finally(() => {
+                        loadingDirsRef.current.delete(norm);
+                      });
+                  }
+                }
+              }}
+              onCollapseAll={() => setExpandedDirs({})}
+              onExpandAll={() => {
+                const next: Record<string, boolean> = {};
+                for (const dir of collectDirPaths(tree)) {
+                  next[dir.replace(/\\/g, "/")] = true;
+                }
+                setExpandedDirs(next);
+              }}
+              activePath={activeFilePath}
+              dirtyPaths={dirtyPaths}
+              gitStatusMap={gitStatusMap}
+              agentEditingPaths={agentEditingPaths}
+              onOpenFile={(path, opts) => openFile(path, { splitRight: opts?.splitRight })}
+              onOpenFindInFiles={(scopePath) =>
+                setFindModal({
+                  open: true,
+                  mode: "search",
+                  initialScopePath: scopePath ?? null,
+                })
+              }
+              onOpenQuickOpen={() => setQuickOpenOpen(true)}
+              onOpenDiffPlayground={() =>
+                openDiffTab(
+                  { kind: "paste", text: "" },
+                  { kind: "paste", text: "" },
+                  { title: "文本比对" }
+                )
+              }
+              onCreateFile={handleCreateFile}
+              onCreateDir={handleCreateDir}
+              onRenamePath={handleRenamePath}
+              onDeletePath={handleDeletePath}
+              onSetDiffLeft={(path) => {
+                setDiffLeftCandidate({ kind: "file", path });
+                notify("info", "已设为比对左侧基准", getFileName(path));
+              }}
+              onCompareWithActive={(path) => {
+                const left =
+                  diffLeftCandidate ??
+                  (activeFilePath
+                    ? { kind: "file" as const, path: activeFilePath }
+                    : { kind: "git_head" as const, path });
+                openDiffTab(left, { kind: "file", path }, {
+                  title: `${left.path ? getFileName(left.path) : "Diff"} ↔ ${getFileName(path)}`,
+                });
+              }}
+              onCopyPath={(text, label) => {
+                void navigator.clipboard.writeText(text).catch(() => {});
+                notify("info", `已复制${label}`, text);
+              }}
+            />
+          ) : (
+            <GitChangesSidebar
+              workspacePath={workspacePath}
+              gitStatus={gitStatus}
+              activeDiffPath={
+                activeGitDiffMeta?.mode === "working" ? activeGitDiffMeta.filePath : undefined
+              }
+              activeDiffStaged={
+                activeGitDiffMeta?.mode === "working" ? Boolean(activeGitDiffMeta.staged) : undefined
+              }
+              onOpenWorkingDiff={(filePath, staged) =>
+                openGitDiffTab({ mode: "working", filePath, staged })
+              }
+              onOpenSourceFile={(filePath, opts) =>
+                openFile(filePath, { splitRight: opts?.splitRight })
+              }
+              onOpenFileHistory={(fp, tab) =>
+                setHistoryModal({ open: true, filePath: fp, tab })
+              }
+              onOpenConflicts={() => setBottomDockPanel("conflicts")}
+              onAfterGitMutation={handleAfterGitMutation}
+              onNotify={notify}
+            />
+          )}
+            </>
+          )}
+        </aside>
+      )}
+
+      {/* Main Unified Code + Diff + Bottom Git Dock Stage */}
+      <section
+        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
+        style={{ backgroundColor: "var(--bg-canvas)" }}
+      >
+        {maximizedGitView ? (
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div
+              className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0"
+              style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setMaximizedGitView(null)}
+                className="rw-btn py-0.5 px-2.5 text-footnote"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>返回代码与 Diff 编辑</span>
+              </button>
+              <span className="text-caption text-[var(--text-muted)]">
+                全屏 Git 工作台模式 · 随时可返回代码主视图
+              </span>
+            </div>
+            <GitProWorkspace initialSubView={maximizedGitView} isVisible={isWorkspaceVisible} />
+          </div>
+        ) : (
+          <>
+            {/* 1 or 2 Independent Editor/Diff Panes (Header controls cleanly merged into Tab Well!) */}
+            <div
+              ref={splitContainerRef}
+              className="flex-1 flex min-h-0 min-w-0 overflow-hidden"
+            >
+              {splitEnabled ? (
+                <>
+                  <div
+                    className="flex min-w-0 min-h-0 overflow-hidden"
+                    style={{ width: `${splitRatio * 100}%` }}
+                  >
+                    {renderPane("left")}
+                  </div>
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    onPointerDown={(e) => {
+                      draggingSplitRef.current = true;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!draggingSplitRef.current || !splitContainerRef.current) return;
+                      const rect = splitContainerRef.current.getBoundingClientRect();
+                      const next = (e.clientX - rect.left) / Math.max(1, rect.width);
+                      setSplitRatio(Math.max(0.25, Math.min(0.75, next)));
+                    }}
+                    onPointerUp={(e) => {
+                      draggingSplitRef.current = false;
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }}
+                    className="w-[4px] shrink-0 cursor-col-resize hover:bg-[var(--accent-primary)] transition-colors"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                    title="拖动调整分栏宽度"
+                  />
+                  <div
+                    className="flex min-w-0 min-h-0 overflow-hidden"
+                    style={{ width: `${(1 - splitRatio) * 100}%` }}
+                  >
+                    {renderPane("right")}
+                  </div>
+                </>
+              ) : (
+                renderPane("left")
+              )}
+            </div>
+
+            {/* WINC × IDEA BOTTOM MENU BAR & COMMIT HISTORY DRAWER */}
+            {hasWorkspace && (
+              <GitBottomDock
+                workspacePath={workspacePath}
+                gitStatus={gitStatus}
+                checkpointsCount={checkpoints.length}
+                activePanel={bottomDockPanel}
+                onChangePanel={setBottomDockPanel}
+                activeCommitFileKey={activeCommitFileKey}
+                onOpenCommitFileDiff={(commit: GraphCommitNode, filePath: string) =>
+                  openGitDiffTab({
+                    mode: "commit",
+                    filePath,
+                    commitOid: commit.oid,
+                    commitShortOid: commit.shortOid,
+                    commitSubject: commit.subject,
+                    parentOid: commit.parents[0],
+                  })
+                }
+                onOpenSourceFile={(filePath) => openFile(filePath)}
+                onMaximizeGitView={(view) => {
+                  setBottomDockPanel(null);
+                  setMaximizedGitView(view);
+                }}
+                onAfterGitMutation={handleAfterGitMutation}
+                onNotify={notify}
+              />
+            )}
+          </>
         )}
       </section>
+
+      {/* File History & Blame Modal (Accessible from any Git Diff Tab!) */}
+      <FileHistoryBlameModal
+        open={historyModal.open}
+        workspacePath={workspacePath}
+        filePath={historyModal.filePath}
+        initialTab={historyModal.tab}
+        onClose={() => setHistoryModal((m) => ({ ...m, open: false }))}
+        onJumpToCommit={() => {
+          setHistoryModal((m) => ({ ...m, open: false }));
+          setBottomDockPanel("history");
+        }}
+      />
+
+      {/* Enterprise Find & Replace in Files Modal */}
+      <FindInFilesModal
+        open={findModal.open}
+        mode={findModal.mode}
+        workspacePath={workspacePath}
+        isTauri={isTauri}
+        initialQuery={findModal.initialQuery}
+        initialScopePath={findModal.initialScopePath}
+        activeFilePath={activeFilePath}
+        respectGitignore={true}
+        onClose={() => setFindModal((prev) => ({ ...prev, open: false }))}
+        onOpenMatch={(path, lineNumber) => openFile(path, { line: lineNumber })}
+        onFilesReplaced={(changedPaths) => {
+          for (const p of changedPaths) {
+            if (buffers[p]) void loadFullBuffer(p, true);
+          }
+          void loadTree();
+          void refreshGitStatus();
+        }}
+        onNotify={(kind, title, detail) => notify(kind, title, detail)}
+      />
+
+      {/* Enterprise Quick Open Modal (Files, :line, @symbol) */}
+      <QuickOpenModal
+        open={quickOpenOpen}
+        workspacePath={workspacePath}
+        isTauri={isTauri}
+        recentPaths={recentPaths}
+        activeFilePath={activeFilePath}
+        activeFileContent={activeFilePath ? buffers[activeFilePath]?.draftContent : null}
+        activeFileLanguage={activeFilePath ? buffers[activeFilePath]?.language : null}
+        onClose={() => setQuickOpenOpen(false)}
+        onOpenFile={(path, opts) =>
+          openFile(path, {
+            line: opts?.line,
+            col: opts?.col,
+            splitRight: opts?.splitRight,
+          })
+        }
+      />
     </div>
   );
 }

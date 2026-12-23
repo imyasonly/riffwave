@@ -89,6 +89,18 @@ pub struct CommitGraphQuery {
     pub branch: Option<String>,
     #[serde(default = "default_true")]
     pub all_refs: bool,
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub first_parent: bool,
+    #[serde(default)]
+    pub no_merges: bool,
+    #[serde(default)]
+    pub regex_search: bool,
+    #[serde(default)]
+    pub case_sensitive: bool,
 }
 
 fn default_graph_limit() -> usize {
@@ -109,6 +121,12 @@ impl Default for CommitGraphQuery {
             path: None,
             branch: None,
             all_refs: true,
+            since: None,
+            until: None,
+            first_parent: false,
+            no_merges: false,
+            regex_search: false,
+            case_sensitive: false,
         }
     }
 }
@@ -193,15 +211,32 @@ impl GitRepo {
             });
         }
 
+        if query.first_parent {
+            args.push("--first-parent".into());
+        }
+        if query.no_merges {
+            args.push("--no-merges".into());
+        }
+        if let Some(since) = query.since.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let valid = validate_git_arg("since date", since)?;
+            args.push(format!("--since={valid}"));
+        }
+        if let Some(until) = query.until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let valid = validate_git_arg("until date", until)?;
+            args.push(format!("--until={valid}"));
+        }
+
         if let Some(author) = query.author.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            args.push("--regexp-ignore-case".into());
+            if !query.case_sensitive {
+                args.push("--regexp-ignore-case".into());
+            }
             args.push(format!("--author={author}"));
         }
 
         let mut exact_oid_filter: Option<String> = None;
         if let Some(search) = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             // Check if the search term resolves directly to a commit OID (e.g. short SHA lookup).
-            if looks_like_hex_oid(search) {
+            if !query.regex_search && looks_like_hex_oid(search) {
                 let verify_arg = format!("{search}^{{commit}}");
                 if let Ok(out) = self.run_git_raw(&["rev-parse", "--verify", "--quiet", &verify_arg], None, &[]) {
                     if out.exit_code == 0 {
@@ -231,8 +266,14 @@ impl GitRepo {
                 }
             }
             if exact_oid_filter.is_none() {
-                args.push("--regexp-ignore-case".into());
-                args.push("--fixed-strings".into());
+                if !query.case_sensitive {
+                    args.push("--regexp-ignore-case".into());
+                }
+                if query.regex_search {
+                    args.push("--extended-regexp".into());
+                } else {
+                    args.push("--fixed-strings".into());
+                }
                 args.push(format!("--grep={search}"));
             }
         }

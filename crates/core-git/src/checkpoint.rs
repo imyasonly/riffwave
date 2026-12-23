@@ -275,6 +275,18 @@ impl GitRepo {
         Ok(())
     }
 
+    /// Deletes all shadow checkpoint references under `refs/riffwave/checkpoints/` and returns
+    /// the number of removed snapshots.
+    pub fn clear_checkpoints(&self) -> Result<usize> {
+        let list = self.list_checkpoints()?;
+        let mut deleted = 0usize;
+        for cp in list {
+            self.run_git(&["update-ref", "-d", &cp.ref_name])?;
+            deleted += 1;
+        }
+        Ok(deleted)
+    }
+
     fn snapshot_worktree_to_tree(&self, temp_index: &Path) -> Result<String> {
         // Seed the temporary index with the real index (if present and free of unmerged conflicts)
         // without ever mutating `.git/index`, preserving tracked-but-gitignored files while still

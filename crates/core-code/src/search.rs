@@ -1,19 +1,19 @@
 //! Fast ripgrep-style regex and literal workspace search respecting `.gitignore`.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use ignore::overrides::OverrideBuilder;
 use ignore::WalkBuilder;
-use regex::RegexBuilder;
+use regex::{NoExpand, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CodeError, Result};
 use crate::path::{resolve_safe_path, resolve_workspace_root, to_relative_slash_path};
-use crate::reader::BINARY_PROBE_BYTES;
+use crate::reader::{write_file_atomic, BINARY_PROBE_BYTES};
 use crate::tree::IgnoreChain;
 
 /// Default maximum number of matching lines returned by [`search_workspace`].
@@ -337,6 +337,338 @@ pub fn search_workspace(workspace_root: &Path, options: &SearchOptions) -> Resul
         truncated,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Configuration options for [`replace_in_workspace`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplaceOptions {
+    pub search: SearchOptions,
+    pub replacement: String,
+    pub dry_run: bool,
+    /// Optional explicit list of workspace-relative file paths to restrict replacement to.
+    pub target_files: Option<Vec<String>>,
+}
+
+impl Default for ReplaceOptions {
+    fn default() -> Self {
+        Self {
+            search: SearchOptions::default(),
+            replacement: String::new(),
+            dry_run: true,
+            target_files: None,
+        }
+    }
+}
+
+/// File skipped during workspace replace with an honest reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedFileEntry {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Summary returned by [`replace_in_workspace`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplaceResult {
+    pub files_changed: usize,
+    pub replacements: usize,
+    pub changed_paths: Vec<String>,
+    pub skipped_files: Vec<SkippedFileEntry>,
+    pub dry_run: bool,
+    pub elapsed_ms: u64,
+}
+
+/// Performs dry-run preview or atomic multi-file search-and-replace inside `workspace_root`.
+///
+/// Respects `.gitignore`, globs, scope, binary skipping, strict UTF-8 checking (skips non-UTF-8
+/// files instead of corrupting bytes), and exact line-ending preservation (`\r\n` vs `\n`).
+pub fn replace_in_workspace(
+    workspace_root: &Path,
+    options: &ReplaceOptions,
+) -> Result<ReplaceResult> {
+    let started = Instant::now();
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let search_opts = &options.search;
+
+    if search_opts.query.is_empty() {
+        return Ok(ReplaceResult {
+            files_changed: 0,
+            replacements: 0,
+            changed_paths: Vec::new(),
+            skipped_files: Vec::new(),
+            dry_run: options.dry_run,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+
+    let regex = build_search_regex(search_opts)?;
+
+    let mut changed_paths = Vec::new();
+    let mut skipped_files = Vec::new();
+    let mut total_replacements = 0usize;
+
+    let candidates: Vec<(PathBuf, String)> = if let Some(ref targets) = options.target_files {
+        let mut out = Vec::with_capacity(targets.len());
+        let mut seen = std::collections::HashSet::new();
+        for rel in targets {
+            let safe_abs = resolve_safe_path(&canon_root, Path::new(rel))?;
+            let norm_rel = to_relative_slash_path(&canon_root, &safe_abs);
+            if seen.insert(norm_rel.clone()) {
+                out.push((safe_abs, norm_rel));
+            }
+        }
+        out
+    } else {
+        let search_root = match search_opts.scope_path.as_deref() {
+            Some(scope) if !scope.trim().is_empty() => {
+                resolve_safe_path(&canon_root, Path::new(scope))?
+            }
+            _ => canon_root.clone(),
+        };
+        let overrides = build_search_overrides(&search_root, search_opts)?;
+        let needs_scoped_ignore = search_root != canon_root && search_opts.respect_gitignore;
+
+        let mut walker = WalkBuilder::new(&search_root);
+        walker
+            .standard_filters(false)
+            .hidden(!search_opts.include_hidden)
+            .git_ignore(search_opts.respect_gitignore)
+            .git_exclude(search_opts.respect_gitignore)
+            .ignore(search_opts.respect_gitignore)
+            .parents(false)
+            .require_git(false)
+            .follow_links(false)
+            .overrides(overrides)
+            .sort_by_file_path(|a, b| a.cmp(b))
+            .filter_entry(|entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                entry.file_name().to_string_lossy() != ".git"
+            });
+
+        let mut scoped_ignore_cache: HashMap<PathBuf, IgnoreChain> = HashMap::new();
+        let mut out = Vec::new();
+        for result in walker.build() {
+            let entry = match result {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            let Some(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_file() {
+                continue;
+            }
+            let file_path = entry.path().to_path_buf();
+            if needs_scoped_ignore {
+                let parent = file_path.parent().unwrap_or(&canon_root);
+                let chain = scoped_ignore_cache
+                    .entry(parent.to_path_buf())
+                    .or_insert_with(|| IgnoreChain::for_directory(&canon_root, parent));
+                if chain.is_ignored(&file_path, false) {
+                    continue;
+                }
+            }
+            let rel_path = to_relative_slash_path(&canon_root, &file_path);
+            out.push((file_path, rel_path));
+        }
+        out
+    };
+
+    for (abs_path, rel_path) in candidates {
+        let meta = match fs::metadata(&abs_path) {
+            Ok(m) => m,
+            Err(err) => {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: format!("metadata error: {err}"),
+                });
+                continue;
+            }
+        };
+        if !meta.is_file() {
+            skipped_files.push(SkippedFileEntry {
+                path: rel_path,
+                reason: "not a regular file".to_string(),
+            });
+            continue;
+        }
+        if meta.len() > search_opts.max_file_size {
+            if options.target_files.is_some() {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: format!("file exceeds max size ({} bytes)", search_opts.max_file_size),
+                });
+            }
+            continue;
+        }
+
+        let bytes = match fs::read(&abs_path) {
+            Ok(b) => b,
+            Err(err) => {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: format!("read error: {err}"),
+                });
+                continue;
+            }
+        };
+
+        let probe_len = bytes.len().min(BINARY_PROBE_BYTES);
+        if bytes[..probe_len].contains(&0u8) {
+            if options.target_files.is_some() {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: "binary file".to_string(),
+                });
+            }
+            continue;
+        }
+
+        let text = match String::from_utf8(bytes) {
+            Ok(t) => t,
+            Err(_) => {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: "non-UTF-8 encoding".to_string(),
+                });
+                continue;
+            }
+        };
+
+        let (updated, count) = replace_text_lines(&text, &regex, &options.replacement, search_opts.is_regex);
+        if count == 0 {
+            continue;
+        }
+
+        if !options.dry_run {
+            if let Err(err) = write_file_atomic(&canon_root, Path::new(&rel_path), &updated) {
+                skipped_files.push(SkippedFileEntry {
+                    path: rel_path,
+                    reason: format!("write failed: {err}"),
+                });
+                continue;
+            }
+        }
+
+        total_replacements += count;
+        changed_paths.push(rel_path);
+    }
+
+    Ok(ReplaceResult {
+        files_changed: changed_paths.len(),
+        replacements: total_replacements,
+        changed_paths,
+        skipped_files,
+        dry_run: options.dry_run,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+fn build_search_regex(options: &SearchOptions) -> Result<Regex> {
+    let raw_pattern = if options.is_regex {
+        options.query.clone()
+    } else {
+        regex::escape(&options.query)
+    };
+    let final_pattern = if options.whole_word {
+        format!(r"\b(?:{raw_pattern})\b")
+    } else {
+        raw_pattern
+    };
+
+    RegexBuilder::new(&final_pattern)
+        .case_insensitive(!options.case_sensitive)
+        .build()
+        .map_err(|err| CodeError::InvalidRegex {
+            pattern: options.query.clone(),
+            message: err.to_string(),
+        })
+}
+
+fn build_search_overrides(
+    search_root: &Path,
+    options: &SearchOptions,
+) -> Result<ignore::overrides::Override> {
+    let mut overrides_builder = OverrideBuilder::new(search_root);
+    for pattern in &options.include_globs {
+        let trimmed = pattern.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        overrides_builder
+            .add(trimmed)
+            .map_err(|err| CodeError::InvalidGlob {
+                pattern: trimmed.to_string(),
+                message: err.to_string(),
+            })?;
+    }
+    for pattern in &options.exclude_globs {
+        let trimmed = pattern.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let negated = if trimmed.starts_with('!') {
+            trimmed.to_string()
+        } else {
+            format!("!{trimmed}")
+        };
+        overrides_builder
+            .add(&negated)
+            .map_err(|err| CodeError::InvalidGlob {
+                pattern: trimmed.to_string(),
+                message: err.to_string(),
+            })?;
+    }
+    overrides_builder
+        .build()
+        .map_err(|err| CodeError::InvalidGlob {
+            pattern: "<overrides>".to_string(),
+            message: err.to_string(),
+        })
+}
+
+fn replace_text_lines(
+    text: &str,
+    regex: &Regex,
+    replacement: &str,
+    is_regex: bool,
+) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0usize;
+
+    for chunk in text.split_inclusive('\n') {
+        let (line_body, ending) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+
+        let line_matches = regex
+            .find_iter(line_body)
+            .filter(|m| m.start() != m.end())
+            .count();
+
+        if line_matches > 0 {
+            count += line_matches;
+            if is_regex {
+                let replaced = regex.replace_all(line_body, replacement);
+                out.push_str(&replaced);
+            } else {
+                let replaced = regex.replace_all(line_body, NoExpand(replacement));
+                out.push_str(&replaced);
+            }
+        } else {
+            out.push_str(line_body);
+        }
+        out.push_str(ending);
+    }
+
+    (out, count)
 }
 
 fn build_display_line_and_ranges(

@@ -179,11 +179,16 @@ pub fn detect_language(path: &Path) -> String {
             ".gitignore" | ".ignore" | ".dockerignore" | ".prettierignore" | ".eslintignore" => {
                 return "gitignore".to_string();
             }
+            ".gitattributes" | ".editorconfig" | ".npmrc" | ".yarnrc" => return "ini".to_string(),
             ".env" => return "dotenv".to_string(),
             ".bashrc" | ".zshrc" | ".profile" | ".bash_profile" => return "shell".to_string(),
             "justfile" => return "makefile".to_string(),
+            "caddyfile" => return "caddy".to_string(),
+            "nginx.conf" => return "nginx".to_string(),
+            "codeowners" => return "codeowners".to_string(),
             "gemfile" | "rakefile" | "podfile" => return "ruby".to_string(),
             "go.mod" | "go.sum" => return "go".to_string(),
+            "build.gradle" | "settings.gradle" => return "groovy".to_string(),
             _ => {}
         }
 
@@ -192,6 +197,9 @@ pub fn detect_language(path: &Path) -> String {
         }
         if lower_name.starts_with("dockerfile.") {
             return "dockerfile".to_string();
+        }
+        if lower_name.starts_with("nginx") && lower_name.ends_with(".conf") {
+            return "nginx".to_string();
         }
     }
 
@@ -208,9 +216,12 @@ pub fn detect_language(path: &Path) -> String {
         "jsx" => "jsx",
         "json" => "json",
         "jsonc" | "json5" => "jsonc",
+        "jsonl" | "ndjson" => "jsonl",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
         "md" | "markdown" | "mdx" => "markdown",
+        "adoc" | "asciidoc" => "asciidoc",
+        "rst" => "rst",
         "html" | "htm" => "html",
         "css" => "css",
         "scss" | "sass" => "scss",
@@ -219,20 +230,29 @@ pub fn detect_language(path: &Path) -> String {
         "go" => "go",
         "java" => "java",
         "kt" | "kts" => "kotlin",
+        "groovy" | "gradle" => "groovy",
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "cs" => "csharp",
-        "sql" => "sql",
+        "fs" | "fsx" | "fsi" => "fsharp",
+        "sql" | "ddl" | "dml" | "psql" | "mysql" | "sqlite" | "hql" | "plsql" => "sql",
         "sh" | "bash" | "zsh" | "fish" => "shell",
         "ps1" | "psm1" | "psd1" => "powershell",
         "bat" | "cmd" => "batch",
-        "xml" | "plist" | "xaml" => "xml",
+        "xml" | "plist" | "xaml" | "csproj" | "vbproj" | "wix" | "wxs" | "xsd" | "xsl" => "xml",
         "svg" => "svg",
-        "ini" | "cfg" | "conf" => "ini",
+        "ini" | "cfg" | "conf" | "gitconfig" | "editorconfig" => "ini",
+        "properties" => "properties",
         "env" => "dotenv",
+        "http" | "rest" => "http",
+        "kdl" => "kdl",
+        "cue" => "cue",
+        "nginx" => "nginx",
+        "caddy" => "caddy",
         "graphql" | "gql" => "graphql",
         "vue" => "vue",
         "svelte" => "svelte",
+        "astro" => "astro",
         "php" => "php",
         "rb" => "ruby",
         "swift" => "swift",
@@ -240,17 +260,35 @@ pub fn detect_language(path: &Path) -> String {
         "lua" => "lua",
         "dart" => "dart",
         "ex" | "exs" => "elixir",
-        "hs" => "haskell",
+        "erl" | "hrl" => "erlang",
+        "hs" | "lhs" => "haskell",
+        "ml" | "mli" => "ocaml",
+        "clj" | "cljs" | "cljc" | "edn" => "clojure",
         "scala" | "sc" => "scala",
+        "jl" => "julia",
         "r" => "r",
+        "sol" => "solidity",
+        "wgsl" => "wgsl",
+        "glsl" | "vert" | "frag" | "geom" | "comp" => "glsl",
+        "tex" | "sty" | "cls" | "bib" => "latex",
+        "asm" | "s" => "assembly",
+        "cmake" => "cmake",
         "proto" => "proto",
         "prisma" => "prisma",
         "nix" => "nix",
         "tf" | "tfvars" | "hcl" => "terraform",
         "diff" | "patch" => "diff",
         "log" => "log",
-        "csv" | "tsv" => "csv",
+        "csv" => "csv",
+        "tsv" => "tsv",
         "txt" => "plaintext",
+        // Binary, media, office, and archive formats
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "avif" => "image",
+        "pdf" => "pdf",
+        "xlsx" => "xlsx",
+        "docx" => "docx",
+        "zip" | "jar" | "whl" | "apk" | "war" => "archive",
+        "wasm" => "wasm",
         _ => "plaintext",
     };
 

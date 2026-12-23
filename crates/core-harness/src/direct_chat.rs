@@ -16,6 +16,7 @@ use crate::cli::AgentStreamEvent;
 use crate::config::{HarnessConfigStore, TokenUsage, UsageRecord, WireProtocol};
 use crate::error::{HarnessError, Result};
 use crate::gateway::{apply_upstream_auth, drain_valid_utf8, HttpClientPair};
+use crate::guard::{classify_http_error, classify_network_error, SecretRedactor, StreamRestorer};
 use crate::protocol::{
     build_upstream_request, parse_upstream_response, resolve_upstream_endpoint, CanonicalMessage,
     CanonicalRequest, CanonicalRole, CanonicalStreamEvent, SseParser, UpstreamStreamDecoder,
@@ -135,10 +136,18 @@ impl DirectChatRunner {
         let (canonical, _injected) = build_canonical_from_direct(&req, false);
 
         let cfg = self.store.snapshot();
-        let candidates = cfg.resolve_candidates(
+        let candidates = self.store.prioritize_candidates(cfg.resolve_candidates(
             req.model.as_deref(),
             req.provider_id.as_deref(),
-        )?;
+        )?);
+        let mut redactor = SecretRedactor::default();
+        let outbound = if cfg.gateway.enable_secret_redaction {
+            let r = redactor.redact_canonical_request(&canonical);
+            self.store.add_redactions(redactor.match_count());
+            r
+        } else {
+            canonical.clone()
+        };
         let total = candidates.len();
         let mut last_error = String::from("no response");
 
@@ -152,7 +161,7 @@ impl DirectChatRunner {
             );
             let body = build_upstream_request(
                 candidate.provider.protocol,
-                &canonical,
+                &outbound,
                 &candidate.upstream_model,
             );
             let builder = apply_upstream_auth(
@@ -170,7 +179,13 @@ impl DirectChatRunner {
                 Ok(r) => r,
                 Err(err) => {
                     let latency_ms = started.elapsed().as_millis() as u64;
-                    last_error = err.to_string();
+                    let classified = classify_network_error(&err.to_string());
+                    self.store.record_route_failure(
+                        &candidate.provider.id,
+                        &candidate.api_key,
+                        &classified,
+                    );
+                    last_error = format!("{} | {err}", classified.summary_zh);
                     self.store.record_usage(UsageRecord::new(
                         &candidate.provider.id,
                         &candidate.provider.label,
@@ -192,7 +207,19 @@ impl DirectChatRunner {
             let status = resp.status();
             if !status.is_success() {
                 let latency_ms = started.elapsed().as_millis() as u64;
+                let retry_after_hdr = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .map(ToString::to_string);
                 let text = resp.text().await.unwrap_or_default();
+                let classified =
+                    classify_http_error(status.as_u16(), &text, retry_after_hdr.as_deref());
+                self.store.record_route_failure(
+                    &candidate.provider.id,
+                    &candidate.api_key,
+                    &classified,
+                );
                 last_error = format!(
                     "HTTP {} from `{}`: {}",
                     status.as_u16(),
@@ -213,7 +240,9 @@ impl DirectChatRunner {
                     attempt_idx as u32,
                     Some(last_error.clone()),
                 ));
-                if candidate.should_failover_status(status.as_u16()) && attempt_idx + 1 < total {
+                if (candidate.should_failover_status(status.as_u16()) || classified.should_failover)
+                    && attempt_idx + 1 < total
+                {
                     continue;
                 }
                 return Err(HarnessError::UpstreamFailure {
@@ -221,6 +250,9 @@ impl DirectChatRunner {
                     message: last_error,
                 });
             }
+
+            self.store
+                .record_route_success(&candidate.provider.id, &candidate.api_key);
 
             let json: Value = match resp.json().await {
                 Ok(v) => v,
@@ -290,7 +322,7 @@ impl DirectChatRunner {
                 session_id,
                 provider_id: candidate.provider.id,
                 model: candidate.upstream_model,
-                content: parsed.combined_text(),
+                content: redactor.restore_str(&parsed.combined_text()),
                 finish_reason: parsed.stop_reason.to_openai(),
                 usage: parsed.usage,
                 latency_ms,
@@ -315,10 +347,11 @@ impl DirectChatRunner {
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let (canonical, injected_diag) = build_canonical_from_direct(&req, true);
         let cfg = self.store.snapshot();
-        let candidates = cfg.resolve_candidates(
+        let candidates = self.store.prioritize_candidates(cfg.resolve_candidates(
             req.model.as_deref(),
             req.provider_id.as_deref(),
-        )?;
+        )?);
+        let enable_redaction = cfg.gateway.enable_secret_redaction;
 
         let store = self.store.clone();
         let clients = self.clients.clone();
@@ -326,6 +359,15 @@ impl DirectChatRunner {
         let sid = session_id.clone();
 
         let task = tokio::spawn(async move {
+            let mut redactor = SecretRedactor::default();
+            let outbound = if enable_redaction {
+                let r = redactor.redact_canonical_request(&canonical);
+                store.add_redactions(redactor.match_count());
+                r
+            } else {
+                canonical.clone()
+            };
+
             let _ = tx
                 .send(AgentStreamEvent::Started {
                     session_id: sid.clone(),
@@ -360,7 +402,7 @@ impl DirectChatRunner {
                 );
                 let body = build_upstream_request(
                     candidate.provider.protocol,
-                    &canonical,
+                    &outbound,
                     &candidate.upstream_model,
                 );
                 let builder = apply_upstream_auth(
@@ -386,7 +428,13 @@ impl DirectChatRunner {
                     Ok(r) => r,
                     Err(err) => {
                         let latency_ms = started.elapsed().as_millis() as u64;
-                        last_error = err.to_string();
+                        let classified = classify_network_error(&err.to_string());
+                        store.record_route_failure(
+                            &candidate.provider.id,
+                            &candidate.api_key,
+                            &classified,
+                        );
+                        last_error = format!("{} | {err}", classified.summary_zh);
                         store.record_usage(UsageRecord::new(
                             &candidate.provider.id,
                             &candidate.provider.label,
@@ -408,7 +456,19 @@ impl DirectChatRunner {
                 let status = resp.status();
                 if !status.is_success() {
                     let latency_ms = started.elapsed().as_millis() as u64;
+                    let retry_after_hdr = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .map(ToString::to_string);
                     let text = resp.text().await.unwrap_or_default();
+                    let classified =
+                        classify_http_error(status.as_u16(), &text, retry_after_hdr.as_deref());
+                    store.record_route_failure(
+                        &candidate.provider.id,
+                        &candidate.api_key,
+                        &classified,
+                    );
                     last_error = format!(
                         "HTTP {} from `{}`: {}",
                         status.as_u16(),
@@ -429,7 +489,9 @@ impl DirectChatRunner {
                         attempt_idx as u32,
                         Some(last_error.clone()),
                     ));
-                    if candidate.should_failover_status(status.as_u16()) && attempt_idx + 1 < total
+                    if (candidate.should_failover_status(status.as_u16())
+                        || classified.should_failover)
+                        && attempt_idx + 1 < total
                     {
                         continue;
                     }
@@ -445,12 +507,15 @@ impl DirectChatRunner {
                     });
                 }
 
+                store.record_route_success(&candidate.provider.id, &candidate.api_key);
+
                 // Stream SSE chunks
                 let mut byte_stream = resp.bytes_stream();
                 let mut utf8_buf = Vec::<u8>::new();
                 let mut sse_parser = SseParser::default();
                 let mut decoder =
                     UpstreamStreamDecoder::new(candidate.provider.protocol, &candidate.upstream_model);
+                let mut restorer = StreamRestorer::new(redactor.clone());
                 let mut full_text = String::new();
                 let mut finish_reason = String::from("stop");
 
@@ -476,6 +541,7 @@ impl DirectChatRunner {
                             }
                             for frame in sse_parser.push_str(&valid) {
                                 for ev in decoder.decode_frame(&frame) {
+                                    let ev = restorer.restore_event(ev);
                                     handle_canonical_stream_event(
                                         &ev,
                                         &sid,
@@ -543,6 +609,7 @@ impl DirectChatRunner {
                     }
                 }
                 for ev in decoder.finish() {
+                    let ev = restorer.restore_event(ev);
                     handle_canonical_stream_event(
                         &ev,
                         &sid,
@@ -551,6 +618,16 @@ impl DirectChatRunner {
                         &tx,
                     )
                     .await;
+                }
+                let rem_text = restorer.finish();
+                if !rem_text.is_empty() {
+                    full_text.push_str(&rem_text);
+                    let _ = tx
+                        .send(AgentStreamEvent::TextDelta {
+                            session_id: sid.clone(),
+                            text: rem_text,
+                        })
+                        .await;
                 }
 
                 let latency_ms = started.elapsed().as_millis() as u64;

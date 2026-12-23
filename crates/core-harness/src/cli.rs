@@ -15,17 +15,28 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use crate::agent::guard::PermissionMode;
+use crate::agent::session::{TodoItem, ToolCallRecord};
 use crate::config::{CustomCliSpec, TokenUsage, DEFAULT_GATEWAY_TOKEN};
 use crate::error::{HarnessError, Result};
 use crate::worktree::{create_task_worktree, WorktreeInfo};
 
-/// Supported local AI coding CLIs managed by RiffWave Harness.
+fn default_true() -> bool {
+    true
+}
+
+/// Supported local AI coding CLIs & ACP agents managed by RiffWave Harness.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentCliKind {
     ClaudeCode,
     CodexCli,
+    DeepSeekHarness,
     WorkBuddy,
+    GeminiCli,
+    OpenCode,
+    Aider,
+    AcpAgent(String),
     Custom(String),
 }
 
@@ -35,17 +46,27 @@ impl AgentCliKind {
         match self {
             Self::ClaudeCode => "claude_code".to_string(),
             Self::CodexCli => "codex_cli".to_string(),
+            Self::DeepSeekHarness => "deepseek_harness".to_string(),
             Self::WorkBuddy => "work_buddy".to_string(),
+            Self::GeminiCli => "gemini_cli".to_string(),
+            Self::OpenCode => "opencode".to_string(),
+            Self::Aider => "aider".to_string(),
+            Self::AcpAgent(name) => format!("acp:{name}"),
             Self::Custom(name) => format!("custom:{name}"),
         }
     }
 
-    /// Friendly display name shown in the AI Studio sidebar.
+    /// Friendly display name shown in the AI Studio switcher.
     pub fn display_name(&self) -> String {
         match self {
             Self::ClaudeCode => "Claude Code".to_string(),
             Self::CodexCli => "Codex CLI".to_string(),
-            Self::WorkBuddy => "WorkBuddy".to_string(),
+            Self::DeepSeekHarness => "DeepSeek Harness".to_string(),
+            Self::WorkBuddy => "CodeBuddy / WorkBuddy".to_string(),
+            Self::GeminiCli => "Gemini CLI".to_string(),
+            Self::OpenCode => "OpenCode".to_string(),
+            Self::Aider => "Aider".to_string(),
+            Self::AcpAgent(name) => format!("ACP · {name}"),
             Self::Custom(name) => name.clone(),
         }
     }
@@ -55,8 +76,28 @@ impl AgentCliKind {
         match self {
             Self::ClaudeCode => vec!["claude".to_string()],
             Self::CodexCli => vec!["codex".to_string()],
+            Self::DeepSeekHarness => vec!["dsh".to_string()],
             Self::WorkBuddy => vec!["codebuddy".to_string(), "cbc".to_string()],
+            Self::GeminiCli => vec!["gemini".to_string()],
+            Self::OpenCode => vec!["opencode".to_string()],
+            Self::Aider => vec!["aider".to_string()],
+            Self::AcpAgent(exe) => vec![exe.clone()],
             Self::Custom(exe) => vec![exe.clone()],
+        }
+    }
+
+    /// Structured output protocol label shown in the UI.
+    pub fn protocol_badge(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "stream-json",
+            Self::CodexCli => "jsonl",
+            Self::DeepSeekHarness => "dsh-json",
+            Self::AcpAgent(_) => "acp",
+            Self::GeminiCli => "gemini-cli",
+            Self::OpenCode => "opencode",
+            Self::WorkBuddy => "openai",
+            Self::Aider => "cli",
+            Self::Custom(_) => "custom",
         }
     }
 
@@ -65,7 +106,12 @@ impl AgentCliKind {
         match self {
             Self::ClaudeCode => "npm install -g @anthropic-ai/claude-code".to_string(),
             Self::CodexCli => "npm install -g @openai/codex".to_string(),
-            Self::WorkBuddy => "Install WorkBuddy CLI (`codebuddy` or `cbc`) and ensure it is in PATH".to_string(),
+            Self::DeepSeekHarness => "npm install -g @deepseek-ai/dsh".to_string(),
+            Self::WorkBuddy => "Install CodeBuddy / WorkBuddy CLI (`codebuddy` or `cbc`) and add to PATH".to_string(),
+            Self::GeminiCli => "npm install -g @google/gemini-cli".to_string(),
+            Self::OpenCode => "npm install -g opencode-ai".to_string(),
+            Self::Aider => "pip install aider-chat".to_string(),
+            Self::AcpAgent(exe) => format!("Ensure ACP executable `{exe}` is installed and in PATH"),
             Self::Custom(exe) => format!("Ensure `{exe}` is installed and accessible in PATH"),
         }
     }
@@ -85,7 +131,7 @@ pub struct DetectedCli {
     pub checked_candidates: Vec<String>,
 }
 
-/// Unified streaming event emitted by both CLI sessions and Direct Chat runs for Tauri IPC.
+/// Unified streaming event emitted by native agent, Direct Chat, CLI sessions, and ACP agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
 pub enum AgentStreamEvent {
@@ -102,6 +148,16 @@ pub enum AgentStreamEvent {
         title: String,
         rendered_prompt: String,
     },
+    StepProgress {
+        session_id: String,
+        step: u32,
+        max_steps: u32,
+        phase: String,
+    },
+    ThinkingDelta {
+        session_id: String,
+        text: String,
+    },
     StdoutLine {
         session_id: String,
         line: String,
@@ -113,6 +169,62 @@ pub enum AgentStreamEvent {
     TextDelta {
         session_id: String,
         text: String,
+    },
+    ToolCallStarted {
+        session_id: String,
+        call_id: String,
+        name: String,
+        category: String,
+        summary: String,
+        args_json: String,
+    },
+    ToolOutputDelta {
+        session_id: String,
+        call_id: String,
+        chunk: String,
+    },
+    ToolCallCompleted {
+        session_id: String,
+        record: ToolCallRecord,
+    },
+    ApprovalRequired {
+        session_id: String,
+        request_id: String,
+        tool_name: String,
+        category: String,
+        summary: String,
+        args_preview: String,
+        risk_level: String,
+    },
+    UserQuestion {
+        session_id: String,
+        question_id: String,
+        question: String,
+        options: Vec<String>,
+        allow_freeform: bool,
+    },
+    TodoUpdated {
+        session_id: String,
+        todos: Vec<TodoItem>,
+    },
+    CheckpointCreated {
+        session_id: String,
+        ref_name: String,
+        label: String,
+    },
+    Compacted {
+        session_id: String,
+        summary: String,
+    },
+    AcpConfigUpdated {
+        session_id: String,
+        agent_id: String,
+        options: crate::acp::AcpAgentOptions,
+    },
+    ExternalSessionBound {
+        session_id: String,
+        engine_id: String,
+        external_session_id: String,
     },
     Usage {
         session_id: String,
@@ -163,6 +275,12 @@ pub struct AgentSessionSpec {
     pub extra_env: BTreeMap<String, String>,
     #[serde(default)]
     pub stdin_input: Option<String>,
+    #[serde(default = "default_true")]
+    pub route_via_gateway: bool,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
+    #[serde(default)]
+    pub resume_session_id: Option<String>,
 }
 
 /// Structured handoff payload when routing a [`DiagnosticContext`] into an agent session.
@@ -259,12 +377,16 @@ pub fn build_gateway_env(
     env_map
 }
 
-/// Auto-detects all built-in coding CLIs (`claude`, `codex`, `codebuddy`/`cbc`) plus any custom CLI specs.
+/// Auto-detects all built-in mainstream coding CLIs plus any custom CLI/ACP specs.
 pub async fn discover_local_clis(custom_specs: &[CustomCliSpec]) -> Vec<DetectedCli> {
     let builtins = [
         AgentCliKind::ClaudeCode,
         AgentCliKind::CodexCli,
+        AgentCliKind::DeepSeekHarness,
         AgentCliKind::WorkBuddy,
+        AgentCliKind::GeminiCli,
+        AgentCliKind::OpenCode,
+        AgentCliKind::Aider,
     ];
 
     let mut results = Vec::with_capacity(builtins.len() + custom_specs.len());
@@ -272,7 +394,11 @@ pub async fn discover_local_clis(custom_specs: &[CustomCliSpec]) -> Vec<Detected
         results.push(detect_single_cli(kind, None).await);
     }
     for spec in custom_specs {
-        let kind = AgentCliKind::Custom(spec.executable.clone());
+        let kind = if spec.transport.as_deref() == Some("acp") {
+            AgentCliKind::AcpAgent(spec.executable.clone())
+        } else {
+            AgentCliKind::Custom(spec.executable.clone())
+        };
         results.push(detect_single_cli(&kind, Some(spec)).await);
     }
     results
@@ -389,28 +515,33 @@ pub fn resolve_executable_path(executable: &str) -> Option<PathBuf> {
 }
 
 fn resolve_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
-    if exact.is_file() {
-        return Some(exact);
-    }
-
     #[cfg(windows)]
     {
         let has_ext = Path::new(name).extension().is_some();
         if !has_ext {
-            let pathext = env::var("PATHEXT")
-                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-            for ext in pathext.split(';').filter(|e| !e.trim().is_empty()) {
-                let candidate = dir.join(format!("{name}{}", ext.trim()));
+            // Prefer native executables and .cmd/.bat shims over .ps1 on Windows.
+            let preferred = [".exe", ".cmd", ".bat", ".com", ".ps1"];
+            for ext in preferred {
+                let candidate = dir.join(format!("{name}{ext}"));
                 if candidate.is_file() {
                     return Some(candidate);
                 }
-                let lower = dir.join(format!("{name}{}", ext.trim().to_ascii_lowercase()));
-                if lower.is_file() {
-                    return Some(lower);
+                let upper = dir.join(format!("{name}{}", ext.to_ascii_uppercase()));
+                if upper.is_file() {
+                    return Some(upper);
                 }
             }
+            let exact = dir.join(name);
+            if exact.is_file() {
+                return Some(exact);
+            }
+            return None;
         }
+    }
+
+    let exact = dir.join(name);
+    if exact.is_file() {
+        return Some(exact);
     }
 
     None
@@ -442,7 +573,7 @@ async fn probe_cli_version(executable_path: &Path, version_args: &[String]) -> O
         .map(|line| line.chars().take(120).collect())
 }
 
-async fn terminate_process_tree(child: &mut tokio::process::Child) {
+pub(crate) async fn terminate_process_tree(child: &mut tokio::process::Child) {
     #[cfg(windows)]
     {
         if let Some(pid) = child.id() {
@@ -461,6 +592,10 @@ async fn terminate_process_tree(child: &mut tokio::process::Child) {
     let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
 }
 
+pub(crate) fn build_command_for_exe(executable_path: &Path, args: &[String]) -> Command {
+    build_process_command(executable_path, args)
+}
+
 fn build_process_command(executable_path: &Path, args: &[String]) -> Command {
     #[cfg(windows)]
     {
@@ -468,14 +603,30 @@ fn build_process_command(executable_path: &Path, args: &[String]) -> Command {
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
-        let mut cmd = if matches!(ext.as_deref(), Some("cmd" | "bat")) {
-            let mut c = Command::new("cmd");
-            c.arg("/C").arg(executable_path).args(args);
-            c
-        } else {
-            let mut c = Command::new(executable_path);
-            c.args(args);
-            c
+        let mut cmd = match ext.as_deref() {
+            Some("cmd" | "bat") => {
+                if let Some(unwrapped) = crate::cmd_resolve::unwrap_windows_cmd_shim(executable_path, args) {
+                    let mut c = Command::new(&unwrapped.program);
+                    c.args(&unwrapped.args);
+                    c
+                } else {
+                    let mut c = Command::new("cmd");
+                    c.arg("/C").arg(executable_path).args(args);
+                    c
+                }
+            }
+            Some("ps1") => {
+                let mut c = Command::new("powershell.exe");
+                c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                    .arg(executable_path)
+                    .args(args);
+                c
+            }
+            _ => {
+                let mut c = Command::new(executable_path);
+                c.args(args);
+                c
+            }
         };
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -627,17 +778,61 @@ pub async fn spawn_cli_session(
         let mut built = Vec::new();
         if let Some(custom) = custom_match {
             built.extend(custom.default_args.clone());
+            if let Some(ref p) = combined_prompt {
+                built.push(p.clone());
+            }
         } else {
             match &spec.cli {
                 AgentCliKind::ClaudeCode => {
+                    if let Some(ref rid) = spec.resume_session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("--resume".to_string());
+                        built.push(rid.to_string());
+                    }
+                    if let Some(ref m) = spec.model.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("--model".to_string());
+                        built.push(m.to_string());
+                    }
+                    built.push("--output-format".to_string());
+                    built.push("stream-json".to_string());
+                    built.push("--verbose".to_string());
+                    built.push("--include-partial-messages".to_string());
+                    built.push("--permission-mode".to_string());
+                    built.push(spec.permission_mode.to_claude_mode().to_string());
                     if let Some(ref p) = combined_prompt {
                         built.push("-p".to_string());
                         built.push(p.clone());
                     }
                 }
                 AgentCliKind::CodexCli => {
+                    built.push("exec".to_string());
+                    if let Some(ref rid) = spec.resume_session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("resume".to_string());
+                        built.push(rid.to_string());
+                    }
+                    built.push("--json".to_string());
+                    built.push("-C".to_string());
+                    built.push(effective_working_dir.clone());
+                    built.push("-s".to_string());
+                    built.push(spec.permission_mode.to_codex_sandbox().to_string());
+                    if let Some(ref m) = spec.model.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("-m".to_string());
+                        built.push(m.to_string());
+                    }
                     if let Some(ref p) = combined_prompt {
-                        built.push("exec".to_string());
+                        built.push(p.clone());
+                    }
+                }
+                AgentCliKind::DeepSeekHarness => {
+                    built.push("--profile".to_string());
+                    built.push("headless".to_string());
+                    built.push("--json".to_string());
+                    built.push("--permission-mode".to_string());
+                    built.push(spec.permission_mode.to_dsh_preset().to_string());
+                    if let Some(ref rid) = spec.resume_session_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("--session-id".to_string());
+                        built.push(rid.to_string());
+                    }
+                    if let Some(ref p) = combined_prompt {
                         built.push(p.clone());
                     }
                 }
@@ -647,7 +842,39 @@ pub async fn spawn_cli_session(
                         built.push(p.clone());
                     }
                 }
-                AgentCliKind::Custom(_) => {
+                AgentCliKind::GeminiCli => {
+                    if let Some(ref m) = spec.model.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("-m".to_string());
+                        built.push(m.to_string());
+                    }
+                    if let Some(ref p) = combined_prompt {
+                        built.push("-p".to_string());
+                        built.push(p.clone());
+                    }
+                }
+                AgentCliKind::OpenCode => {
+                    built.push("run".to_string());
+                    if let Some(ref m) = spec.model.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("-m".to_string());
+                        built.push(m.to_string());
+                    }
+                    if let Some(ref p) = combined_prompt {
+                        built.push(p.clone());
+                    }
+                }
+                AgentCliKind::Aider => {
+                    built.push("--yes".to_string());
+                    built.push("--no-pretty".to_string());
+                    if let Some(ref m) = spec.model.as_deref().filter(|s| !s.trim().is_empty()) {
+                        built.push("--model".to_string());
+                        built.push(m.to_string());
+                    }
+                    if let Some(ref p) = combined_prompt {
+                        built.push("--message".to_string());
+                        built.push(p.clone());
+                    }
+                }
+                AgentCliKind::AcpAgent(_) | AgentCliKind::Custom(_) => {
                     if let Some(ref p) = combined_prompt {
                         built.push(p.clone());
                     }
@@ -658,16 +885,20 @@ pub async fn spawn_cli_session(
         built
     };
 
-    // Build injected gateway env vars
-    let mut injected_env = match gateway_base_url {
-        Some(url) if !url.trim().is_empty() => build_gateway_env(
-            url,
-            gateway_token,
-            &spec.provider_id,
-            spec.model.as_deref(),
-            &session_id,
-        ),
-        _ => BTreeMap::new(),
+    // Only inject gateway env vars when `route_via_gateway` is explicitly enabled!
+    let mut injected_env = if spec.route_via_gateway {
+        match gateway_base_url {
+            Some(url) if !url.trim().is_empty() => build_gateway_env(
+                url,
+                gateway_token,
+                &spec.provider_id,
+                spec.model.as_deref(),
+                &session_id,
+            ),
+            _ => BTreeMap::new(),
+        }
+    } else {
+        BTreeMap::new()
     };
     if let Some(ref p) = combined_prompt {
         injected_env.insert("RIFFWAVE_INITIAL_PROMPT".into(), p.clone());
@@ -733,15 +964,42 @@ pub async fn spawn_cli_session(
 
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     let sid = session_id.clone();
+    let cli_kind_for_parse = spec.cli.clone();
 
     let task = tokio::spawn(async move {
         let stdout_task = stdout.map(|out| {
             let tx_out = tx.clone();
             let sid_out = sid.clone();
+            let parser_kind = cli_kind_for_parse.clone();
             tokio::spawn(async move {
                 let mut reader = BufReader::new(out).lines();
                 let mut collected = String::new();
+                let mut final_override: Option<String> = None;
                 while let Ok(Some(line)) = reader.next_line().await {
+                    let structured = parse_structured_cli_line(&parser_kind, &sid_out, &line);
+                    if !structured.is_empty() {
+                        for ev in structured {
+                            match &ev {
+                                AgentStreamEvent::TextDelta { text, .. } => {
+                                    collected.push_str(text);
+                                }
+                                AgentStreamEvent::Completed {
+                                    full_text: Some(ft),
+                                    ..
+                                } => {
+                                    if !ft.is_empty() {
+                                        final_override = Some(ft.clone());
+                                    }
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                            if tx_out.send(ev).await.is_err() {
+                                return final_override.unwrap_or(collected);
+                            }
+                        }
+                        continue;
+                    }
                     if !collected.is_empty() {
                         collected.push('\n');
                     }
@@ -757,7 +1015,7 @@ pub async fn spawn_cli_session(
                         break;
                     }
                 }
-                collected
+                final_override.unwrap_or(collected)
             })
         });
 
@@ -848,4 +1106,460 @@ pub async fn spawn_cli_session(
         cancel_tx: Some(cancel_tx),
         task: Some(task),
     })
+}
+
+/// Parses structured NDJSON/JSONL lines emitted by Claude Code, Codex CLI, or DeepSeek Harness.
+pub fn parse_structured_cli_line(
+    kind: &AgentCliKind,
+    session_id: &str,
+    raw_line: &str,
+) -> Vec<AgentStreamEvent> {
+    let trimmed = raw_line.trim();
+    if !trimmed.starts_with('{') {
+        return Vec::new();
+    }
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    match kind {
+        AgentCliKind::ClaudeCode => parse_claude_stream_line(session_id, &json),
+        AgentCliKind::CodexCli => parse_codex_jsonl_line(session_id, &json),
+        AgentCliKind::DeepSeekHarness => parse_dsh_json_line(session_id, &json),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_claude_stream_line(session_id: &str, json: &serde_json::Value) -> Vec<AgentStreamEvent> {
+    use serde_json::Value;
+    let mut events = Vec::new();
+    let msg_type = json.get("type").and_then(Value::as_str).unwrap_or_default();
+
+    if let Some(ext_sid) = json.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if msg_type == "system" {
+            events.push(AgentStreamEvent::ExternalSessionBound {
+                session_id: session_id.to_string(),
+                engine_id: "claude_code".to_string(),
+                external_session_id: ext_sid.to_string(),
+            });
+        }
+    }
+
+    match msg_type {
+        "stream_event" => {
+            let ev = json.get("event").unwrap_or(&Value::Null);
+            if ev.get("type").and_then(Value::as_str) == Some("content_block_delta") {
+                let delta = ev.get("delta").unwrap_or(&Value::Null);
+                match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                    "text_delta" => {
+                        if let Some(t) = delta.get("text").and_then(Value::as_str) {
+                            events.push(AgentStreamEvent::TextDelta {
+                                session_id: session_id.to_string(),
+                                text: t.to_string(),
+                            });
+                        }
+                    }
+                    "thinking_delta" => {
+                        if let Some(t) = delta.get("thinking").and_then(Value::as_str) {
+                            events.push(AgentStreamEvent::ThinkingDelta {
+                                session_id: session_id.to_string(),
+                                text: t.to_string(),
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "assistant" => {
+            if let Some(content) = json.pointer("/message/content").and_then(Value::as_array) {
+                for item in content {
+                    match item.get("type").and_then(Value::as_str).unwrap_or_default() {
+                        "tool_use" => {
+                            let id = item
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("claude-tool")
+                                .to_string();
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("tool")
+                                .to_string();
+                            let input = item.get("input").cloned().unwrap_or(Value::Null);
+                            let summary = input
+                                .get("file_path")
+                                .or_else(|| input.get("command"))
+                                .or_else(|| input.get("pattern"))
+                                .and_then(Value::as_str)
+                                .unwrap_or(&name)
+                                .chars()
+                                .take(80)
+                                .collect();
+                            events.push(AgentStreamEvent::ToolCallStarted {
+                                session_id: session_id.to_string(),
+                                call_id: id,
+                                name,
+                                category: "execution".to_string(),
+                                summary,
+                                args_json: serde_json::to_string_pretty(&input).unwrap_or_default(),
+                            });
+                        }
+                        "thinking" => {
+                            if let Some(t) = item.get("thinking").and_then(Value::as_str) {
+                                if !t.is_empty() {
+                                    events.push(AgentStreamEvent::ThinkingDelta {
+                                        session_id: session_id.to_string(),
+                                        text: t.to_string(),
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        "user" => {
+            if let Some(content) = json.pointer("/message/content").and_then(Value::as_array) {
+                for item in content {
+                    if item.get("type").and_then(Value::as_str) == Some("tool_result") {
+                        let id = item
+                            .get("tool_use_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("claude-tool")
+                            .to_string();
+                        let output = match item.get("content") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(other) => other.to_string(),
+                            None => String::new(),
+                        };
+                        let is_error = item
+                            .get("is_error")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        events.push(AgentStreamEvent::ToolCallCompleted {
+                            session_id: session_id.to_string(),
+                            record: ToolCallRecord {
+                                id,
+                                name: "claude_tool".to_string(),
+                                category: "execution".to_string(),
+                                summary: "工具完成".to_string(),
+                                args_json: String::new(),
+                                output_preview: output.chars().take(2000).collect(),
+                                is_error,
+                                duration_ms: 0,
+                                diff_preview: None,
+                                spilled_path: None,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        "result" => {
+            if let Some(usage) = json.get("usage") {
+                let in_tok = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let out_tok = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                events.push(AgentStreamEvent::Usage {
+                    session_id: session_id.to_string(),
+                    provider_id: "claude_code".to_string(),
+                    model: "claude-code".to_string(),
+                    usage: TokenUsage::new(in_tok, out_tok),
+                    latency_ms: json.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
+                });
+            }
+            if let Some(res_text) = json.get("result").and_then(Value::as_str) {
+                events.push(AgentStreamEvent::Completed {
+                    session_id: session_id.to_string(),
+                    exit_code: Some(0),
+                    full_text: Some(res_text.to_string()),
+                });
+            }
+        }
+        _ => {}
+    }
+    events
+}
+
+fn parse_codex_jsonl_line(session_id: &str, json: &serde_json::Value) -> Vec<AgentStreamEvent> {
+    use serde_json::Value;
+    let mut events = Vec::new();
+    let ev_type = json.get("type").and_then(Value::as_str).unwrap_or_default();
+
+    match ev_type {
+        "thread.started" => {
+            if let Some(tid) = json.get("thread_id").and_then(Value::as_str) {
+                events.push(AgentStreamEvent::ExternalSessionBound {
+                    session_id: session_id.to_string(),
+                    engine_id: "codex_cli".to_string(),
+                    external_session_id: tid.to_string(),
+                });
+            }
+        }
+        "item.started" => {
+            if let Some(item) = json.get("item") {
+                let itype = item.get("type").and_then(Value::as_str).unwrap_or_default();
+                if matches!(itype, "command_execution" | "file_change" | "mcp_tool_call") {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("codex-item")
+                        .to_string();
+                    let summary = item
+                        .get("command")
+                        .or_else(|| item.get("tool"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(itype)
+                        .chars()
+                        .take(80)
+                        .collect();
+                    events.push(AgentStreamEvent::ToolCallStarted {
+                        session_id: session_id.to_string(),
+                        call_id: id,
+                        name: itype.to_string(),
+                        category: "execution".to_string(),
+                        summary,
+                        args_json: item.to_string(),
+                    });
+                }
+            }
+        }
+        "item.completed" => {
+            if let Some(item) = json.get("item") {
+                let itype = item.get("type").and_then(Value::as_str).unwrap_or_default();
+                match itype {
+                    "agent_message" => {
+                        if let Some(text) = item.get("text").and_then(Value::as_str) {
+                            events.push(AgentStreamEvent::TextDelta {
+                                session_id: session_id.to_string(),
+                                text: text.to_string(),
+                            });
+                        }
+                    }
+                    "reasoning" => {
+                        if let Some(text) = item.get("text").and_then(Value::as_str) {
+                            events.push(AgentStreamEvent::ThinkingDelta {
+                                session_id: session_id.to_string(),
+                                text: text.to_string(),
+                            });
+                        }
+                    }
+                    "command_execution" | "file_change" | "mcp_tool_call" => {
+                        let id = item
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("codex-item")
+                            .to_string();
+                        let out = item
+                            .get("aggregated_output")
+                            .or_else(|| item.get("changes"))
+                            .map(|v| match v {
+                                Value::String(s) => s.clone(),
+                                other => other.to_string(),
+                            })
+                            .unwrap_or_default();
+                        let is_err = item
+                            .get("exit_code")
+                            .and_then(Value::as_i64)
+                            .map(|c| c != 0)
+                            .unwrap_or(false)
+                            || item.get("status").and_then(Value::as_str) == Some("failed");
+                        events.push(AgentStreamEvent::ToolCallCompleted {
+                            session_id: session_id.to_string(),
+                            record: ToolCallRecord {
+                                id,
+                                name: itype.to_string(),
+                                category: "execution".to_string(),
+                                summary: item
+                                    .get("command")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(itype)
+                                    .chars()
+                                    .take(80)
+                                    .collect(),
+                                args_json: String::new(),
+                                output_preview: out.chars().take(2000).collect(),
+                                is_error: is_err,
+                                duration_ms: 0,
+                                diff_preview: None,
+                                spilled_path: None,
+                            },
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "turn.completed" => {
+            if let Some(usage) = json.get("usage") {
+                let in_tok = usage.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
+                let out_tok = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                events.push(AgentStreamEvent::Usage {
+                    session_id: session_id.to_string(),
+                    provider_id: "codex_cli".to_string(),
+                    model: "codex".to_string(),
+                    usage: TokenUsage::new(in_tok, out_tok),
+                    latency_ms: 0,
+                });
+            }
+        }
+        _ => {}
+    }
+    events
+}
+
+fn parse_dsh_json_line(session_id: &str, json: &serde_json::Value) -> Vec<AgentStreamEvent> {
+    use serde_json::Value;
+    let mut events = Vec::new();
+    let kind = json.get("type").or_else(|| json.get("event")).and_then(Value::as_str).unwrap_or_default();
+
+    if let Some(ext_sid) = json
+        .get("sessionId")
+        .or_else(|| json.get("session_id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        if matches!(kind, "session" | "started" | "init") {
+            events.push(AgentStreamEvent::ExternalSessionBound {
+                session_id: session_id.to_string(),
+                engine_id: "deepseek_harness".to_string(),
+                external_session_id: ext_sid.to_string(),
+            });
+        }
+    }
+
+    match kind {
+        "text" | "text_delta" | "assistant.delta" | "delta" => {
+            if let Some(text) = json
+                .get("text")
+                .or_else(|| json.get("delta"))
+                .and_then(Value::as_str)
+            {
+                events.push(AgentStreamEvent::TextDelta {
+                    session_id: session_id.to_string(),
+                    text: text.to_string(),
+                });
+            }
+        }
+        "thinking" | "thinking_delta" | "reasoning" => {
+            if let Some(text) = json
+                .get("text")
+                .or_else(|| json.get("thinking"))
+                .or_else(|| json.get("delta"))
+                .and_then(Value::as_str)
+            {
+                events.push(AgentStreamEvent::ThinkingDelta {
+                    session_id: session_id.to_string(),
+                    text: text.to_string(),
+                });
+            }
+        }
+        "tool_call" | "tool.started" => {
+            let name = json
+                .get("name")
+                .or_else(|| json.get("tool"))
+                .and_then(Value::as_str)
+                .unwrap_or("dsh_tool")
+                .to_string();
+            let id = json
+                .get("id")
+                .or_else(|| json.get("callId"))
+                .and_then(Value::as_str)
+                .unwrap_or("dsh-call")
+                .to_string();
+            let args = json.get("args").or_else(|| json.get("input")).cloned().unwrap_or(Value::Null);
+            events.push(AgentStreamEvent::ToolCallStarted {
+                session_id: session_id.to_string(),
+                call_id: id,
+                name: name.clone(),
+                category: "execution".to_string(),
+                summary: name,
+                args_json: args.to_string(),
+            });
+        }
+        "tool_result" | "tool.completed" => {
+            let name = json
+                .get("name")
+                .or_else(|| json.get("tool"))
+                .and_then(Value::as_str)
+                .unwrap_or("dsh_tool")
+                .to_string();
+            let id = json
+                .get("id")
+                .or_else(|| json.get("callId"))
+                .and_then(Value::as_str)
+                .unwrap_or("dsh-call")
+                .to_string();
+            let out = json
+                .get("output")
+                .or_else(|| json.get("result"))
+                .map(|v| match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            let is_err = json.get("isError").or_else(|| json.get("error")).is_some_and(|v| {
+                v.as_bool().unwrap_or(!v.is_null())
+            });
+            events.push(AgentStreamEvent::ToolCallCompleted {
+                session_id: session_id.to_string(),
+                record: ToolCallRecord {
+                    id,
+                    name: name.clone(),
+                    category: "execution".to_string(),
+                    summary: name,
+                    args_json: String::new(),
+                    output_preview: out.chars().take(2000).collect(),
+                    is_error: is_err,
+                    duration_ms: 0,
+                    diff_preview: None,
+                    spilled_path: None,
+                },
+            });
+        }
+        "final" | "result" | "done" | "completed" => {
+            if let Some(text) = json
+                .get("text")
+                .or_else(|| json.get("result"))
+                .or_else(|| json.get("message"))
+                .and_then(Value::as_str)
+            {
+                events.push(AgentStreamEvent::Completed {
+                    session_id: session_id.to_string(),
+                    exit_code: Some(0),
+                    full_text: Some(text.to_string()),
+                });
+            }
+        }
+        _ => {}
+    }
+    events
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::*;
+
+    #[test]
+    fn parses_claude_codex_and_dsh_structured_events() {
+        let claude_delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}}"#;
+        let evs = parse_structured_cli_line(&AgentCliKind::ClaudeCode, "s1", claude_delta);
+        assert!(matches!(evs.first(), Some(AgentStreamEvent::TextDelta { text, .. }) if text == "hi"));
+
+        let claude_result = r#"{"type":"result","result":"done!","usage":{"input_tokens":10,"output_tokens":5},"duration_ms":120}"#;
+        let evs2 = parse_structured_cli_line(&AgentCliKind::ClaudeCode, "s1", claude_result);
+        assert!(evs2.iter().any(|e| matches!(e, AgentStreamEvent::Completed { full_text: Some(t), .. } if t == "done!")));
+
+        let codex_tid = r#"{"type":"thread.started","thread_id":"thr_99"}"#;
+        let evs3 = parse_structured_cli_line(&AgentCliKind::CodexCli, "s2", codex_tid);
+        assert!(evs3.iter().any(|e| matches!(e, AgentStreamEvent::ExternalSessionBound { external_session_id, .. } if external_session_id == "thr_99")));
+
+        let codex_msg = r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"Codex reply"}}"#;
+        let evs4 = parse_structured_cli_line(&AgentCliKind::CodexCli, "s2", codex_msg);
+        assert!(evs4.iter().any(|e| matches!(e, AgentStreamEvent::TextDelta { text, .. } if text == "Codex reply")));
+
+        let dsh_ev = r#"{"type":"tool_call","id":"d1","name":"read","args":{"file_path":"Cargo.toml"}}"#;
+        let evs5 = parse_structured_cli_line(&AgentCliKind::DeepSeekHarness, "s3", dsh_ev);
+        assert!(evs5.iter().any(|e| matches!(e, AgentStreamEvent::ToolCallStarted { name, .. } if name == "read")));
+    }
 }

@@ -52,6 +52,32 @@ pub struct MergeOutcome {
     pub message: String,
 }
 
+/// Mode for [`GitRepo::reset_to`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+/// Completion state for cherry-pick, revert, rebase, or operation continuation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationOutcomeStatus {
+    Completed,
+    Conflicted,
+}
+
+/// Structured result of multi-step Git operations (cherry-pick, revert, rebase-onto, continue).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationOutcome {
+    pub status: OperationOutcomeStatus,
+    pub head_oid: Option<String>,
+    pub conflicted_files: Vec<String>,
+    pub message: String,
+}
+
 impl GitRepo {
     /// Creates a new commit from the currently staged index using `message`.
     pub fn commit(&self, message: &str) -> Result<CommitSummary> {
@@ -127,6 +153,146 @@ impl GitRepo {
         let trimmed = validate_git_arg("checkout target", target)?;
         self.run_git(&["checkout", trimmed])?;
         Ok(())
+    }
+
+    /// Checks out a commit/tag in detached HEAD mode.
+    pub fn checkout_detached(&self, target: &str) -> Result<()> {
+        let trimmed = validate_git_arg("checkout target", target)?;
+        self.run_git(&["checkout", "--detach", trimmed])?;
+        Ok(())
+    }
+
+    /// Checks out a remote tracking branch (e.g. `origin/feat`) as a local tracking branch.
+    pub fn checkout_remote_branch(
+        &self,
+        remote_branch: &str,
+        local_name: Option<&str>,
+    ) -> Result<()> {
+        let valid_remote = validate_git_arg("remote branch", remote_branch)?;
+        let derived_local = match local_name.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(n) => validate_git_arg("local branch name", n)?.to_string(),
+            None => valid_remote
+                .split_once('/')
+                .map(|(_, rest)| rest.to_string())
+                .unwrap_or_else(|| valid_remote.to_string()),
+        };
+        self.run_git(&["checkout", "-b", &derived_local, "--track", valid_remote])?;
+        Ok(())
+    }
+
+    /// Resets the current branch to `target` using `--soft`, `--mixed`, or `--hard`.
+    pub fn reset_to(&self, target: &str, mode: ResetMode) -> Result<String> {
+        let valid_target = validate_git_arg("reset target", target)?;
+        let mode_flag = match mode {
+            ResetMode::Soft => "--soft",
+            ResetMode::Mixed => "--mixed",
+            ResetMode::Hard => "--hard",
+        };
+        let out = self.run_git_text(&["reset", mode_flag, valid_target])?;
+        Ok(out.trim().to_string())
+    }
+
+    /// Cherry-picks commit `oid` onto current `HEAD`, returning conflicts cleanly if any occur.
+    pub fn cherry_pick(&self, oid: &str) -> Result<OperationOutcome> {
+        let valid_oid = validate_git_arg("commit oid", oid)?;
+        let out = self.run_git_raw(&["cherry-pick", valid_oid], None, &[])?;
+        self.interpret_operation_output("git cherry-pick", out)
+    }
+
+    /// Reverts commit `oid` onto current `HEAD` (`--no-edit`), returning conflicts cleanly if any occur.
+    pub fn revert_commit(&self, oid: &str) -> Result<OperationOutcome> {
+        let valid_oid = validate_git_arg("commit oid", oid)?;
+        let out = self.run_git_raw(&["revert", "--no-edit", valid_oid], None, &[])?;
+        self.interpret_operation_output("git revert", out)
+    }
+
+    /// Rebases the current branch onto `upstream_ref` (standard non-interactive rebase).
+    pub fn rebase_onto_branch(&self, upstream_ref: &str) -> Result<OperationOutcome> {
+        let valid_ref = validate_git_arg("upstream ref", upstream_ref)?;
+        let out = self.run_git_raw(&["rebase", valid_ref], None, &[])?;
+        self.interpret_operation_output("git rebase", out)
+    }
+
+    /// Continues the active in-progress operation (merge, rebase, cherry-pick, or revert).
+    pub fn continue_operation(&self) -> Result<OperationOutcome> {
+        let state = detect_operation_state(self.git_dir());
+        let envs = [("GIT_EDITOR", "true")];
+        let (label, args): (&str, &[&str]) = match state {
+            RepoOperationState::Rebasing => ("git rebase --continue", &["rebase", "--continue"]),
+            RepoOperationState::Merging => ("git merge --continue", &["merge", "--continue"]),
+            RepoOperationState::CherryPicking => {
+                ("git cherry-pick --continue", &["cherry-pick", "--continue"])
+            }
+            RepoOperationState::Reverting => ("git revert --continue", &["revert", "--continue"]),
+            _ => {
+                return Err(GitError::InvalidOperation(
+                    "no merge, rebase, cherry-pick, or revert operation is currently in progress"
+                        .into(),
+                ));
+            }
+        };
+        let out = self.run_git_raw(args, None, &envs)?;
+        self.interpret_operation_output(label, out)
+    }
+
+    /// Aborts the active in-progress operation (merge, rebase, cherry-pick, or revert).
+    pub fn abort_operation(&self) -> Result<String> {
+        let state = detect_operation_state(self.git_dir());
+        let (label, args): (&str, &[&str]) = match state {
+            RepoOperationState::Rebasing => ("Rebase", &["rebase", "--abort"]),
+            RepoOperationState::Merging => ("Merge", &["merge", "--abort"]),
+            RepoOperationState::CherryPicking => ("Cherry-Pick", &["cherry-pick", "--abort"]),
+            RepoOperationState::Reverting => ("Revert", &["revert", "--abort"]),
+            _ => {
+                return Err(GitError::InvalidOperation(
+                    "no merge, rebase, cherry-pick, or revert operation is currently in progress"
+                        .into(),
+                ));
+            }
+        };
+        self.run_git(args)?;
+        Ok(format!("已中止进行中的 {label} 操作并恢复原状态。"))
+    }
+
+    fn interpret_operation_output(
+        &self,
+        command_label: &str,
+        out: crate::runner::RawCommandOutput,
+    ) -> Result<OperationOutcome> {
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let combined = format!("{}\n{}", stdout.trim(), out.stderr.trim())
+            .trim()
+            .to_string();
+
+        if out.exit_code == 0 {
+            let head_oid = self
+                .run_git_text(&["rev-parse", "HEAD"])
+                .ok()
+                .map(|s| s.trim().to_string());
+            return Ok(OperationOutcome {
+                status: OperationOutcomeStatus::Completed,
+                head_oid,
+                conflicted_files: Vec::new(),
+                message: combined,
+            });
+        }
+
+        let state = detect_operation_state(self.git_dir());
+        if state != RepoOperationState::Clean {
+            let conflicted_files = self.list_conflicted_paths()?;
+            return Ok(OperationOutcome {
+                status: OperationOutcomeStatus::Conflicted,
+                head_oid: None,
+                conflicted_files,
+                message: combined,
+            });
+        }
+
+        Err(GitError::CommandFailed {
+            command: command_label.to_string(),
+            code: out.exit_code,
+            stderr: combined,
+        })
     }
 
     /// Deletes a local branch (`-d` safely, or `-D` when `force == true`).

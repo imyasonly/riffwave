@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use chrono::Utc;
@@ -10,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{HarnessError, Result};
+use crate::guard::{
+    ClassifiedUpstreamError, ProviderHealthView, RouteHealthRegistry,
+};
 
 /// Default loopback host for the local AI gateway.
 pub const DEFAULT_GATEWAY_HOST: &str = "127.0.0.1";
@@ -19,6 +23,13 @@ pub const DEFAULT_GATEWAY_PORT: u16 = 17425;
 pub const DEFAULT_GATEWAY_TOKEN: &str = "riffwave-local";
 /// Default maximum number of usage records retained in memory/persistence.
 pub const DEFAULT_USAGE_HISTORY_LIMIT: usize = 1000;
+
+/// Legacy auto-seeded provider IDs from early versions that shipped with empty keys.
+const LEGACY_SEEDED_PROVIDER_IDS: [&str; 3] = [
+    "anthropic-primary",
+    "openai-responses",
+    "gemini-pro",
+];
 
 fn default_schema_version() -> u32 {
     1
@@ -268,6 +279,10 @@ pub struct GatewaySettings {
     pub active_provider_id: Option<String>,
     #[serde(default)]
     pub active_failover_group_id: Option<String>,
+    #[serde(default = "default_true")]
+    pub enable_smart_cooldown: bool,
+    #[serde(default)]
+    pub enable_secret_redaction: bool,
 }
 
 impl std::fmt::Debug for GatewaySettings {
@@ -292,6 +307,8 @@ impl Default for GatewaySettings {
             require_local_auth: false,
             active_provider_id: None,
             active_failover_group_id: None,
+            enable_smart_cooldown: true,
+            enable_secret_redaction: false,
         }
     }
 }
@@ -305,6 +322,8 @@ pub struct GatewaySettingsView {
     pub require_local_auth: bool,
     pub active_provider_id: Option<String>,
     pub active_failover_group_id: Option<String>,
+    pub enable_smart_cooldown: bool,
+    pub enable_secret_redaction: bool,
 }
 
 impl GatewaySettings {
@@ -317,11 +336,13 @@ impl GatewaySettings {
             require_local_auth: self.require_local_auth,
             active_provider_id: self.active_provider_id.clone(),
             active_failover_group_id: self.active_failover_group_id.clone(),
+            enable_smart_cooldown: self.enable_smart_cooldown,
+            enable_secret_redaction: self.enable_secret_redaction,
         }
     }
 }
 
-/// User-defined custom coding CLI specification for discovery and launching.
+/// User-defined custom coding CLI or ACP agent specification for discovery and launching.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomCliSpec {
     pub id: String,
@@ -331,6 +352,12 @@ pub struct CustomCliSpec {
     pub default_args: Vec<String>,
     #[serde(default)]
     pub version_args: Vec<String>,
+    #[serde(default)]
+    pub transport: Option<String>,
+    #[serde(default)]
+    pub protocol_target: Option<String>,
+    #[serde(default)]
+    pub install_hint: Option<String>,
 }
 
 /// Top-level JSON-persisted configuration for `core-harness`.
@@ -453,6 +480,28 @@ impl HarnessConfig {
         self.providers.len() != before
     }
 
+    /// Removes untouched legacy auto-seeded provider stubs that have no API keys or custom headers.
+    /// Returns `true` if any provider was removed or a dangling `active_provider_id` was cleared.
+    pub fn prune_legacy_unconfigured_defaults(&mut self) -> bool {
+        let before = self.providers.len();
+        self.providers.retain(|p| {
+            let is_legacy_id = LEGACY_SEEDED_PROVIDER_IDS.contains(&p.id.as_str());
+            let has_primary_key = !p.api_key.trim().is_empty();
+            let has_extra_key = p.extra_api_keys.iter().any(|k| !k.trim().is_empty());
+            let has_headers = !p.extra_headers.is_empty();
+            !(is_legacy_id && !has_primary_key && !has_extra_key && !has_headers)
+        });
+        let removed = self.providers.len() != before;
+        let cleared_active = match self.gateway.active_provider_id.as_deref() {
+            Some(active_id) if !self.providers.iter().any(|p| p.id == active_id) => {
+                self.gateway.active_provider_id = None;
+                true
+            }
+            _ => false,
+        };
+        removed || cleared_active
+    }
+
     /// Finds a provider by ID.
     pub fn get_provider(&self, provider_id: &str) -> Option<&ProviderProfile> {
         self.providers.iter().find(|p| p.id == provider_id)
@@ -491,6 +540,22 @@ impl HarnessConfig {
             self.gateway.active_failover_group_id = None;
         }
         self.failover_groups.len() != before
+    }
+
+    /// Inserts or updates a custom CLI / ACP agent specification by `id`.
+    pub fn upsert_custom_cli(&mut self, spec: CustomCliSpec) {
+        if let Some(existing) = self.custom_clis.iter_mut().find(|c| c.id == spec.id) {
+            *existing = spec;
+        } else {
+            self.custom_clis.push(spec);
+        }
+    }
+
+    /// Removes a custom CLI / ACP agent specification by `id`.
+    pub fn remove_custom_cli(&mut self, id: &str) -> bool {
+        let before = self.custom_clis.len();
+        self.custom_clis.retain(|c| c.id != id);
+        self.custom_clis.len() != before
     }
 
     /// Resolves ordered upstream failover candidates for a request.
@@ -854,6 +919,8 @@ struct StoreInner {
 #[derive(Debug, Clone)]
 pub struct HarnessConfigStore {
     inner: Arc<RwLock<StoreInner>>,
+    health: Arc<RwLock<RouteHealthRegistry>>,
+    redactions_total: Arc<AtomicU64>,
 }
 
 impl Default for HarnessConfigStore {
@@ -872,12 +939,17 @@ impl HarnessConfigStore {
                 config_path: None,
                 usage_path: None,
             })),
+            health: Arc::new(RwLock::new(RouteHealthRegistry::default())),
+            redactions_total: Arc::new(AtomicU64::new(0)),
         }
     }
 
     /// Loads or initializes a disk-backed store at `config_path` (with optional `usage_path`).
     pub fn open(config_path: PathBuf, usage_path: Option<PathBuf>) -> Result<Self> {
-        let config = HarnessConfig::load_from_path(&config_path)?;
+        let mut config = HarnessConfig::load_from_path(&config_path)?;
+        if config.prune_legacy_unconfigured_defaults() {
+            let _ = config.save_to_path(&config_path);
+        }
         let usage = match &usage_path {
             Some(path) if path.exists() => {
                 let bytes = fs::read(path)?;
@@ -892,6 +964,8 @@ impl HarnessConfigStore {
                 config_path: Some(config_path),
                 usage_path,
             })),
+            health: Arc::new(RwLock::new(RouteHealthRegistry::default())),
+            redactions_total: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -1054,6 +1128,76 @@ impl HarnessConfigStore {
             atomic_write_json(&path, &empty)?;
         }
         Ok(())
+    }
+
+    /// Reorders resolved candidates according to live circuit-breaker health when smart cooldown is enabled.
+    pub fn prioritize_candidates(
+        &self,
+        candidates: Vec<ResolvedRouteCandidate>,
+    ) -> Vec<ResolvedRouteCandidate> {
+        let enabled = self
+            .inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .gateway
+            .enable_smart_cooldown;
+        self.health
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .prioritize_candidates(candidates, enabled)
+    }
+
+    pub fn record_route_success(&self, provider_id: &str, api_key: &str) {
+        self.health
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_success(provider_id, api_key);
+    }
+
+    pub fn record_route_failure(
+        &self,
+        provider_id: &str,
+        api_key: &str,
+        classified: &ClassifiedUpstreamError,
+    ) {
+        self.health
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_failure(provider_id, api_key, classified);
+    }
+
+    pub fn clear_provider_health(&self, provider_id: &str) {
+        self.health
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_provider(provider_id);
+    }
+
+    pub fn reset_all_health(&self) {
+        self.health
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_all();
+    }
+
+    pub fn health_snapshot(&self) -> Vec<ProviderHealthView> {
+        let providers = self.snapshot().providers;
+        self.health
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot_for_providers(&providers)
+    }
+
+    pub fn add_redactions(&self, count: usize) {
+        if count > 0 {
+            self.redactions_total
+                .fetch_add(count as u64, Ordering::Relaxed);
+        }
+    }
+
+    pub fn redactions_total(&self) -> u64 {
+        self.redactions_total.load(Ordering::Relaxed)
     }
 }
 
@@ -1248,6 +1392,152 @@ mod tests {
         assert_eq!(summary.total_input_tokens, 120);
         assert_eq!(summary.total_output_tokens, 80);
         assert_eq!(summary.avg_latency_ms, 150);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prunes_untouched_legacy_default_providers_and_clears_dangling_active() {
+        let dir = std::env::temp_dir().join(format!("riffwave-harness-prune-{}", Uuid::new_v4()));
+        let cfg_path = dir.join("config.json");
+        fs::create_dir_all(&dir).expect("create dir");
+
+        let legacy_json = serde_json::json!({
+            "schema_version": 1,
+            "gateway": {
+                "host": "127.0.0.1",
+                "port": 17425,
+                "local_api_key": "riffwave-local",
+                "require_local_auth": false,
+                "active_provider_id": "anthropic-primary"
+            },
+            "providers": [
+                {
+                    "id": "anthropic-primary",
+                    "label": "Anthropic Primary",
+                    "base_url": "https://api.anthropic.com",
+                    "protocol": "anthropic_messages",
+                    "default_model": "claude-sonnet-4-20250514",
+                    "api_key": "",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 1,
+                    "models": ["claude-sonnet-4-20250514"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                },
+                {
+                    "id": "openai-responses",
+                    "label": "OpenAI Responses",
+                    "base_url": "https://api.openai.com/v1",
+                    "protocol": "open_ai_responses",
+                    "default_model": "gpt-4.1",
+                    "api_key": "",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 2,
+                    "models": ["gpt-4.1"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                },
+                {
+                    "id": "gemini-pro",
+                    "label": "Gemini 2.5 Pro",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "protocol": "gemini_generate",
+                    "default_model": "gemini-2.5-pro",
+                    "api_key": "",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 3,
+                    "models": ["gemini-2.5-pro"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_vec_pretty(&legacy_json).unwrap()).expect("write json");
+
+        let store = HarnessConfigStore::open(cfg_path.clone(), None).expect("open store");
+        let snap = store.snapshot();
+        assert!(snap.providers.is_empty());
+        assert_eq!(snap.gateway.active_provider_id, None);
+
+        // Confirm cleaned config was persisted to disk.
+        let reloaded = HarnessConfig::load_from_path(&cfg_path).expect("reload");
+        assert!(reloaded.providers.is_empty());
+        assert_eq!(reloaded.gateway.active_provider_id, None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preserves_legacy_default_provider_when_api_key_is_configured() {
+        let dir = std::env::temp_dir().join(format!("riffwave-harness-keep-{}", Uuid::new_v4()));
+        let cfg_path = dir.join("config.json");
+        fs::create_dir_all(&dir).expect("create dir");
+
+        let mixed_json = serde_json::json!({
+            "schema_version": 1,
+            "gateway": {
+                "host": "127.0.0.1",
+                "port": 17425,
+                "local_api_key": "riffwave-local",
+                "require_local_auth": false,
+                "active_provider_id": "anthropic-primary"
+            },
+            "providers": [
+                {
+                    "id": "anthropic-primary",
+                    "label": "Anthropic Primary",
+                    "base_url": "https://api.anthropic.com",
+                    "protocol": "anthropic_messages",
+                    "default_model": "claude-sonnet-4-20250514",
+                    "api_key": "sk-ant-real-key",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 1,
+                    "models": ["claude-sonnet-4-20250514"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                },
+                {
+                    "id": "openai-responses",
+                    "label": "OpenAI Responses",
+                    "base_url": "https://api.openai.com/v1",
+                    "protocol": "open_ai_responses",
+                    "default_model": "gpt-4.1",
+                    "api_key": "",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 2,
+                    "models": ["gpt-4.1"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                },
+                {
+                    "id": "gemini-pro",
+                    "label": "Gemini 2.5 Pro",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "protocol": "gemini_generate",
+                    "default_model": "gemini-2.5-pro",
+                    "api_key": "",
+                    "extra_api_keys": [],
+                    "enabled": true,
+                    "priority": 3,
+                    "models": ["gemini-2.5-pro"],
+                    "extra_headers": {},
+                    "timeout_secs": 120
+                }
+            ]
+        });
+        fs::write(&cfg_path, serde_json::to_vec_pretty(&mixed_json).unwrap()).expect("write json");
+
+        let store = HarnessConfigStore::open(cfg_path, None).expect("open store");
+        let snap = store.snapshot();
+        assert_eq!(snap.providers.len(), 1);
+        assert_eq!(snap.providers[0].id, "anthropic-primary");
+        assert_eq!(snap.gateway.active_provider_id.as_deref(), Some("anthropic-primary"));
 
         let _ = fs::remove_dir_all(&dir);
     }

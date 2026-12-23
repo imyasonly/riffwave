@@ -1,11 +1,11 @@
 import {
   Code2,
-  GitBranch,
-  History,
+  MessageSquare,
   Rocket,
-  SlidersHorizontal,
+  Settings,
   TerminalSquare,
 } from "lucide-react";
+import { Tooltip } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import type { WorkspaceId } from "@/types/riffwave";
 
@@ -14,114 +14,138 @@ interface NavItem {
   label: string;
   shortLabel: string;
   shortcut: string;
-  icon: typeof SlidersHorizontal;
+  icon: typeof MessageSquare;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "ai", label: "AI 对话与 Harness", shortLabel: "AI Studio", shortcut: "Alt+1", icon: SlidersHorizontal },
-  { id: "code", label: "代码与大文件审阅", shortLabel: "Code", shortcut: "Alt+2", icon: Code2 },
-  { id: "git", label: "Rebased 级专业 Git", shortLabel: "Git Pro", shortcut: "Alt+3", icon: GitBranch },
-  { id: "api", label: "专业接口调试器", shortLabel: "API Lab", shortcut: "Alt+4", icon: TerminalSquare },
-  { id: "ops", label: "服务器发布与监控", shortLabel: "Deploy", shortcut: "Alt+5", icon: Rocket },
+  { id: "ai", label: "AI Studio · 多会话与路由", shortLabel: "AI", shortcut: "Alt+1", icon: MessageSquare },
+  { id: "code", label: "Code & Git · 文件、Diff 与版本管理", shortLabel: "Code", shortcut: "Alt+2", icon: Code2 },
+  { id: "api", label: "API Lab · 原生接口调试", shortLabel: "API", shortcut: "Alt+3", icon: TerminalSquare },
+  { id: "ops", label: "Deploy & Ops · 发布监控", shortLabel: "Ops", shortcut: "Alt+4", icon: Rocket },
 ];
 
 export function IconRail() {
-  const { activeTab, setActiveTab, gitStatus, activeDiagnostic, setCheckpointDrawerOpen, checkpoints } =
-    useWorkbench();
+  const {
+    activeTab,
+    setActiveTab,
+    launchpadOpen,
+    gitStatus,
+    activeDiagnostic,
+    openSettings,
+    settingsOpen,
+  } = useWorkbench();
+
+  const activeIndex = launchpadOpen
+    ? -1
+    : NAV_ITEMS.findIndex(
+        (item) => activeTab === item.id || (item.id === "code" && activeTab === "git")
+      );
+
+  const ITEM_HEIGHT = 48;
+  const ITEM_GAP = 4;
 
   return (
     <aside
-      className="w-[66px] shrink-0 flex flex-col items-center justify-between py-2.5 border-r select-none"
+      className="w-[56px] shrink-0 flex flex-col items-center justify-between py-2.5 border-r select-none"
       style={{
         backgroundColor: "var(--bg-rail)",
         borderColor: "var(--border-subtle)",
       }}
-      aria-label="工作区导航"
+      aria-label="主模块导航"
     >
-      <nav className="flex flex-col items-center gap-1.5 w-full px-1">
+      <nav className="relative flex flex-col items-center gap-1 w-full px-1.5">
+        {/* Single sliding spring indicator */}
+        <span
+          aria-hidden="true"
+          className="rw-rail-indicator"
+          style={{
+            height: `${ITEM_HEIGHT}px`,
+            transform: `translateY(${Math.max(0, activeIndex) * (ITEM_HEIGHT + ITEM_GAP)}px)`,
+            opacity: activeIndex >= 0 ? 1 : 0,
+          }}
+        />
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const isActive = activeTab === item.id;
+          const isActive =
+            !launchpadOpen &&
+            (activeTab === item.id || (item.id === "code" && activeTab === "git"));
           const badgeCount =
-            item.id === "git"
+            item.id === "code"
               ? gitStatus?.files.length ?? 0
               : item.id === "ai" && activeDiagnostic
                 ? 1
                 : 0;
-          const hasConflict = item.id === "git" && (gitStatus?.conflictCount ?? 0) > 0;
+          const hasConflict = item.id === "code" && (gitStatus?.conflictCount ?? 0) > 0;
 
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              title={`${item.label} (${item.shortcut})`}
-              aria-label={item.label}
-              aria-current={isActive ? "page" : undefined}
-              className="relative w-full py-2 px-1 rounded-[8px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer group"
-              style={
-                isActive
-                  ? {
-                      backgroundColor: "var(--accent-orange-soft)",
-                      color: "var(--accent-orange)",
-                    }
-                  : { color: "var(--text-muted)" }
-              }
-            >
-              {/* Crisp Warm Rust-Orange Active Edge Indicator */}
-              {isActive && (
-                <span
-                  className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full"
-                  style={{ backgroundColor: "var(--accent-orange)" }}
-                />
-              )}
-
-              <div className="relative">
-                <Icon
-                  className={`w-[18px] h-[18px] transition-colors ${
-                    isActive ? "text-[var(--accent-orange)]" : "group-hover:text-[var(--text-primary)]"
-                  }`}
-                />
-                {badgeCount > 0 && (
-                  <span
-                    className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full flex items-center justify-center text-[9.5px] font-bold font-mono-code leading-none"
-                    style={{
-                      backgroundColor:
-                        hasConflict || item.id === "ai" ? "var(--accent-orange)" : "var(--accent-cyan)",
-                      color: "#090d14",
-                    }}
-                  >
-                    {badgeCount > 99 ? "99" : badgeCount}
-                  </span>
-                )}
-              </div>
-
-              <span
-                className={`text-[10px] leading-tight tracking-tight truncate max-w-full ${
-                  isActive
-                    ? "font-semibold text-[var(--text-primary)]"
-                    : "font-medium group-hover:text-[var(--text-secondary)]"
-                }`}
+            <Tooltip key={item.id} label={item.label} shortcut={item.shortcut} side="right" className="w-full">
+              <button
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-label={item.label}
+                aria-current={isActive ? "page" : undefined}
+                className="relative z-10 w-full h-[48px] rounded-[var(--radius-sm)] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                style={{
+                  color: isActive ? "var(--text-primary)" : "var(--text-muted)",
+                }}
               >
-                {item.shortLabel}
-              </span>
-            </button>
+                <div className="relative">
+                  <Icon
+                    className="w-[17px] h-[17px] transition-colors"
+                    style={{ color: isActive ? "var(--accent-primary)" : "currentColor" }}
+                  />
+                  {badgeCount > 0 && (
+                    <span
+                      className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-1 rounded-full flex items-center justify-center text-micro font-semibold font-mono-code leading-none"
+                      style={{
+                        backgroundColor:
+                          hasConflict || item.id === "ai" ? "var(--accent-primary)" : "var(--bg-active)",
+                        color:
+                          hasConflict || item.id === "ai" ? "var(--accent-fg)" : "var(--text-primary)",
+                      }}
+                    >
+                      {badgeCount > 99 ? "99" : badgeCount}
+                    </span>
+                  )}
+                </div>
+                <span
+                  className="text-micro leading-none tracking-tight"
+                  style={{ fontWeight: isActive ? 600 : 500 }}
+                >
+                  {item.shortLabel}
+                </span>
+              </button>
+            </Tooltip>
           );
         })}
       </nav>
 
-      {/* Bottom Quick Utility: Time Machine */}
-      <div className="flex flex-col items-center gap-1.5 w-full px-1">
-        <button
-          type="button"
-          onClick={() => setCheckpointDrawerOpen(true)}
-          className="w-full py-2 px-1 rounded-[8px] flex flex-col items-center justify-center gap-1 text-[var(--text-muted)] hover:text-[var(--accent-teal)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-          title={`Shadow Checkpoints 时光机（${checkpoints.length} 个快照）`}
-          aria-label="打开安全存档时光机"
-        >
-          <History className="w-[17px] h-[17px]" />
-          <span className="text-[9.5px] font-medium">时光机</span>
-        </button>
+      {/* Bottom Utility: Settings (Launchpad lives in TopHeader brand button to avoid duplication) */}
+      <div className="flex flex-col items-center gap-1 w-full px-1.5">
+        <Tooltip label="设置中心 · 主题、字体、自动保存与快捷键" shortcut="Ctrl+," side="right" className="w-full">
+          <button
+            type="button"
+            onClick={() => openSettings("appearance")}
+            aria-label="打开设置中心"
+            className="w-full h-[46px] rounded-[var(--radius-sm)] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer border"
+            style={
+              settingsOpen
+                ? {
+                    backgroundColor: "var(--bg-selected)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--accent-primary)",
+                  }
+                : {
+                    backgroundColor: "transparent",
+                    borderColor: "transparent",
+                    color: "var(--text-muted)",
+                  }
+            }
+          >
+            <Settings className="w-[16px] h-[16px]" />
+            <span className="text-micro font-medium leading-none">设置</span>
+          </button>
+        </Tooltip>
       </div>
     </aside>
   );

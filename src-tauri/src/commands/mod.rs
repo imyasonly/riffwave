@@ -4,3 +4,6 @@ pub mod git;
 pub mod harness;
 pub mod http;
 pub mod ops;
+pub mod shell_assoc;
+pub mod terminal;
+pub mod window;

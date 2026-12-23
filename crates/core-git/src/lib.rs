@@ -11,10 +11,13 @@ pub mod conflict;
 pub mod diff;
 pub mod error;
 pub mod graph;
+pub mod history;
+pub mod ops;
 pub mod rebase;
 pub mod runner;
 pub mod status;
 pub mod workflow;
+pub mod worktree;
 
 pub use changelist::{Changelist, CHANGELISTS_FILE_NAME, DEFAULT_CHANGELIST_ID};
 pub use checkpoint::{
@@ -30,10 +33,16 @@ pub use graph::{
     CommitGraph, CommitGraphQuery, CommitNode, CommitRef, CommitRefKind, GraphEdge,
     GraphIncomingEdge, GraphPassingLane,
 };
+pub use history::{BlameLine, CommitFileChange, FileHistoryEntry, ReflogEntry, TagInfo};
+pub use ops::{init_repository, PatchApplyResult, RepoConfigSnapshot};
 pub use rebase::{RebaseAction, RebaseOutcome, RebaseOutcomeStatus, RebaseTodoItem};
-pub use runner::{CommandOutput, GitRepo};
+pub use runner::{set_git_command_observer, CommandOutput, GitCommandLogEntry, GitRepo};
 pub use status::{BranchInfo, FileChangeKind, FileStatusEntry, RepoOperationState, RepoStatus};
-pub use workflow::{CommitSummary, MergeOutcome, MergeOutcomeStatus, RemoteInfo, StashEntry};
+pub use workflow::{
+    CommitSummary, MergeOutcome, MergeOutcomeStatus, OperationOutcome, OperationOutcomeStatus,
+    RemoteInfo, ResetMode, StashEntry,
+};
+pub use worktree::WorktreeEntry;
 
 /// Convenience entry point for discovering a Git repository from any path inside it.
 pub fn discover_repo(path: impl AsRef<std::path::Path>) -> Result<GitRepo> {

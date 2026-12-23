@@ -1,13 +1,16 @@
 import { useState } from "react";
-import { FileDiff, History, Plus, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { FileDiff, History, Plus, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { ShadowCheckpointDto } from "@/types/riffwave";
 
 export function CheckpointDrawer() {
   const {
     workspacePath,
+    hasWorkspace,
     checkpoints,
+    refreshCheckpoints,
     checkpointDrawerOpen,
     setCheckpointDrawerOpen,
     createQuickCheckpoint,
@@ -20,6 +23,11 @@ export function CheckpointDrawer() {
   const [selected, setSelected] = useState<ShadowCheckpointDto | null>(null);
   const [diffText, setDiffText] = useState<string | null>(null);
   const [restoringRef, setRestoringRef] = useState<string | null>(null);
+  const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
+  const [deletingRef, setDeletingRef] = useState<string | null>(null);
+  const [confirmDeleteRef, setConfirmDeleteRef] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   if (!checkpointDrawerOpen) return null;
 
@@ -45,19 +53,60 @@ export function CheckpointDrawer() {
 
   const handleRestore = async (chk: ShadowCheckpointDto) => {
     setRestoringRef(chk.refName);
+    setConfirmRestoreRef(null);
     try {
       const msg = await riffwaveApi.gitRestoreCheckpoint(workspacePath, chk.refName);
       await refreshGitStatus();
-      notify("success", "时光机已无损恢复", msg);
+      notify("success", "已恢复至安全存档", msg);
     } catch (err) {
-      notify("error", "恢复存档失败", String(err));
+      notify("error", "恢复存档失败", err instanceof Error ? err.message : String(err));
     } finally {
       setRestoringRef(null);
     }
   };
 
+  const handleDelete = async (chk: ShadowCheckpointDto) => {
+    setDeletingRef(chk.refName);
+    setConfirmDeleteRef(null);
+    try {
+      await riffwaveApi.gitDeleteCheckpoint(workspacePath, chk.refName);
+      if (selected?.refName === chk.refName) {
+        setSelected(null);
+        setDiffText(null);
+      }
+      await refreshCheckpoints();
+      notify("warn", "已删除安全快照", chk.label);
+    } catch (err) {
+      notify("error", "删除快照失败", err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingRef(null);
+    }
+  };
+
+  const handleClearAll = async () => {
+    setClearingAll(true);
+    setConfirmClearAll(false);
+    try {
+      const count = await riffwaveApi.gitClearCheckpoints(workspacePath);
+      setSelected(null);
+      setDiffText(null);
+      await refreshCheckpoints();
+      notify("warn", `已清空全部 ${count} 个安全快照`);
+    } catch (err) {
+      notify("error", "清空快照失败", err instanceof Error ? err.message : String(err));
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]">
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      style={{ backgroundColor: "var(--backdrop-color)", backdropFilter: "blur(3px)" }}
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) setCheckpointDrawerOpen(false);
+      }}
+    >
       <div
         className="w-[460px] max-w-[92vw] h-full flex flex-col border-l rw-drawer-enter"
         style={{
@@ -68,55 +117,87 @@ export function CheckpointDrawer() {
         role="dialog"
         aria-label="Shadow Checkpoints 时光机"
       >
-        {/* Header */}
         <div
           className="h-12 px-4 flex items-center justify-between border-b shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center gap-2">
-            <History className="w-4 h-4 text-[var(--accent-teal)]" />
-            <h2 className="text-[13.5px] font-semibold">Shadow Checkpoints 时光机</h2>
+            <History className="w-4 h-4 text-[var(--status-ok)]" />
+            <h2 className="text-body-sm font-semibold m-0">Shadow Checkpoints 时光机</h2>
             <span
               className="rw-badge font-mono-code"
-              style={{ backgroundColor: "var(--accent-teal-soft)", color: "var(--accent-teal)" }}
+              style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
             >
               refs/riffwave/*
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setCheckpointDrawerOpen(false)}
-            className="rw-btn rw-btn-ghost p-1"
-            aria-label="关闭时光机抽屉"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {checkpoints.length > 0 && (
+              confirmClearAll ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={clearingAll}
+                    onClick={() => void handleClearAll()}
+                    className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
+                  >
+                    {clearingAll ? "清空中..." : "确认清空"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(false)}
+                    className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(true)}
+                  className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption hover:text-[var(--status-err)]"
+                  title="清空全部安全快照"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>清空</span>
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => setCheckpointDrawerOpen(false)}
+              className="rw-btn rw-btn-ghost p-1"
+              aria-label="关闭时光机抽屉"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Create New Snapshot */}
         <div
           className="p-3.5 border-b space-y-2 shrink-0"
           style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}
         >
-          <p className="text-[11.5px] text-[var(--text-muted)]">
-            通过独立临时索引捕获整个工作区快照，绝不污染 Git HEAD、提交历史或暂存区。
+          <p className="text-footnote text-[var(--text-muted)] m-0">
+            通过独立临时索引捕获整个工作区快照，不修改 Git HEAD、提交历史或暂存区。
           </p>
           <div className="flex gap-2">
             <input
               type="text"
               value={label}
+              disabled={!hasWorkspace}
               onChange={(e) => setLabel(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void handleCreate();
+                if (e.key === "Enter" && !isImeComposing(e) && hasWorkspace) void handleCreate();
               }}
-              placeholder="输入存档说明（如：AI 重构路由前）..."
+              placeholder={hasWorkspace ? "输入存档备注（如：AI 重构前）..." : "请先打开本地项目后再创建存档"}
               className="rw-input flex-1"
             />
             <button
               type="button"
-              onClick={handleCreate}
-              disabled={creating}
-              className="rw-btn rw-btn-teal"
+              onClick={() => void handleCreate()}
+              disabled={creating || !hasWorkspace}
+              className="rw-btn rw-btn-primary"
             >
               <Plus className="w-3.5 h-3.5" />
               {creating ? "创建中..." : "立即存档"}
@@ -124,75 +205,125 @@ export function CheckpointDrawer() {
           </div>
         </div>
 
-        {/* Snapshot List */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+        <div className="flex-1 overflow-y-auto rw-scroll p-3.5 space-y-2.5">
           {checkpoints.length === 0 ? (
-            <div className="text-center py-10 text-[var(--text-muted)] text-[12px]">
-              暂无安全存档，点击上方「立即存档」创建首个工作区快照。
+            <div className="text-center py-12 space-y-1.5 text-[var(--text-muted)] text-body-sm">
+              <div className="font-medium text-[var(--text-secondary)]">暂无安全存档</div>
+              <div>
+                {hasWorkspace
+                  ? "点击上方「立即存档」创建首个工作区快照（需 Tauri 桌面端连接本地 Git 仓库）。"
+                  : "请先打开一个本地 Git 项目工作区。"}
+              </div>
             </div>
           ) : (
             checkpoints.map((chk) => {
               const isSelected = selected?.refName === chk.refName;
+              const confirming = confirmRestoreRef === chk.refName;
               return (
                 <div
                   key={chk.refName}
-                  className="rounded-lg border p-3 transition-colors"
+                  className="rounded-[var(--radius-md)] border p-3 transition-colors"
                   style={{
-                    backgroundColor: isSelected ? "var(--bg-elevated)" : "var(--bg-inset)",
-                    borderColor: isSelected ? "var(--accent-teal)" : "var(--border-subtle)",
+                    backgroundColor: isSelected ? "var(--bg-selected)" : "var(--bg-elevated)",
+                    borderColor: isSelected ? "var(--status-ok)" : "var(--border-subtle)",
                   }}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-teal)] shrink-0" />
-                        <span className="font-medium text-[12.5px] text-[var(--text-primary)] truncate">
-                          {chk.label}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 text-[11px] font-mono-code text-[var(--text-muted)]">
-                        <span>{chk.branch}</span>
-                        <span>·</span>
-                        <span>{chk.relativeTime}</span>
-                        <span>·</span>
-                        <span>tree {chk.treeOid.slice(0, 7)}</span>
-                      </div>
-                    </div>
+                  <div className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
+                    <span className="font-medium text-body-sm text-[var(--text-primary)] truncate">
+                      {chk.label}
+                    </span>
                   </div>
-                  <p className="mt-1.5 text-[11.5px] text-[var(--text-secondary)]">{chk.summary}</p>
-                  <div className="mt-2.5 flex items-center gap-2">
+                  <div className="mt-1 flex items-center gap-2 text-caption font-mono-code text-[var(--text-muted)]">
+                    <span>{chk.branch}</span>
+                    <span>·</span>
+                    <span>{chk.relativeTime}</span>
+                    <span>·</span>
+                    <span>tree {chk.treeOid.slice(0, 7)}</span>
+                  </div>
+                  <p className="mt-1.5 mb-0 text-footnote text-[var(--text-secondary)]">{chk.summary}</p>
+                  <div className="mt-2.5 flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       onClick={() => void handleInspectDiff(chk)}
-                      className="rw-btn text-[11px] py-1 px-2"
+                      className="rw-btn text-footnote py-1 px-2"
                     >
                       <FileDiff className="w-3 h-3" />
-                      比对工作区差异
+                      比对差异
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRestore(chk)}
-                      disabled={restoringRef === chk.refName}
-                      className="rw-btn rw-btn-teal text-[11px] py-1 px-2"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      {restoringRef === chk.refName ? "恢复中..." : "一键无损恢复"}
-                    </button>
+                    {confirming ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleRestore(chk)}
+                          disabled={restoringRef === chk.refName}
+                          className="rw-btn rw-btn-danger text-footnote py-1 px-2.5"
+                        >
+                          确认覆盖工作区
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRestoreRef(null)}
+                          className="rw-btn rw-btn-ghost text-footnote py-1 px-2"
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestoreRef(chk.refName)}
+                        disabled={restoringRef === chk.refName}
+                        className="rw-btn rw-btn-teal text-footnote py-1 px-2"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        {restoringRef === chk.refName ? "恢复中..." : "无损恢复"}
+                      </button>
+                    )}
+
+                    {confirmDeleteRef === chk.refName ? (
+                      <div className="flex items-center gap-1 ml-auto">
+                        <button
+                          type="button"
+                          disabled={deletingRef === chk.refName}
+                          onClick={() => void handleDelete(chk)}
+                          className="rw-btn rw-btn-danger text-caption py-0.5 px-2"
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRef(null)}
+                          className="rw-btn rw-btn-ghost text-caption py-0.5 px-1.5"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={deletingRef === chk.refName}
+                        onClick={() => setConfirmDeleteRef(chk.refName)}
+                        className="rw-btn rw-btn-ghost p-1 ml-auto hover:text-[var(--status-err)]"
+                        title="删除此安全快照"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })
           )}
 
-          {/* Diff Inspector Box */}
           {selected && diffText !== null && (
             <div
-              className="rounded-lg border overflow-hidden mt-3"
-              style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-canvas)" }}
+              className="rounded-[var(--radius-md)] border overflow-hidden mt-3"
+              style={{ borderColor: "var(--border-default)", backgroundColor: "var(--code-bg)" }}
             >
               <div
-                className="px-3 py-1.5 border-b flex items-center justify-between text-[11px]"
-                style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+                className="px-3 py-1.5 border-b flex items-center justify-between text-footnote"
+                style={{ borderColor: "var(--code-border)", backgroundColor: "var(--code-header-bg)" }}
               >
                 <span className="font-mono-code text-[var(--text-secondary)] truncate">
                   Diff vs {selected.label}
@@ -208,7 +339,7 @@ export function CheckpointDrawer() {
                   关闭
                 </button>
               </div>
-              <pre className="p-2.5 text-[11px] font-mono-code overflow-x-auto max-h-[220px] leading-relaxed">
+              <pre className="p-2.5 text-footnote font-mono-code overflow-x-auto max-h-[220px] leading-relaxed m-0">
                 {diffText.split("\n").map((line, i) => {
                   const color = line.startsWith("+")
                     ? "text-[var(--status-ok)]"

@@ -1,9 +1,14 @@
 //! Word- and character-level structured diff engine powered by `similar`.
 
 use std::borrow::Cow;
+use std::path::Path;
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use similar::{ChangeTag, DiffOp, TextDiff};
+
+use crate::error::{CodeError, Result};
+use crate::path::{resolve_safe_write_path, resolve_workspace_root, to_relative_slash_path};
 
 /// Granularity of inline change spans within modified lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -26,6 +31,8 @@ pub struct DiffOptions {
     pub granularity: DiffGranularity,
     /// Normalize `\r\n` to `\n` before diffing so CRLF/LF mismatches don't produce noisy full-file diffs.
     pub ignore_line_endings: bool,
+    /// Ignore whitespace differences when comparing lines.
+    pub ignore_whitespace: bool,
 }
 
 impl Default for DiffOptions {
@@ -34,6 +41,7 @@ impl Default for DiffOptions {
             context_lines: 3,
             granularity: DiffGranularity::Word,
             ignore_line_endings: true,
+            ignore_whitespace: false,
         }
     }
 }
@@ -125,6 +133,10 @@ pub fn compute_text_diff_with_options(
         Cow::Borrowed(new)
     };
 
+    if options.ignore_whitespace {
+        return compute_diff_ignoring_whitespace(old_norm.as_ref(), new_norm.as_ref(), options);
+    }
+
     let diff = TextDiff::from_lines(old_norm.as_ref(), new_norm.as_ref());
 
     let mut added_lines = 0usize;
@@ -187,6 +199,157 @@ pub fn compute_text_diff_with_options(
         unchanged_lines,
         is_identical,
     }
+}
+
+fn compute_diff_ignoring_whitespace(old: &str, new: &str, options: &DiffOptions) -> TextDiffResult {
+    let old_orig: Vec<&str> = old.lines().collect();
+    let new_orig: Vec<&str> = new.lines().collect();
+    let old_keys = old_orig
+        .iter()
+        .map(|l| strip_ws_key(l))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let new_keys = new_orig
+        .iter()
+        .map(|l| strip_ws_key(l))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let diff = TextDiff::from_lines(&old_keys, &new_keys);
+    let mut added_lines = 0usize;
+    let mut removed_lines = 0usize;
+    let mut unchanged_lines = 0usize;
+
+    for op in diff.ops() {
+        match *op {
+            DiffOp::Equal { len, .. } => unchanged_lines += len,
+            DiffOp::Delete { old_len, .. } => removed_lines += old_len,
+            DiffOp::Insert { new_len, .. } => added_lines += new_len,
+            DiffOp::Replace {
+                old_len, new_len, ..
+            } => {
+                removed_lines += old_len;
+                added_lines += new_len;
+            }
+        }
+    }
+
+    let groups = diff.grouped_ops(options.context_lines);
+    let mut hunks = Vec::with_capacity(groups.len());
+
+    for group in groups {
+        if group.is_empty() {
+            continue;
+        }
+        let (old_start_0, old_end_0, new_start_0, new_end_0) = group_bounds(&group);
+        let old_lines = old_end_0 - old_start_0;
+        let new_lines = new_end_0 - new_start_0;
+        let old_start = if old_lines == 0 { 0 } else { old_start_0 + 1 };
+        let new_start = if new_lines == 0 { 0 } else { new_start_0 + 1 };
+        let header = format!("@@ -{old_start},{old_lines} +{new_start},{new_lines} @@");
+
+        let mut lines = Vec::new();
+        for op in &group {
+            for change in diff.iter_changes(op) {
+                let kind = match change.tag() {
+                    ChangeTag::Equal => DiffLineKind::Context,
+                    ChangeTag::Delete => DiffLineKind::Removed,
+                    ChangeTag::Insert => DiffLineKind::Added,
+                };
+                let text = match change.tag() {
+                    ChangeTag::Delete | ChangeTag::Equal => change
+                        .old_index()
+                        .and_then(|i| old_orig.get(i).copied())
+                        .unwrap_or(""),
+                    ChangeTag::Insert => change
+                        .new_index()
+                        .and_then(|i| new_orig.get(i).copied())
+                        .unwrap_or(""),
+                };
+                lines.push(make_plain_line(
+                    kind,
+                    change.old_index().map(|i| i + 1),
+                    change.new_index().map(|i| i + 1),
+                    text,
+                    false,
+                ));
+            }
+        }
+
+        hunks.push(DiffHunk {
+            header,
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+            lines,
+        });
+    }
+
+    let is_identical = added_lines == 0 && removed_lines == 0;
+    TextDiffResult {
+        hunks,
+        added_lines,
+        removed_lines,
+        unchanged_lines,
+        is_identical,
+    }
+}
+
+fn strip_ws_key(line: &str) -> String {
+    line.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Reads the `HEAD` revision content of `relative_path` inside `workspace_root` using safe
+/// `git show -- HEAD:<rel>`. Returns an honest error if untracked, missing, or not a git repo.
+pub fn git_file_head(workspace_root: &Path, relative_path: &Path) -> Result<String> {
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let safe_path = resolve_safe_write_path(&canon_root, relative_path)?;
+    let rel_slash = to_relative_slash_path(&canon_root, &safe_path);
+
+    if rel_slash.is_empty() {
+        return Err(CodeError::InvalidPath {
+            path: relative_path.display().to_string(),
+            reason: "relative file path must not be empty".to_string(),
+        });
+    }
+    if rel_slash.contains('\0') || rel_slash.contains('\n') || rel_slash.contains('\r') {
+        return Err(CodeError::InvalidPath {
+            path: rel_slash,
+            reason: "path must not contain control characters".to_string(),
+        });
+    }
+
+    let spec = format!("HEAD:{rel_slash}");
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(crate::path::strip_windows_verbatim_prefix(&canon_root))
+        .arg("show")
+        .arg(&spec)
+        .arg("--");
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = cmd.output().map_err(|err| CodeError::GitError {
+        message: format!("failed to run git: {err}"),
+    })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let message = if stderr.is_empty() {
+            format!("file '{rel_slash}' is not available in HEAD")
+        } else {
+            stderr
+        };
+        return Err(CodeError::GitError { message });
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Converts a unified [`TextDiffResult`] into side-by-side paired hunks for split diff viewers.
