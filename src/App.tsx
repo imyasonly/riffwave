@@ -81,8 +81,13 @@ function EmptyWorkspaceGate({ moduleName }: { moduleName: string }) {
 }
 
 function WorkbenchShell() {
-  const { activeTab, launchpadOpen, hasWorkspace, hasStandaloneFiles } = useWorkbench();
+  const { activeTab, launchpadOpen, hasWorkspace, workspacePath, hasStandaloneFiles } = useWorkbench();
   const canRenderCode = hasWorkspace || hasStandaloneFiles;
+  const [apiMounted, setApiMounted] = useState(false);
+  useEffect(() => {
+    if (!hasWorkspace) setApiMounted(false);
+    else if (!launchpadOpen && activeTab === "api") setApiMounted(true);
+  }, [activeTab, hasWorkspace, launchpadOpen]);
   const [codeMounted, setCodeMounted] = useState(false);
   const [aiMounted, setAiMounted] = useState(() => activeTab === "ai" && !launchpadOpen);
 
@@ -122,12 +127,17 @@ function WorkbenchShell() {
                 <CodeDiffWorkspace />
               </div>
             )}
+            {apiMounted && hasWorkspace && (
+              <div className={activeTab === "api" && !launchpadOpen ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                <ApiLabWorkspace key={workspacePath} />
+              </div>
+            )}
             {launchpadOpen ? (
               <WorkspaceLaunchpad />
             ) : (
               <>
                 {isCodeOrGit && !canRenderCode && <EmptyWorkspaceGate moduleName="Code & Git" />}
-                {activeTab === "api" && (hasWorkspace ? <ApiLabWorkspace /> : <EmptyWorkspaceGate moduleName="API Lab" />)}
+                {activeTab === "api" && !hasWorkspace && <EmptyWorkspaceGate moduleName="API Lab" />}
                 {activeTab === "ops" && <DeployOpsWorkspace />}
               </>
             )}

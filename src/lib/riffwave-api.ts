@@ -2549,11 +2549,14 @@ export const riffwaveApi = {
   /* ==================== API Lab (100% Real Persistence & Real Browser fetch) ==================== */
   async httpLoadCollections(workspacePath: string): Promise<HttpCollectionsBundle> {
     lastHttpWorkspaceKey = workspacePath;
-    return callBackend("http_load_collections", { workspacePath }, () => ({
+    const bundle = await callBackend<HttpCollectionsBundle>("http_load_collections", { workspacePath }, () => ({
       requests: loadLocalHttpRequests(workspacePath),
       environments: loadLocalHttpEnvs(workspacePath),
       history: loadLocalHttpHistory(workspacePath),
     }));
+    // 桌面端的本地环境修改优先于仓库中共享的默认配置。
+    const local=readJson<EnvironmentProfile[]>(httpEnvsKey(workspacePath), []);
+    return local.length ? {...bundle,environments:local} : bundle;
   },
 
   async httpSaveRequest(workspacePath: string, spec: HttpRequestSpec): Promise<HttpRequestSpec> {
@@ -2607,32 +2610,13 @@ export const riffwaveApi = {
       .filter((e) => e.name.length > 0);
     const next: EnvironmentProfile[] = cleaned.length > 0 ? cleaned : [{ name: "dev", variables: {} }];
 
-    if (isTauriRuntime()) {
-      try {
-        return await invoke<EnvironmentProfile[]>("http_save_environments", {
-          workspacePath,
-          environments: next,
-        });
-      } catch {
-        writeJson(httpEnvsKey(workspacePath), next);
-        return next;
-      }
-    }
-    writeJson(httpEnvsKey(workspacePath), next);
+    localStorage.setItem(httpEnvsKey(workspacePath),JSON.stringify(next));
     return next;
   },
 
   async httpClearHistory(workspacePath: string): Promise<void> {
     lastHttpWorkspaceKey = workspacePath;
-    if (isTauriRuntime()) {
-      try {
-        await invoke<void>("http_clear_history", { workspacePath });
-        return;
-      } catch {
-        writeJson(httpHistoryKey(workspacePath), []);
-        return;
-      }
-    }
+    if (isTauriRuntime()) return invoke<void>("http_clear_history", { workspacePath });
     writeJson(httpHistoryKey(workspacePath), []);
   },
 
@@ -2644,12 +2628,12 @@ export const riffwaveApi = {
     if (workspacePath !== undefined) {
       lastHttpWorkspaceKey = workspacePath;
     }
-    return callBackend("http_execute_request", { spec, env }, () =>
+    return callBackend("http_execute_request", { spec, env, workspacePath: workspacePath ?? lastHttpWorkspaceKey }, () =>
       executeBrowserHttpRequest(spec, env, workspacePath ?? lastHttpWorkspaceKey)
     );
   },
 
-  async httpDiscoverRoutes(workspacePath: string): Promise<DiscoveredRoute[]> {
+  async httpDiscoverRoutes(workspacePath: string): Promise<DiscoveredRoute[] | { routes:DiscoveredRoute[]; stats:import("@/types/riffwave").ScanStats }> {
     if (!workspacePath.trim()) return [];
     return callBackend("http_discover_routes", { workspacePath }, () => []);
   },

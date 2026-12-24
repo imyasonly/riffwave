@@ -321,6 +321,13 @@ pub enum RouteFramework {
     Astro,
     FastApi,
     Flask,
+    SpringMvc,
+    Gin,
+    NestJs,
+    AspNet,
+    Laravel,
+    Django,
+    OpenApi,
 }
 
 /// Auto-discovered backend HTTP endpoint ready for 1-click API Lab testing.
@@ -333,6 +340,14 @@ pub struct DiscoveredRoute {
     pub line_number: usize,
     #[serde(default)]
     pub handler_name: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub query_params: Vec<String>,
+    #[serde(default)]
+    pub body_kind: Option<String>,
 }
 
 impl DiscoveredRoute {
@@ -351,7 +366,7 @@ impl DiscoveredRoute {
         } else {
             format!("{trimmed_base}{normalized_path}")
         };
-        let name = match &self.handler_name {
+        let name = match self.summary.as_ref().or(self.handler_name.as_ref()) {
             Some(handler) if !handler.is_empty() => format!("{} {} ({})", self.method, normalized_path, handler),
             _ => format!("{} {}", self.method, normalized_path),
         };

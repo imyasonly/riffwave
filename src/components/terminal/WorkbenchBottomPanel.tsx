@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  History,
   ChevronDown,
   ChevronUp,
   Columns2,
@@ -29,6 +30,8 @@ import type {
 } from "@/types/riffwave";
 import { GitConsoleTab } from "./GitConsoleTab";
 import { OutputConsoleTab } from "./OutputConsoleTab";
+import { SessionTools } from "./SessionTools";
+import { snapshot, safeHistory, type readLayout } from "./terminalHistory";
 import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
 
 const KEY_PANEL_HEIGHT = "rw.bottomPanelHeight.v1";
@@ -109,10 +112,19 @@ export function WorkbenchBottomPanel() {
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [toolsOpen,setToolsOpen]=useState(false);
+  const [recent,setRecent]=useState<string[]>([]);
+  const remember=useCallback((raw:string)=>{
+    const command=safeHistory(raw);
+    if(command)setRecent(prev=>[command,...prev.filter(c=>c!==command)].slice(0,100));
+  },[]);
   const [spawning, setSpawning] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [matches, setMatches] = useState({ index: -1, count: 0 });
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const paneRefs = useRef<Map<string, TerminalPaneHandle>>(new Map());
@@ -123,6 +135,21 @@ export function WorkbenchBottomPanel() {
   activeGroupIdRef.current = activeGroupId;
   const workspaceRef = useRef(workspacePath);
   workspaceRef.current = workspacePath;
+
+  const saveLayout=useCallback((manual=false)=>{
+    const layout=snapshot(groupsRef.current);
+    if(!workspaceRef.current || !layout.length){
+      if(manual)notify("info","没有可保存的普通终端");
+      return false;
+    }
+    try{
+      localStorage.setItem("rw.layout.v1:"+workspaceRef.current,JSON.stringify(layout));
+      if(manual)notify("success","已保存终端布局");
+      return true;
+    }catch{if(manual)notify("warn","无法保存终端布局");return false;}
+  },[notify]);
+  const persistRef=useRef(saveLayout);
+  persistRef.current=saveLayout;
 
   // Load available shell profiles on mount
   useEffect(() => {
@@ -172,6 +199,9 @@ export function WorkbenchBottomPanel() {
   // Close all PTY sessions belonging to THIS window when switching/closing workspace or unloading
   useEffect(() => {
     const closeThisWindowTerminals = () => {
+      persistRef.current();
+      setRecent([]);
+      setToolsOpen(false);
       const currentGroups = groupsRef.current;
       if (isTauri) {
         for (const g of currentGroups) {
@@ -192,6 +222,7 @@ export function WorkbenchBottomPanel() {
     };
 
     const onBeforeUnload = () => {
+      persistRef.current();
       if (!isTauri) return;
       for (const g of groupsRef.current) {
         for (const p of g.panes) {
@@ -281,6 +312,7 @@ export function WorkbenchBottomPanel() {
       scriptCommand?: string;
       focusPanel?: boolean;
     }) => {
+      const owner=workspaceRef.current;
       const targetCwd = opts?.cwd || workspaceRef.current || undefined;
       setSpawning(true);
       try {
@@ -316,6 +348,11 @@ export function WorkbenchBottomPanel() {
           };
         }
 
+        if(owner!==workspaceRef.current) {
+          if(isTauri)void riffwaveApi.terminalKill(sess.id).catch(()=>{});
+          return;
+        }
+        if(opts?.initialCommand && !opts.scriptId)remember(opts.initialCommand);
         if (opts?.splitIntoGroupId) {
           setGroups((prev) =>
             prev.map((g) =>
@@ -345,14 +382,29 @@ export function WorkbenchBottomPanel() {
         if (opts?.focusPanel !== false) {
           openBottomPanel("terminal");
         }
+        return sess.id;
       } catch (err) {
         notify("error", "启动终端失败", err instanceof Error ? err.message : String(err));
       } finally {
         setSpawning(false);
       }
     },
-    [isTauri, notify, openBottomPanel]
+    [isTauri, notify, openBottomPanel, remember]
   );
+
+  const restoreLayout=async(layout:ReturnType<typeof readLayout>)=>{
+    setToolsOpen(false);
+    const owner=workspaceRef.current;
+    for(const group of layout) {
+      if(workspaceRef.current!==owner)break;
+      const first=await spawnSession({profileId:group.panes[0].profileId,cwd:group.panes[0].cwd,title:group.title});
+      if(!first||!group.panes[1]||workspaceRef.current!==owner)continue;
+      const groupId=`grp-${first}`;
+      const second=group.panes[1];
+      await spawnSession({profileId:second.profileId,cwd:second.cwd,splitIntoGroupId:groupId});
+      if(group.active===0)setGroups(prev=>prev.map(g=>g.groupId===groupId?{...g,activePaneId:first}:g));
+    }
+  };
 
   // Auto-spawn first default shell the first time user opens the Terminal tab
   useEffect(() => {
@@ -381,6 +433,7 @@ export function WorkbenchBottomPanel() {
         activePane.exited ||
         (detail.profileId && activePane.profileId !== detail.profileId);
 
+      if (!needNew) remember(command);
       if (needNew) {
         autoSpawnedRef.current = true;
         void spawnSession({
@@ -404,7 +457,7 @@ export function WorkbenchBottomPanel() {
 
     window.addEventListener("riffwave:run-in-terminal", onRun);
     return () => window.removeEventListener("riffwave:run-in-terminal", onRun);
-  }, [isTauri, openBottomPanel, spawnSession]);
+  }, [isTauri, openBottomPanel, spawnSession, remember]);
 
   // Listen to launch script lifecycle events from TopHeader RunConfigsWidget / CommandPalette
   useEffect(() => {
@@ -545,6 +598,31 @@ export function WorkbenchBottomPanel() {
   const activePane =
     activeGroup?.panes.find((p) => p.id === activeGroup.activePaneId) ?? activeGroup?.panes[0] ?? null;
 
+  const searchPaneId = bottomPanelOpen && bottomPanelTab === "terminal" && searchOpen ? activePane?.id : undefined;
+  const openSearch = () => {
+    setSearchOpen(true);
+    requestAnimationFrame(() => searchInputRef.current?.select());
+  };
+  const closeSearch = () => {
+    setSearchOpen(false);
+    if (activePane) paneRefs.current.get(activePane.id)?.focus();
+  };
+  const navigateMatch = (direction: "next" | "prev") => {
+    if (activePane) paneRefs.current.get(activePane.id)?.search(searchQuery, { caseSensitive, wholeWord }, direction);
+  };
+  useEffect(() => {
+    if (!searchPaneId) return;
+    const pane = paneRefs.current.get(searchPaneId);
+    setMatches({ index: -1, count: 0 });
+    const timer = window.setTimeout(() => {
+      pane?.search(searchQuery, { caseSensitive, wholeWord }, "start");
+    }, 80);
+    return () => {
+      window.clearTimeout(timer);
+      if (searchQuery) pane?.clearSearch();
+    };
+  }, [searchPaneId, searchQuery, caseSensitive, wholeWord]);
+
   const handleCloseGroup = (groupId: string) => {
     const grp = groups.find((g) => g.groupId === groupId);
     if (grp && isTauri) {
@@ -663,7 +741,7 @@ export function WorkbenchBottomPanel() {
     <section
       className={
         bottomPanelOpen
-          ? "shrink-0 border-t flex flex-col min-h-0 min-w-0 relative z-20"
+          ? "rw-terminal shrink-0 border-t flex flex-col min-h-0 min-w-0 relative z-20"
           : "hidden"
       }
       style={{
@@ -694,9 +772,17 @@ export function WorkbenchBottomPanel() {
         </div>
       )}
 
+      {toolsOpen&&bottomPanelOpen&&<SessionTools workspace={workspacePath} profiles={profiles} groups={groups} history={recent}
+        save={()=>saveLayout(true)} restore={layout=>void restoreLayout(layout)}
+        focus={id=>{setActiveGroupId(id);setToolsOpen(false);}}
+        clear={()=>setRecent([])} close={()=>setToolsOpen(false)}
+        run={(cmd,dir,profile)=>{
+          setToolsOpen(false);
+          void spawnSession({profileId:profile||undefined,initialCommand:cmd.trim()||undefined,cwd:resolveScriptCwd(workspacePath,dir)});
+        }}/>}
       {/* Header Strip */}
       <div
-        className="h-9 px-2.5 border-b flex items-center justify-between gap-2 shrink-0 select-none"
+        className="rw-console-bar h-10 px-2.5 border-b flex items-center justify-between gap-2 shrink-0 select-none"
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
       >
         {/* Left: Primary Tabs */}
@@ -858,6 +944,7 @@ export function WorkbenchBottomPanel() {
                 })}
               </div>
 
+              <button title="会话管理、命令历史与运行配置" aria-label="终端会话管理" disabled={spawning} className="rw-btn rw-btn-ghost p-1 shrink-0" onClick={()=>setToolsOpen(true)}><History size={15}/></button>
               {/* New Terminal + Profile Picker */}
               <div ref={profileWrapRef} className="relative flex items-center shrink-0">
                 <button
@@ -959,17 +1046,10 @@ export function WorkbenchBottomPanel() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setSearchOpen((v) => {
-                    const next = !v;
-                    if (next) requestAnimationFrame(() => searchInputRef.current?.focus());
-                    else if (activePane) paneRefs.current.get(activePane.id)?.clearSearch();
-                    return next;
-                  });
-                }}
+                onClick={searchOpen ? closeSearch : openSearch}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
                 style={searchOpen ? { color: "var(--accent-primary)" } : undefined}
-                title="搜索终端输出"
+                title="搜索终端输出 (Ctrl+F)"
               >
                 <Search className="w-3.5 h-3.5" />
               </button>
@@ -1048,27 +1128,32 @@ export function WorkbenchBottomPanel() {
             ref={searchInputRef}
             type="text"
             value={searchQuery}
-            onChange={(e) => {
-              const v = e.target.value;
-              setSearchQuery(v);
-              paneRefs.current.get(activePane.id)?.searchNext(v);
-            }}
+            onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              e.stopPropagation();
               if (e.key === "Enter") {
                 e.preventDefault();
-                if (e.shiftKey) paneRefs.current.get(activePane.id)?.searchPrev(searchQuery);
-                else paneRefs.current.get(activePane.id)?.searchNext(searchQuery);
+                navigateMatch(e.shiftKey ? "prev" : "next");
               } else if (e.key === "Escape") {
-                setSearchOpen(false);
-                paneRefs.current.get(activePane.id)?.clearSearch();
+                closeSearch();
               }
             }}
             placeholder="搜索终端输出（Enter 下一个，Shift+Enter 上一个，Esc 关闭）"
             className="rw-input flex-1 max-w-[360px] py-0.5 px-2 text-caption font-mono-code"
           />
+          <span aria-live="polite" className="text-caption font-mono-code text-[var(--text-muted)]">
+            {!searchQuery ? "" : matches.count ? `${matches.index < 0 ? "–" : matches.index + 1} / ${matches.count}` : "无匹配"}
+          </span>
+          <button className="rw-btn text-caption px-1.5" title="区分大小写" aria-pressed={caseSensitive}
+            style={caseSensitive ? { color: "var(--accent-primary)", backgroundColor: "var(--accent-primary-soft)" } : undefined}
+            onClick={() => setCaseSensitive((v) => !v)}>Aa</button>
+          <button className="rw-btn text-caption px-1.5" title="全字匹配" aria-pressed={wholeWord}
+            style={wholeWord ? { color: "var(--accent-primary)", backgroundColor: "var(--accent-primary-soft)" } : undefined}
+            onClick={() => setWholeWord((v) => !v)}>全字</button>
           <button
             type="button"
-            onClick={() => paneRefs.current.get(activePane.id)?.searchPrev(searchQuery)}
+            onClick={() => navigateMatch("prev")}
             className="rw-btn rw-btn-ghost p-0.5"
             title="上一个匹配"
           >
@@ -1076,7 +1161,7 @@ export function WorkbenchBottomPanel() {
           </button>
           <button
             type="button"
-            onClick={() => paneRefs.current.get(activePane.id)?.searchNext(searchQuery)}
+            onClick={() => navigateMatch("next")}
             className="rw-btn rw-btn-ghost p-0.5"
             title="下一个匹配"
           >
@@ -1085,8 +1170,7 @@ export function WorkbenchBottomPanel() {
           <button
             type="button"
             onClick={() => {
-              setSearchOpen(false);
-              paneRefs.current.get(activePane.id)?.clearSearch();
+              closeSearch();
             }}
             className="rw-btn rw-btn-ghost p-0.5"
           >
@@ -1148,6 +1232,9 @@ export function WorkbenchBottomPanel() {
                         else paneRefs.current.delete(pane.id);
                       }}
                       sessionId={pane.id}
+                      onFind={openSearch}
+                      onCommand={remember}
+                      onResults={(index, count) => setMatches({ index, count })}
                       profileId={pane.profileId}
                       exited={pane.exited}
                       isVisible={grpVisible}

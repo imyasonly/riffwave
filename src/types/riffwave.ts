@@ -1257,7 +1257,19 @@ export interface HttpResponseSnapshot {
   diagnostic?: DiagnosticContext;
 }
 
+export interface RouteField { name:string; ty:string; location:string; required:boolean | null }
+export interface RouteContract {
+  params:RouteField[]; requestType:string; responseType:string; requestFields:RouteField[]; responseFields:RouteField[];
+}
+export interface ScanStats {
+  files:number; parsed:number; reused:number; elapsedMs:number; warnings:number; skipped:number; issues:string[];
+}
 export interface DiscoveredRoute {
+  contract?: RouteContract;
+  summary?: string | null;
+  group?: string | null;
+  queryParams?: string[];
+  bodyKind?: "json" | "none" | "multipart" | null;
   method: HttpMethod;
   path: string;
   framework: string;

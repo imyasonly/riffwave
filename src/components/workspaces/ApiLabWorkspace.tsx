@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeft } from "lucide-react";
+import { fillRoute, routeParams, routeTitle } from "./api-lab/routeGroups";
+import { RunChecks, ContractView } from "./api-lab/RunChecks";
+import { withSessionAuth, jsonTemplate } from "./api-lab/checks";
+import type { ScanStats } from "@/types/riffwave";
+import "./api-lab/workbench.css";
+import { FileCode2, PanelLeft } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -35,6 +40,9 @@ const SPLIT_STORAGE_KEY = "rw.apilab.split.v1";
 export function ApiLabWorkspace() {
   const {
     workspacePath,
+    activeTab,
+    launchpadOpen,
+    openCodeLocation,
     hasWorkspace,
     isTauri,
     sidebarOpen,
@@ -57,7 +65,15 @@ export function ApiLabWorkspace() {
 
   const [sidebarTab, setSidebarTab] = useState<SidebarTabId>("collections");
   const [activeReq, setActiveReq] = useState<HttpRequestSpec | null>(null);
+  const [stats,setStats] = useState<ScanStats>();
+  const [testing,setTesting] = useState(false);
+  const [auth,setAuth] = useState(new Map<string,string>());
   const [sending, setSending] = useState(false);
+  const [source, setSource] = useState<{ id: string; route: DiscoveredRoute; values: Record<string, string> } | null>(null);
+  const selected = source && activeReq?.id === source.id ? source : null;
+  const currentRequest = useRef(activeReq);
+  currentRequest.current = activeReq;
+  const shown = activeTab === "api" && !launchpadOpen;
   const [response, setResponse] = useState<HttpResponseSnapshot | null>(null);
   const [envModalOpen, setEnvModalOpen] = useState(false);
 
@@ -92,8 +108,7 @@ export function ApiLabWorkspace() {
           envs.some((e) => e.name === prev) ? prev : envs[0].name
         );
         setHistory(data.history);
-        setDiscoveredRoutes([]);
-        setHasScannedRoutes(false);
+        if (currentRequest.current) return;
         setResponse(null);
         setActiveReq(
           data.requests.length > 0 ? structuredClone(data.requests[0]) : null
@@ -115,6 +130,7 @@ export function ApiLabWorkspace() {
 
   // Auto-collapse sidebar gracefully on narrow viewports
   useEffect(() => {
+    if (!shown) return;
     const onResize = () => {
       if (window.innerWidth < 900) {
         setSidebarOpen(false);
@@ -122,7 +138,7 @@ export function ApiLabWorkspace() {
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [setSidebarOpen]);
+  }, [setSidebarOpen, shown]);
 
   const activeEnv = useMemo<EnvironmentProfile>(
     () =>
@@ -215,27 +231,23 @@ export function ApiLabWorkspace() {
   );
 
   const handleScanRoutes = useCallback(async () => {
+    if (scanning || !hasWorkspace) return;
     setSidebarOpen(true);
     setSidebarTab("routes");
     setScanning(true);
     try {
-      const found = await riffwaveApi.httpDiscoverRoutes(workspacePath);
+      const report = await riffwaveApi.httpDiscoverRoutes(workspacePath);
+      const found=Array.isArray(report)?report:report.routes;
+      setStats(Array.isArray(report)?undefined:report.stats);
       setDiscoveredRoutes(found);
       setHasScannedRoutes(true);
-      if (found.length > 0) {
-        notify(
-          "success",
-          `已发现 ${found.length} 条项目接口路由`,
-          "点击任意路由即可立即打开调试"
-        );
-      } else if (!isTauri) {
+      if (found.length > 0) return;
+      if (!isTauri) {
         notify(
           "info",
           "Web 预览模式不支持本地代码扫描",
           "运行 pnpm tauri dev 后可自动提取项目路由"
         );
-      } else if (!hasWorkspace) {
-        notify("warn", "请先打开本地项目目录");
       } else {
         notify("info", "扫描完成，未发现匹配的框架路由");
       }
@@ -248,25 +260,24 @@ export function ApiLabWorkspace() {
     } finally {
       setScanning(false);
     }
-  }, [hasWorkspace, isTauri, notify, setSidebarOpen, workspacePath]);
+  }, [hasWorkspace, isTauri, notify, setSidebarOpen, workspacePath, scanning]);
 
   const handleSelectRoute = useCallback(
     (route: DiscoveredRoute) => {
-      const hasBody =
-        route.method === "POST" ||
-        route.method === "PUT" ||
-        route.method === "PATCH";
+      const hasBody = route.bodyKind ? route.bodyKind === "json" : ["POST", "PUT", "PATCH"].includes(route.method);
       const created = createBlankRequest({
-        name: `${route.handlerName} (${route.framework})`,
+        name: routeTitle(route),
         collection: "discovered.toml",
+        params: (route.queryParams ?? []).map((key) => ({ key, value: "", enabled: true })),
         method: route.method,
         url: `{{BASE_URL}}${route.path}`,
         headers: hasBody
           ? [{ key: "Content-Type", value: "application/json", enabled: true }]
           : [{ key: "Accept", value: "application/json", enabled: true }],
         bodyType: hasBody ? "json" : "none",
-        body: hasBody ? "{\n  \n}" : "",
+        body: hasBody ? (route.contract?.requestFields.length ? jsonTemplate(route.contract.requestFields) : "{\n  \n}") : "",
       });
+      setSource({ id: created.id, route, values: {} });
       setActiveReq(created);
       setResponse(null);
       focusUrlSoon();
@@ -357,13 +368,17 @@ export function ApiLabWorkspace() {
       return;
     }
 
+    if (routeParams(activeReq.url).length || /\$\{[^}]+\}/.test(activeReq.url)) {
+      notify("warn", "请先补全路径参数或配置占位符");
+      return;
+    }
     const { resolved, unresolvedVars } = buildResolvedUrl(
       activeReq.url,
       activeReq.params,
       activeEnv.variables
     );
 
-    if (unresolvedVars.length > 0 && !/^https?:\/\//i.test(resolved)) {
+    if (unresolvedVars.length > 0) {
       notify(
         "warn",
         `存在未配置的环境变量：${unresolvedVars.map((v) => `{{${v}}}`).join(", ")}`,
@@ -377,8 +392,9 @@ export function ApiLabWorkspace() {
     const startedAt = performance.now();
     try {
       const prevTopHistoryId = history[0]?.id;
-      const snap = await riffwaveApi.httpExecuteRequest(activeReq, activeEnv);
-      setResponse(snap);
+      const spec=withSessionAuth(activeReq,activeEnv,auth.get(activeEnv.name)??"",resolved);
+      const snap = await riffwaveApi.httpExecuteRequest(spec, activeEnv, workspacePath);
+      if (currentRequest.current === activeReq) setResponse(snap);
 
       // Refresh persisted history from backend/localStorage to stay in sync without duplicates
       const refreshed = await riffwaveApi
@@ -412,6 +428,7 @@ export function ApiLabWorkspace() {
         );
       }
     } catch (err) {
+      if (currentRequest.current !== activeReq) return;
       const elapsed = Math.round(performance.now() - startedAt);
       const errMsg = err instanceof Error ? err.message : String(err);
       setResponse({
@@ -430,6 +447,7 @@ export function ApiLabWorkspace() {
       setSending(false);
     }
   }, [
+    auth,
     activeEnv,
     activeReq,
     focusUrlSoon,
@@ -509,8 +527,9 @@ export function ApiLabWorkspace() {
 
   // Keyboard shortcuts: Ctrl+Enter to Send, Ctrl+S to Save
   useEffect(() => {
+    if (!shown || testing) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (envModalOpen) return;
+      if (envModalOpen || e.isComposing || e.defaultPrevented || (e.target as HTMLElement)?.closest(".xterm")) return;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === "Enter" && activeReq) {
         e.preventDefault();
@@ -522,17 +541,23 @@ export function ApiLabWorkspace() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeReq, envModalOpen, handleSave, handleSend]);
+  }, [activeReq, envModalOpen, handleSave, handleSend, shown, testing]);
 
   const effectiveSplit: SplitOrientation = splitOrientation;
 
   return (
-    <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+    <div className="rw-lab flex-1 flex min-h-0 min-w-0 overflow-hidden">
+      {shown && testing && <RunChecks requests={requests} env={activeEnv} token={auth.get(activeEnv.name)??""}
+        workspace={workspacePath} setToken={value=>setAuth(prev=>new Map(prev).set(activeEnv.name,value))}
+        close={()=>{
+          setTesting(false);
+          void riffwaveApi.httpLoadCollections(workspacePath).then(data=>setHistory(data.history)).catch(()=>{});
+        }}/>}
       {/* LEFT COLLAPSIBLE COLLECTION / ROUTES / HISTORY SIDEBAR */}
       {sidebarOpen && (
         <CollectionSidebar
-          isTauri={isTauri}
-          hasWorkspace={hasWorkspace}
+          stats={stats}
+          selectedRoute={selected?.route}
           activeTab={sidebarTab}
           onTabChange={setSidebarTab}
           requests={requests}
@@ -560,6 +585,7 @@ export function ApiLabWorkspace() {
         {activeReq ? (
           <>
             <RequestTopBar
+              onChecks={()=>setTesting(true)} hasToken={!!auth.get(activeEnv.name)}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((v) => !v)}
               splitOrientation={effectiveSplit}
@@ -579,6 +605,34 @@ export function ApiLabWorkspace() {
               onCopyFeedback={(msg) => notify("success", msg)}
             />
 
+            {selected && (
+              <div className="flex flex-wrap gap-2 px-3 py-1.5 items-center text-caption border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
+                <button className="rw-btn max-w-[50%] text-caption" title={selected.route.sourceFile}
+                  onClick={() => openCodeLocation({path: selected.route.sourceFile, line: selected.route.lineNumber})}>
+                  <FileCode2 className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
+                  <span className="truncate">{selected.route.sourceFile.split("/").pop()}:{selected.route.lineNumber} · {selected.route.handlerName}</span>
+                </button>
+                <span className="text-[var(--text-muted)]">{selected.route.framework}</span>
+                {selected.route.contract && (selected.route.contract.params.length>0 || selected.route.contract.responseType) && <ContractView key={selected.id} data={selected.route.contract}/>}
+                {selected.route.framework === "Django" && <span className="text-[var(--status-warn)]">URL 声明未指定方法，请核对</span>}
+                {selected.route.bodyKind === "multipart" && <span className="text-[var(--status-warn)]">需要 multipart 文件上传</span>}
+                {activeReq.url === "{{BASE_URL}}" + fillRoute(selected.route.path, selected.values) &&
+                  routeParams(selected.route.path).map((key) => (
+                    <label key={key} className="flex gap-1.5 items-center">
+                      {key}
+                      <input className="rw-input px-2 py-1 w-[115px] font-mono-code" placeholder="路径参数"
+                        value={Object.hasOwn(selected.values, key) ? selected.values[key] : ""}
+                        onChange={(e) => {
+                          const values = { ...selected.values, [key]: e.target.value };
+                          setSource({ ...selected, values });
+                          setActiveReq({ ...activeReq, url: "{{BASE_URL}}" + fillRoute(selected.route.path, values) });
+                          setResponse(null);
+                        }} />
+                    </label>
+                  ))}
+              </div>
+            )}
+
             {/* Split Request Config / Response Inspector */}
             <div
               className={`flex-1 min-h-0 grid ${
@@ -592,6 +646,7 @@ export function ApiLabWorkspace() {
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <RequestTabsPane
+                  key={activeReq.id}
                   activeReq={activeReq}
                   onChangeReq={setActiveReq}
                 />
@@ -653,11 +708,11 @@ export function ApiLabWorkspace() {
 
       {/* NATIVE <dialog> ENVIRONMENT VARIABLE MANAGER */}
       <EnvironmentModal
-        open={envModalOpen}
+        open={shown && envModalOpen}
         environments={environments}
         activeEnvName={activeEnv.name}
         onClose={() => setEnvModalOpen(false)}
-        onSave={handleSaveEnvironments}
+        onSave={async (...args)=>{await handleSaveEnvironments(...args);setAuth(new Map());}}
       />
     </div>
   );

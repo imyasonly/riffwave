@@ -3,7 +3,10 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
 } from "react";
+import { promptCommand } from "./terminalHistory";
+import { ArrowDown } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -18,8 +21,7 @@ export interface TerminalPaneHandle {
   focus: () => void;
   clear: () => void;
   fit: () => void;
-  searchNext: (query: string) => boolean;
-  searchPrev: (query: string) => boolean;
+  search: (query: string, options: { caseSensitive: boolean; wholeWord: boolean }, direction: "next" | "prev" | "start") => void;
   clearSearch: () => void;
   getSelectionOrTail: (lines?: number) => string;
 }
@@ -31,6 +33,9 @@ interface TerminalPaneProps {
   isVisible: boolean;
   isActive?: boolean;
   onFocus?: () => void;
+  onCommand?:(line:string)=>void;
+  onFind?: () => void;
+  onResults?: (index: number, count: number) => void;
   onExited?: (exitCode: number | null) => void;
 }
 
@@ -97,10 +102,17 @@ function buildXtermTheme(mode: "dark" | "light"): ITheme {
 
 export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
   function TerminalPane(
-    { sessionId, profileId, exited = false, isVisible, isActive = false, onFocus, onExited },
+    { sessionId, profileId, exited = false, isVisible, isActive = false, onFocus, onCommand, onFind, onResults, onExited },
     ref
   ) {
-    const { theme, themePreset, preferences, isTauri } = useWorkbench();
+    const { theme, themePreset, preferences, isTauri, notify } = useWorkbench();
+    const [pendingPaste, setPendingPaste] = useState("");
+    const [scrolledUp, setScrolledUp] = useState(false);
+    const paneState = useRef({ isActive, isVisible, onFind, onResults, onCommand });
+    paneState.current = { isActive, isVisible, onFind, onResults, onCommand };
+    useEffect(() => {
+      if (!isVisible || !isActive || exited) setPendingPaste("");
+    }, [isVisible, isActive, exited, sessionId]);
     const hostRef = useRef<HTMLDivElement>(null);
     const termRef = useRef<Terminal | null>(null);
     const fitRef = useRef<FitAddon | null>(null);
@@ -122,7 +134,9 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       const prev = lastPtySizeRef.current;
       if (prev && prev.cols === cols && prev.rows === rows) return;
       lastPtySizeRef.current = { cols, rows };
-      void riffwaveApi.terminalResize(sessionId, cols, rows);
+      if (!exitedRef.current) void riffwaveApi.terminalResize(sessionId, cols, rows).catch(() => {
+        lastPtySizeRef.current = null;
+      });
     };
 
     const clearScreen = (fromKeyboard: boolean) => {
@@ -166,10 +180,22 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         focus: () => termRef.current?.focus(),
         clear: () => clearScreen(false),
         fit: () => scheduleFit(),
-        searchNext: (query: string) =>
-          query ? Boolean(searchRef.current?.findNext(query, { incremental: false })) : false,
-        searchPrev: (query: string) =>
-          query ? Boolean(searchRef.current?.findPrevious(query, { incremental: false })) : false,
+        search: (query, options, direction) => {
+          const addon = searchRef.current;
+          if (!addon || !query) {
+            addon?.clearDecorations();
+            return;
+          }
+          const config = {
+            ...options, incremental: direction === "start",
+            decorations: {
+              matchBackground: "#896005", matchOverviewRuler: "#e8b343",
+              activeMatchBorder: "#ff9740", activeMatchColorOverviewRuler: "#ff9740",
+            },
+          };
+          if (direction === "prev") addon.findPrevious(query, config);
+          else addon.findNext(query, config);
+        },
         clearSearch: () => searchRef.current?.clearDecorations(),
         getSelectionOrTail: (lines = 80) => {
           const term = termRef.current;
@@ -207,7 +233,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         cursorBlink: true,
         cursorStyle: "bar",
         cursorInactiveStyle: "outline",
-        scrollback: 5000,
+        scrollback: 15000,
         convertEol: false,
         allowProposedApi: true,
         theme: buildXtermTheme(theme),
@@ -225,7 +251,54 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       fitRef.current = fitAddon;
       searchRef.current = searchAddon;
 
-      // Smart keyboard & clipboard shortcuts (IDEA / VS Code parity)
+      const resultListener = searchAddon.onDidChangeResults(({ resultIndex, resultCount }) => {
+        if (paneState.current.isActive && paneState.current.isVisible) paneState.current.onResults?.(resultIndex, resultCount);
+      });
+      let aboveBottom = false;
+      const scrollListener = term.onScroll(() => {
+        const buf = term.buffer.active;
+        const above = buf.baseY > buf.viewportY;
+        if (above !== aboveBottom) {
+          aboveBottom = above;
+          setScrolledUp(above);
+        }
+      });
+
+      const copySelection = async () => {
+        const text = term.getSelection();
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          if (termRef.current === term && term.getSelection() === text) term.clearSelection();
+        } catch {
+          notify("warn", "复制失败，已保留选区");
+        }
+      };
+      const paste = (text: string) => {
+        if (!text || !isTauri || exitedRef.current || termRef.current !== term || !paneState.current.isVisible) return;
+        // 拦截换行和控制字符，避免直接在 Shell 中执行剪贴板里的多条命令。
+        if (/[\x00-\x08\x0a-\x1f\x7f]/.test(text)) {
+          setPendingPaste(text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ""));
+        } else {
+          term.paste(text);
+        }
+      };
+      const readClipboard = async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (paneState.current.isActive) paste(text);
+        } catch {
+          notify("warn", "无法读取剪贴板，请检查剪贴板权限");
+        }
+      };
+      const onPaste = (event: ClipboardEvent) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        paste(event.clipboardData?.getData("text/plain") ?? "");
+      };
+      el.addEventListener("paste", onPaste, true);
+
+
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== "keydown") return true;
         const ctrl = ev.ctrlKey || ev.metaKey;
@@ -235,28 +308,30 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           return false;
         }
 
-        // Ctrl+Shift+C or Ctrl+C with active selection -> Copy
-        if (ctrl && (ev.key === "C" || (ev.key === "c" && !ev.shiftKey && term.hasSelection()))) {
-          const text = term.getSelection();
-          if (text) {
-            void navigator.clipboard.writeText(text).catch(() => {});
-            term.clearSelection();
-            ev.preventDefault();
-            return false;
+        // 仅读取普通屏幕上已有提示符的回显行，不记录逐键输入或密码提示。
+        if(ev.key==="Enter" && !ev.isComposing && !ctrl && term.buffer.active.type==="normal"){
+          const b=term.buffer.active;
+          const line=b.getLine(b.baseY+b.cursorY);
+          if(line && !line.isWrapped){
+            const cmd=promptCommand(line.translateToString(true));
+            if(cmd) paneState.current.onCommand?.(cmd);
           }
         }
-
-        // Ctrl+V or Ctrl+Shift+V -> Paste into PTY
-        if (ctrl && (ev.key === "v" || ev.key === "V")) {
+        const key = ev.key.toLowerCase();
+        if (ctrl && key === "f") {
           ev.preventDefault();
-          void navigator.clipboard
-            .readText()
-            .then((text) => {
-              if (text && isTauri) {
-                void riffwaveApi.terminalWrite(sessionId, text);
-              }
-            })
-            .catch(() => {});
+          ev.stopPropagation();
+          paneState.current.onFind?.();
+          return false;
+        }
+        if (ctrl && key === "c" && (ev.shiftKey || term.hasSelection())) {
+          ev.preventDefault();
+          void copySelection();
+          return false;
+        }
+        if (ctrl && key === "v") {
+          ev.preventDefault();
+          void readClipboard();
           return false;
         }
 
@@ -271,8 +346,10 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       });
 
       const dataDisp = term.onData((data) => {
-        if (isTauri) {
-          void riffwaveApi.terminalWrite(sessionId, data);
+        if (isTauri && !exitedRef.current) {
+          void riffwaveApi.terminalWrite(sessionId, data).catch(() => {
+            if (termRef.current === term && !exitedRef.current) notify("warn", "终端写入失败，请检查会话状态");
+          });
         }
       });
 
@@ -283,18 +360,9 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       // Right-click: copy if selected, otherwise paste (Windows Terminal / IDEA style)
       const onContextMenu = (e: MouseEvent) => {
         e.preventDefault();
-        const sel = term.getSelection();
-        if (sel) {
-          void navigator.clipboard.writeText(sel).catch(() => {});
-          term.clearSelection();
-        } else if (isTauri) {
-          void navigator.clipboard
-            .readText()
-            .then((text) => {
-              if (text) void riffwaveApi.terminalWrite(sessionId, text);
-            })
-            .catch(() => {});
-        }
+        onFocusRef.current?.();
+        if (term.hasSelection()) void copySelection();
+        else if (isTauri) void readClipboard();
       };
       el.addEventListener("contextmenu", onContextMenu);
 
@@ -405,6 +473,9 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         if (rafFitRef.current !== null) cancelAnimationFrame(rafFitRef.current);
         ro.disconnect();
         el.removeEventListener("contextmenu", onContextMenu);
+        el.removeEventListener("paste", onPaste, true);
+        resultListener.dispose();
+        scrollListener.dispose();
         dataDisp.dispose();
         resizeDisp.dispose();
         unlistenOutput?.();
@@ -453,11 +524,39 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
 
     return (
       <div
-        className="flex-1 min-w-0 min-h-0 h-full w-full px-2 pt-1.5 pb-1 overflow-hidden"
+        className="relative flex-1 min-w-0 min-h-0 h-full w-full px-2 pt-1.5 pb-1 overflow-hidden"
         style={{ backgroundColor: "var(--code-bg)" }}
         onMouseDown={() => onFocusRef.current?.()}
       >
         <div ref={hostRef} className="w-full h-full" />
+        {scrolledUp && !pendingPaste && (
+          <button className="rw-btn absolute z-10 bottom-3 right-5 text-caption shadow-md"
+            onClick={() => { termRef.current?.scrollToBottom(); termRef.current?.focus(); }}>
+            <ArrowDown className="w-3 h-3" />回到最新输出
+          </button>
+        )}
+        {pendingPaste && (
+          <div className="absolute inset-0 z-20 bg-black/30 flex items-center justify-center p-2">
+            <div role="dialog" aria-label="确认终端粘贴" className="rw-paste w-[540px] max-w-full max-h-full overflow-auto rw-scroll bg-[var(--bg-elevated)] border border-[var(--border-default)] rounded-[var(--radius-md)] p-3 text-footnote"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") { setPendingPaste(""); termRef.current?.focus(); }
+              }}>
+              <strong>剪贴板含换行或控制字符，粘贴后可能直接执行命令</strong>
+              <pre className="my-2 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono-code text-caption bg-[var(--bg-inset)] p-2">{pendingPaste}</pre>
+              <div className="flex items-center justify-end gap-2 flex-wrap">
+                <button autoFocus className="rw-btn" onClick={() => { setPendingPaste(""); termRef.current?.focus(); }}>取消</button>
+                <button className="rw-btn" onClick={() => {
+                  if (!exited && isActive) termRef.current?.paste(pendingPaste.replace(/[\r\n]+/g, " ").trimEnd());
+                  setPendingPaste(""); termRef.current?.focus();
+                }}>合并为单行</button>
+                <button className="rw-btn rw-btn-primary" onClick={() => {
+                  if (!exited && isActive) termRef.current?.paste(pendingPaste);
+                  setPendingPaste(""); termRef.current?.focus();
+                }}>保留换行粘贴</button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

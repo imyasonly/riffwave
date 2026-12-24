@@ -4,9 +4,10 @@ use std::str::FromStr;
 use std::sync::Mutex;
 
 use core_http::{
-    discover_workspace_routes, execute_request_capturing_errors, into_diagnostic,
-    load_collections, load_environments, save_request_spec, EnvironmentProfile, HttpMethod,
-    KeyValue, RequestBody, RequestHistory, RequestSpec, RouteFramework,
+    discovery::{Contract, RouteIndex, ScanStats},
+    execute_request_capturing_errors, into_diagnostic, load_collections, load_environments,
+    save_request_spec, EnvironmentProfile, HttpMethod, KeyValue, RequestBody, RequestSpec,
+    RouteFramework,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -14,13 +15,15 @@ use tauri::State;
 use crate::commands::bridge::{context_to_ui, UiDiagnosticContext};
 
 pub struct HttpState {
-    pub history: Mutex<RequestHistory>,
+    history: Mutex<std::collections::VecDeque<(String, UiHttpHistoryItem)>>,
+    index: std::sync::Arc<Mutex<RouteIndex>>,
 }
 
 impl Default for HttpState {
     fn default() -> Self {
         Self {
-            history: Mutex::new(RequestHistory::new(100)),
+            history: Default::default(),
+            index: Default::default(),
         }
     }
 }
@@ -88,6 +91,11 @@ pub struct UiDiscoveredRoute {
     pub source_file: String,
     pub line_number: usize,
     pub handler_name: String,
+    pub summary: Option<String>,
+    pub group: Option<String>,
+    pub query_params: Vec<String>,
+    pub body_kind: Option<String>,
+    pub contract: Contract,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -226,6 +234,13 @@ fn framework_label(fw: RouteFramework) -> &'static str {
         RouteFramework::Astro => "Astro",
         RouteFramework::FastApi => "FastAPI (Python)",
         RouteFramework::Flask => "Flask (Python)",
+        RouteFramework::SpringMvc => "Spring MVC",
+        RouteFramework::Gin => "Gin (Go)",
+        RouteFramework::NestJs => "NestJS",
+        RouteFramework::AspNet => "ASP.NET Core",
+        RouteFramework::Laravel => "Laravel",
+        RouteFramework::Django => "Django",
+        RouteFramework::OpenApi => "OpenAPI",
     }
 }
 
@@ -244,7 +259,8 @@ pub fn http_load_collections(
         }
     }
 
-    let envs_raw = load_environments(root).unwrap_or_else(|_| EnvironmentProfile::default_profiles());
+    let envs_raw =
+        load_environments(root).unwrap_or_else(|_| EnvironmentProfile::default_profiles());
     let environments: Vec<UiEnvironmentProfile> = if envs_raw.is_empty() {
         EnvironmentProfile::default_profiles()
     } else {
@@ -267,16 +283,9 @@ pub fn http_load_collections(
         .history
         .lock()
         .map(|h| {
-            h.list()
-                .iter()
-                .map(|entry| UiHttpHistoryItem {
-                    id: entry.id.clone(),
-                    timestamp: entry.timestamp.format("%H:%M:%S").to_string(),
-                    method: entry.request.method.as_str().to_string(),
-                    url: entry.resolved_url.clone(),
-                    status: entry.response.status_code,
-                    duration_ms: entry.response.duration_ms,
-                })
+            h.iter()
+                .filter(|(workspace, _)| workspace == &workspace_path)
+                .map(|(_, row)| row.clone())
                 .collect()
         })
         .unwrap_or_default();
@@ -303,8 +312,22 @@ pub fn http_save_request(
 }
 
 #[tauri::command]
+pub fn http_clear_history(
+    state: State<'_, HttpState>,
+    workspace_path: String,
+) -> Result<(), String> {
+    state
+        .history
+        .lock()
+        .map_err(|_| "历史记录不可用".to_string())?
+        .retain(|(workspace, _)| workspace != &workspace_path);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn http_execute_request(
     state: State<'_, HttpState>,
+    workspace_path: String,
     spec: UiHttpRequestSpec,
     env: UiEnvironmentProfile,
 ) -> Result<UiHttpResponseSnapshot, String> {
@@ -315,7 +338,23 @@ pub async fn http_execute_request(
         .map_err(|e| e.to_string())?;
 
     if let Ok(mut hist) = state.history.lock() {
-        hist.record(core_spec.clone(), snap.clone(), Some(env.name.clone()));
+        // 只保留历史列表需要的元数据，防止认证头、请求体与响应正文随会话留存。
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        hist.push_front((
+            workspace_path,
+            UiHttpHistoryItem {
+                id: format!(
+                    "http-{}",
+                    SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ),
+                timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                method: spec.method.clone(),
+                url: spec.url.clone(),
+                status: snap.status_code,
+                duration_ms: snap.duration_ms,
+            },
+        ));
+        hist.truncate(100);
     }
 
     let diagnostic = into_diagnostic(&core_spec, &snap).map(context_to_ui);
@@ -343,19 +382,45 @@ pub async fn http_execute_request(
     })
 }
 
+#[derive(Serialize)]
+pub struct UiScanReport {
+    routes: Vec<UiDiscoveredRoute>,
+    stats: ScanStats,
+}
+
 #[tauri::command]
-pub fn http_discover_routes(workspace_path: String) -> Result<Vec<UiDiscoveredRoute>, String> {
-    let routes =
-        discover_workspace_routes(Path::new(&workspace_path)).map_err(|e| e.to_string())?;
-    Ok(routes
-        .into_iter()
-        .map(|r| UiDiscoveredRoute {
-            method: r.method.as_str().to_string(),
-            path: r.path,
-            framework: framework_label(r.framework).to_string(),
-            source_file: r.source_file,
-            line_number: r.line_number,
-            handler_name: r.handler_name.unwrap_or_else(|| "handler".to_string()),
-        })
-        .collect())
+pub async fn http_discover_routes(
+    state: State<'_, HttpState>,
+    workspace_path: String,
+) -> Result<UiScanReport, String> {
+    let index = state.index.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        index
+            .lock()
+            .map_err(|_| "扫描索引不可用".to_string())?
+            .scan(Path::new(&workspace_path))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(UiScanReport {
+        stats: report.stats,
+        routes: report
+            .routes
+            .into_iter()
+            .map(|(r, contract)| UiDiscoveredRoute {
+                contract,
+                method: r.method.as_str().to_string(),
+                path: r.path,
+                framework: framework_label(r.framework).to_string(),
+                source_file: r.source_file,
+                line_number: r.line_number,
+                handler_name: r.handler_name.unwrap_or_else(|| "handler".to_string()),
+                group: r.group,
+                summary: r.summary,
+                query_params: r.query_params,
+                body_kind: r.body_kind,
+            })
+            .collect(),
+    })
 }

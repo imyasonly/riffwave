@@ -1,6 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import { isImeComposing } from "@/lib/keyboard";
 import {
+  ClipboardCheck,
   AlertTriangle,
   Braces,
   Check,
@@ -37,6 +38,8 @@ export type RequestEditorTab = "params" | "headers" | "body" | "settings";
 export type SplitOrientation = "vertical" | "horizontal";
 
 interface RequestTopBarProps {
+  onChecks:()=>void;
+  hasToken:boolean;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   splitOrientation: SplitOrientation;
@@ -57,6 +60,7 @@ interface RequestTopBarProps {
 }
 
 export function RequestTopBar({
+  onChecks,hasToken,
   sidebarOpen,
   onToggleSidebar,
   splitOrientation,
@@ -97,7 +101,7 @@ export function RequestTopBar({
   };
 
   return (
-    <div className="shrink-0">
+    <div className="rw-request shrink-0">
       {/* Quiet Sub-Header: Sidebar Toggle + Editable Request Name + Split Toggle */}
       <div
         className="h-10 px-3 border-b flex items-center justify-between gap-2"
@@ -144,6 +148,9 @@ export function RequestTopBar({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button type="button" className="rw-btn rw-checks" onClick={onChecks} title="管理会话认证、批量运行与断言">
+            <ClipboardCheck size={14}/>{hasToken?"令牌已设 · ":""}批量测试
+          </button>
           <span
             className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-caption font-mono-code text-[var(--text-muted)] border"
             style={{
@@ -188,7 +195,7 @@ export function RequestTopBar({
       >
         <div className="flex flex-wrap items-center gap-2">
           {/* Method + URL Combined Group */}
-          <div className="flex items-center gap-1.5 flex-1 min-w-[280px]">
+          <div className="rw-endpoint flex items-center flex-1 min-w-[210px]">
             <select
               value={activeReq.method}
               onChange={(e) => {
@@ -247,7 +254,7 @@ export function RequestTopBar({
           </div>
 
           {/* Right Action Cluster */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="rw-actions flex items-center gap-1.5 shrink-0">
             <div
               className="flex items-center rounded-[var(--radius-sm)] border overflow-hidden"
               style={{
@@ -384,7 +391,7 @@ export function RequestTabsPane({
   activeReq,
   onChangeReq,
 }: RequestTabsPaneProps) {
-  const [reqTab, setReqTab] = useState<RequestEditorTab>("body");
+  const [reqTab, setReqTab] = useState<RequestEditorTab>(activeReq.bodyType === "none" || activeReq.params.length ? "params" : "body");
 
   const jsonCheck = useMemo(() => {
     if (activeReq.bodyType !== "json") return null;

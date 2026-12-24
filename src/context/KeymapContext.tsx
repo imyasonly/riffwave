@@ -232,6 +232,12 @@ export function KeymapProvider({ children }: { children: React.ReactNode }) {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
+      // 终端的查找、清屏、中断和剪贴板按键优先交给当前 PTY。
+      if (e.target instanceof Element && e.target.closest(".xterm") &&
+          (e.ctrlKey || e.metaKey) && ["c", "v", "l", "f"].includes(e.key.toLowerCase())) {
+        pendingPrefixRef.current = null;
+        return;
+      }
       if (hasOpenModalDialog()) {
         pendingPrefixRef.current = null;
         shiftTapRef.current.cleanDown = false;

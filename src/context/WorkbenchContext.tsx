@@ -1,3 +1,4 @@
+import type { CodeLocation } from "@/lib/code-location";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -318,6 +319,9 @@ export interface PendingWorkspaceOpen {
 }
 
 export interface QueuedOpenFile {
+  workspace?: string;
+  line?: number;
+  col?: number;
   id: number;
   path: string;
 }
@@ -337,6 +341,7 @@ interface WorkbenchContextValue {
   standaloneFiles: string[];
   hasStandaloneFiles: boolean;
   queuedOpenFiles: QueuedOpenFile[];
+  openCodeLocation: (location: CodeLocation) => void;
   ackQueuedOpenFiles: (ids: number[]) => void;
   openExternalFiles: (paths: string[], opts?: { notifyOpened?: boolean }) => void;
   removeStandaloneFile: (path: string) => void;
@@ -851,6 +856,13 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     [notify, openFileInNewWindow]
   );
 
+  const openCodeLocation = useCallback((location: CodeLocation) => {
+    if (!workspacePath || workspacePathRef.current !== workspacePath) return;
+    const item = { ...location, workspace: workspacePath, id: ++openFileQueueSeqRef.current };
+    setQueuedOpenFiles((prev) => [...prev, item]);
+    setActiveTab("code");
+  }, [workspacePath, setActiveTab]);
+
   const ackQueuedOpenFiles = useCallback((ids: number[]) => {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
@@ -1307,6 +1319,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       standaloneFiles,
       hasStandaloneFiles,
       queuedOpenFiles,
+      openCodeLocation,
       ackQueuedOpenFiles,
       openExternalFiles,
       removeStandaloneFile,
@@ -1409,6 +1422,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       standaloneFiles,
       hasStandaloneFiles,
       queuedOpenFiles,
+      openCodeLocation,
       ackQueuedOpenFiles,
       openExternalFiles,
       removeStandaloneFile,

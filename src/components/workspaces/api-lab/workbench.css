@@ -1,0 +1,279 @@
+/* 工作台沿用当前主题的颜色与字号，按钮仅在交互时增强对比。 */
+:is(.rw-lab, .rw-console-bar, .rw-sheet, .rw-paste) button {
+  transition:
+    background-color 140ms,
+    color 140ms,
+    border-color 140ms,
+    box-shadow 140ms,
+    transform 100ms;
+}
+:is(.rw-lab, .rw-console-bar, .rw-sheet, .rw-paste) button:focus-visible,
+:is(.rw-lab, .rw-sheet) summary:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+:is(.rw-request, .rw-console-bar, .rw-sheet, .rw-paste) .rw-btn {
+  border-radius: var(--radius-sm);
+  min-height: 28px;
+  padding-inline: 9px;
+  white-space: nowrap;
+}
+:is(.rw-lab, .rw-console-bar, .rw-sheet, .rw-paste) .rw-btn:enabled:active {
+  transform: scale(0.97);
+}
+.rw-lab .rw-scan,
+.rw-lab .rw-checks {
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, transparent);
+  font-weight: 600;
+  min-height: 30px;
+}
+.rw-lab .rw-scan:hover,
+.rw-lab .rw-checks:hover {
+  border-color: var(--accent-primary);
+}
+.rw-route {
+  transition:
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+.rw-route:has([aria-current="true"]) {
+  box-shadow: inset 3px 0 var(--accent-primary);
+  background: var(--accent-primary-soft);
+}
+.rw-route:has([aria-current="true"]) .rw-btn {
+  color: var(--accent-primary);
+}
+.rw-route:not(:hover, :focus-within, :has([aria-current="true"])) .rw-btn {
+  opacity: 0.55;
+}
+.rw-lab .rw-endpoint {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  transition:
+    box-shadow 0.16s,
+    border-color 0.16s;
+}
+.rw-endpoint:focus-within {
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+  border-color: var(--accent-primary);
+}
+.rw-endpoint .rw-input {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.rw-endpoint select.rw-input {
+  border-radius: 0;
+  border-right: 1px solid var(--border-default);
+}
+.rw-actions > * {
+  height: 33px;
+}
+.rw-actions select {
+  max-width: 130px;
+}
+.rw-request {
+  container-type: inline-size;
+}
+.rw-request .rw-btn-primary,
+.rw-sheet .rw-btn-primary {
+  padding-inline: 16px;
+  font-weight: 600;
+}
+.rw-stats,
+.rw-contract {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.rw-stats summary,
+.rw-contract summary {
+  cursor: pointer;
+}
+.rw-stats summary:hover,
+.rw-contract summary:hover {
+  color: var(--accent-primary);
+}
+.rw-stats div {
+  max-height: 130px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 6px;
+  background: var(--bg-inset);
+}
+.rw-contract {
+  position: relative;
+}
+.rw-model {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 12;
+  width: min(380px, 42vw);
+  padding: 12px;
+  max-height: 40vh;
+  overflow: auto;
+  box-shadow: var(--shadow-popover);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.rw-model strong {
+  display: block;
+  color: var(--text-primary);
+  padding: 6px 0;
+}
+.rw-model code,
+.rw-pick code {
+  color: var(--accent-cyan);
+}
+.rw-model small,
+.rw-pick small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.rw-console-bar .rw-btn {
+  min-width: 26px;
+  padding-inline: 5px;
+}
+.rw-console-bar .rw-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.rw-console-bar [role="tab"][aria-selected="true"] {
+  box-shadow: inset 0 -2px var(--accent-primary);
+}
+.rw-sheet {
+  margin: auto;
+  width: min(560px, 94vw);
+  max-height: min(770px, 90vh);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  box-shadow: 0 22px 72px #0004;
+  font-size: 13px;
+}
+.rw-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+.rw-sheet::backdrop {
+  background: rgb(5 8 13 / 0.46);
+  backdrop-filter: blur(3px);
+}
+.rw-sheet header,
+.rw-sheet footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--bg-elevated);
+}
+.rw-sheet header {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.rw-sheet header > svg {
+  color: var(--accent-primary);
+}
+.rw-sheet footer {
+  border-top: 1px solid var(--border-subtle);
+}
+.rw-sheet section {
+  padding: 16px;
+  overflow: auto;
+}
+.rw-sheet p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+.rw-sheet .rw-input {
+  padding: 7px 9px;
+  min-width: 0;
+}
+.rw-sheet .rw-btn {
+  min-height: 31px;
+}
+.rw-pick {
+  background: var(--bg-inset);
+  border-radius: var(--radius-md);
+  max-height: 160px;
+  overflow: auto;
+  padding: 5px;
+}
+.rw-pick p {
+  padding: 12px;
+}
+.rw-pick > label,
+.rw-pick > button {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.rw-pick input {
+  accent-color: var(--accent-primary);
+}
+.rw-pick > label:hover,
+.rw-pick > button:hover {
+  background: var(--bg-hover);
+}
+.rw-pick > label:has(:checked) {
+  background: var(--accent-primary-soft);
+}
+@keyframes rw-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rw-sheet[open],
+  .rw-paste,
+  .rw-model,
+  .rw-stats[open] > div {
+    animation: rw-sheet-in 0.16s ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.rw-lab, .rw-console-bar, .rw-sheet, .rw-paste) button {
+    transition: none;
+    transform: none !important;
+  }
+}
+@container (max-width:760px) {
+  .rw-request [title^="Git "],
+  .rw-actions button:not(.rw-btn-primary) span {
+    display: none;
+  }
+  .rw-actions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 850px) {
+  .rw-console-bar [role="tab"] span {
+    display: none;
+  }
+  .rw-console-bar [role="tab"] {
+    padding-inline: 7px;
+  }
+  .rw-console-bar {
+    padding-inline: 5px;
+  }
+  .rw-model {
+    left: auto;
+    right: 0;
+  }
+}

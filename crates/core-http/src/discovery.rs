@@ -1,5 +1,15 @@
-//! Workspace API Route Auto-Discovery across Rust (Axum/Actix),
-//! TypeScript/JavaScript (Express/Fastify/Next.js/Astro), and Python (FastAPI/Flask).
+//! 从工作区中的框架声明提取接口、注释和源码位置。
+mod adapters;
+mod gin;
+mod mounts;
+mod semantic;
+pub use semantic::{Contract, Field};
+use std::collections::{hash_map::DefaultHasher, HashMap};
+use std::hash::{Hash, Hasher};
+use std::time::Instant;
+mod spring;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -18,9 +28,14 @@ const MAX_SCAN_FILE_BYTES: u64 = 1024 * 1024; // 1 MiB safety cap per source fil
 const SKIP_DIR_NAMES: &[&str] = &[
     ".git",
     "node_modules",
+    "vendor",
+    "obj",
+    ".gradle",
+    ".idea",
     "target",
     "dist",
     "build",
+    "out",
     ".next",
     ".astro",
     ".nuxt",
@@ -30,6 +45,58 @@ const SKIP_DIR_NAMES: &[&str] = &[
     ".pytest_cache",
     ".ruff_cache",
 ];
+
+// 只取说明首行，避免把参数、作者、日期等信息当作接口名称。
+fn comment_info<'a>(parts: impl Iterator<Item = &'a str>) -> (Option<String>, Option<String>) {
+    let mut summary = None;
+    let mut group = None;
+    for line in parts.flat_map(str::lines) {
+        let line = line
+            .trim()
+            .trim_end_matches("*/")
+            .trim_start_matches(['/', '*', '#'])
+            .trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(category) = [
+            "@group ",
+            "@category ",
+            "@tag ",
+            "@Tags ",
+            "分组：",
+            "分组:",
+            "分类：",
+            "分类:",
+        ]
+        .iter()
+        .find_map(|key| line.strip_prefix(key))
+        {
+            let value = category.trim();
+            if !value.is_empty() {
+                group = Some(value.chars().take(80).collect());
+            }
+            continue;
+        }
+        let label = line
+            .strip_prefix("@Summary ")
+            .or_else(|| line.strip_prefix("@summary "))
+            .unwrap_or(line);
+        let label = label
+            .trim_start_matches("<summary>")
+            .trim_end_matches("</summary>")
+            .trim();
+        let label = label.trim_matches(['-', '=', ' ']);
+        if !label.is_empty()
+            && summary.is_none()
+            && !label.starts_with('@')
+            && !label.starts_with("TODO")
+        {
+            summary = Some(label.trim().chars().take(160).collect());
+        }
+    }
+    (summary, group)
+}
 
 fn normalize_rel_path(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
@@ -70,99 +137,327 @@ fn clean_route_path(raw: &str) -> String {
 }
 
 fn should_skip_dir(name: &str) -> bool {
-    SKIP_DIR_NAMES.iter().any(|skip| skip.eq_ignore_ascii_case(name))
+    SKIP_DIR_NAMES
+        .iter()
+        .any(|skip| skip.eq_ignore_ascii_case(name))
 }
 
-/// Scans `workspace_root` respecting `.gitignore` and extracts HTTP API endpoints
-/// from Rust (Axum/Actix), TypeScript/JavaScript (Express/Fastify/Next.js/Astro),
-/// and Python (FastAPI/Flask) source files.
-pub fn discover_workspace_routes(workspace_root: &Path) -> Result<Vec<DiscoveredRoute>, HttpError> {
-    if !workspace_root.exists() {
-        return Err(HttpError::NotFound(format!(
-            "workspace path does not exist: {}",
-            workspace_root.display()
-        )));
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStats {
+    pub files: usize,
+    pub reused: usize,
+    pub parsed: usize,
+    pub skipped: usize,
+    pub warnings: usize,
+    pub issues: Vec<String>,
+    pub elapsed_ms: u128,
+}
+impl ScanStats {
+    fn warn(&mut self, msg: String) {
+        self.warnings += 1;
+        if self.issues.len() < 60 {
+            self.issues.push(msg);
+        }
     }
+}
+#[derive(Default)]
+pub struct RouteIndex {
+    root: std::path::PathBuf,
+    files: HashMap<String, FileIndex>,
+}
+struct FileIndex {
+    fingerprint: u64,
+    routes: Vec<DiscoveredRoute>,
+    mounts: mounts::Mounts,
+    facts: semantic::Facts,
+}
+pub struct ScanReport {
+    pub routes: Vec<(DiscoveredRoute, Contract)>,
+    pub stats: ScanStats,
+}
 
-    let mut routes: Vec<DiscoveredRoute> = Vec::new();
-    let mut seen: BTreeSet<(String, usize, HttpMethod, String)> = BTreeSet::new();
+/// 遍历工作区，尊重忽略规则并按文件和行号稳定排序，跳过无法读取的文件。
+pub fn discover_workspace_routes(workspace_root: &Path) -> Result<Vec<DiscoveredRoute>, HttpError> {
+    Ok(RouteIndex::default()
+        .scan(workspace_root)?
+        .routes
+        .into_iter()
+        .map(|(r, _)| r)
+        .collect())
+}
 
-    let walker = WalkBuilder::new(workspace_root)
-        .standard_filters(true)
-        .parents(false)
-        .require_git(false)
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
+impl RouteIndex {
+    pub fn scan(&mut self, workspace_root: &Path) -> Result<ScanReport, HttpError> {
+        let started = Instant::now();
+        let mut stats = ScanStats::default();
+        if !workspace_root.is_dir() {
+            return Err(HttpError::NotFound(format!(
+                "workspace path does not exist: {}",
+                workspace_root.display()
+            )));
+        }
+
+        if self.root != workspace_root {
+            self.files.clear();
+            self.root = workspace_root.into();
+        }
+        let mut next = HashMap::new();
+        let mut routes: Vec<DiscoveredRoute> = Vec::new();
+        let mut mounts = mounts::Mounts::default();
+        let mut seen: BTreeSet<(String, usize, HttpMethod, String)> = BTreeSet::new();
+
+        let walker = WalkBuilder::new(workspace_root)
+            .standard_filters(true)
+            .parents(false)
+            .require_git(false)
+            .filter_entry(|entry| {
+                if entry.depth() == 0 {
+                    return true;
+                }
+                if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        return !should_skip_dir(name);
+                    }
+                }
+                true
+            })
+            .build();
+
+        for entry_result in walker {
+            let Ok(entry) = entry_result else {
+                stats.skipped += 1;
+                stats.warn("部分目录无法读取".into());
+                continue;
+            };
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
             }
-            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                if let Some(name) = entry.file_name().to_str() {
-                    return !should_skip_dir(name);
+            let path = entry.path();
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            let ext_lower = ext.to_ascii_lowercase();
+            if !matches!(
+                ext_lower.as_str(),
+                "rs" | "ts"
+                    | "tsx"
+                    | "js"
+                    | "jsx"
+                    | "mjs"
+                    | "cjs"
+                    | "py"
+                    | "java"
+                    | "kt"
+                    | "go"
+                    | "php"
+                    | "cs"
+                    | "json"
+                    | "mts"
+                    | "cts"
+            ) {
+                continue;
+            }
+
+            let rel_path = normalize_rel_path(workspace_root, path);
+            let Ok(meta) = fs::metadata(path) else {
+                stats.skipped += 1;
+                stats.warn(format!("{rel_path} · 无法读取文件信息"));
+                continue;
+            };
+            if meta.len() > MAX_SCAN_FILE_BYTES {
+                stats.skipped += 1;
+                stats.warn(format!("{rel_path} · 超过 1 MiB"));
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(path) else {
+                stats.skipped += 1;
+                stats.warn(format!("{rel_path} · 无法读取 UTF-8 文本"));
+                continue;
+            };
+            stats.files += 1;
+            // 按内容校验，能识别保留时间戳的文件替换。每次重新合并挂载关系，自动剔除已删除的文件。
+            let mut hash = DefaultHasher::new();
+            content.hash(&mut hash);
+            let fingerprint = hash.finish();
+            let index = if let Some(prev) = self
+                .files
+                .remove(&rel_path)
+                .filter(|p| p.fingerprint == fingerprint)
+            {
+                stats.reused += 1;
+                prev
+            } else {
+                scan_file(&rel_path, &ext_lower, &content, fingerprint)
+            };
+            if index.facts.parsed {
+                stats.parsed += 1;
+            }
+            if index.facts.incomplete {
+                stats.warn(format!("{rel_path} · 语法树不完整，结果可能有遗漏"));
+            }
+            mounts.merge(&index.mounts);
+            for route in &index.routes {
+                let key = (
+                    route.source_file.clone(),
+                    route.line_number,
+                    route.method,
+                    route.path.clone(),
+                );
+                if seen.insert(key) {
+                    routes.push(route.clone());
                 }
             }
-            true
-        })
-        .build();
-
-    for entry_result in walker {
-        let Ok(entry) = entry_result else {
-            continue;
-        };
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
+            next.insert(rel_path, index);
         }
-        let path = entry.path();
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        let ext_lower = ext.to_ascii_lowercase();
-        if !matches!(
-            ext_lower.as_str(),
-            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py"
-        ) {
-            continue;
-        }
+        self.files = next;
 
-        let Ok(meta) = fs::metadata(path) else {
-            continue;
-        };
-        if meta.len() > MAX_SCAN_FILE_BYTES {
-            continue;
-        }
-        let Ok(content) = fs::read_to_string(path) else {
-            continue;
-        };
+        let mut routes = mounts.apply(routes);
+        routes.sort_by(|a, b| {
+            a.source_file
+                .cmp(&b.source_file)
+                .then_with(|| a.line_number.cmp(&b.line_number))
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.method.cmp(&b.method))
+        });
 
-        let rel_path = normalize_rel_path(workspace_root, path);
-        let found = match ext_lower.as_str() {
-            "rs" => scan_rust_file(&rel_path, &content),
-            "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => scan_js_ts_file(&rel_path, &content),
-            "py" => scan_python_file(&rel_path, &content),
-            _ => Vec::new(),
-        };
-
-        for route in found {
-            let key = (
-                route.source_file.clone(),
-                route.line_number,
-                route.method,
-                route.path.clone(),
-            );
-            if seen.insert(key) {
-                routes.push(route);
+        let mut models = HashMap::new();
+        for (path, file) in &self.files {
+            for (name, fields) in &file.facts.models {
+                models
+                    .entry((semantic::language(path), name.as_str()))
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(fields));
             }
         }
+        let routes = routes
+            .into_iter()
+            .map(|mut route| {
+                let contract =
+                    semantic::resolve(&route, &self.files[&route.source_file].facts, &models);
+                for arg in &contract.params {
+                    if arg.location == "query" && !route.query_params.contains(&arg.name) {
+                        route.query_params.push(arg.name.clone());
+                    }
+                }
+                if !contract.request_type.is_empty() && route.body_kind.is_none() {
+                    route.body_kind = Some("json".into());
+                }
+                (route, contract)
+            })
+            .collect();
+        stats.elapsed_ms = started.elapsed().as_millis();
+        Ok(ScanReport { routes, stats })
     }
+}
 
-    routes.sort_by(|a, b| {
-        a.source_file
-            .cmp(&b.source_file)
-            .then_with(|| a.line_number.cmp(&b.line_number))
-            .then_with(|| a.path.cmp(&b.path))
-            .then_with(|| a.method.cmp(&b.method))
-    });
+fn scan_file(rel_path: &str, ext_lower: &str, original: &str, fingerprint: u64) -> FileIndex {
+    let mut mounts = mounts::Mounts::default();
+    let mut routes = Vec::new();
+    let candidate = [
+        "Mapping",
+        ".get",
+        ".post",
+        ".put",
+        ".patch",
+        ".delete",
+        ".route",
+        ".api_route",
+        "@Controller",
+        ".GET",
+        ".POST",
+        "Router",
+        ".head",
+        ".options",
+    ]
+    .iter()
+    .any(|marker| original.contains(marker));
+    let (facts, adapted) = semantic::parse(ext_lower, original, candidate);
+    let content = adapted.as_deref().unwrap_or(original);
+    let found = match ext_lower {
+        "java" | "kt" => spring::scan(rel_path, content),
+        "go" => gin::scan(rel_path, content),
+        "json" => adapters::openapi(rel_path, content),
+        "rs" if content.contains("route") || content.contains("#[") => {
+            scan_rust_file(rel_path, &adapters::mask_comments(content, false))
+        }
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "cts" | "mts" => {
+            if !rel_path.contains("/api/")
+                && !rel_path.starts_with("api/")
+                && !rel_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .starts_with("route.")
+                && ![
+                    ".use",
+                    ".get",
+                    ".post",
+                    ".put",
+                    ".patch",
+                    ".delete",
+                    ".head",
+                    ".options",
+                    ".route",
+                    "Router",
+                    "express",
+                    "fastify",
+                    "@Controller",
+                ]
+                .iter()
+                .any(|token| content.contains(token))
+            {
+                return FileIndex {
+                    fingerprint,
+                    routes: vec![],
+                    mounts,
+                    facts,
+                };
+            }
+            let source = adapters::mask_comments(content, false);
+            mounts.js(rel_path, &source);
+            adapters::javascript(rel_path, &source)
+        }
+        "py" => {
+            let source = adapters::mask_comments(content, true);
+            mounts.python(rel_path, &source);
+            adapters::python(rel_path, &source)
+        }
+        "cs" if content.contains("[Http") || content.contains(".Map") => {
+            adapters::dotnet(rel_path, &adapters::mask_comments(content, false))
+        }
+        "php" if content.contains("Route::") => {
+            adapters::laravel(rel_path, &adapters::mask_comments(content, false))
+        }
+        _ => Vec::new(),
+    };
 
-    Ok(routes)
+    if found.is_empty() {
+        return FileIndex {
+            fingerprint,
+            routes: vec![],
+            mounts,
+            facts,
+        };
+    }
+    let lines: Vec<_> = original.lines().collect();
+    let handlers = adapters::handler_docs(&lines, ext_lower);
+    for mut route in found {
+        if !matches!(
+            route.framework,
+            RouteFramework::SpringMvc | RouteFramework::OpenApi
+        ) {
+            adapters::enrich(&mut route, &lines, &handlers);
+        }
+
+        routes.push(route);
+    }
+    FileIndex {
+        routes,
+        mounts,
+        facts,
+        fingerprint,
+    }
 }
 
 // ---------- Rust (Axum & Actix-web) ----------
@@ -170,8 +465,7 @@ pub fn discover_workspace_routes(workspace_root: &Path) -> Result<Vec<Discovered
 fn rust_axum_route_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"\.route\s*\(\s*"([^"]+)"\s*,"#)
-            .expect("axum route regex is valid")
+        Regex::new(r#"\.route\s*\(\s*"([^"]+)"\s*,"#).expect("axum route regex is valid")
     })
 }
 
@@ -249,6 +543,10 @@ fn scan_rust_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             source_file: rel_path.to_string(),
             line_number: line_number_at_offset(content, whole.start()),
             handler_name,
+            summary: None,
+            group: None,
+            query_params: Vec::new(),
+            body_kind: None,
         });
     }
 
@@ -267,6 +565,10 @@ fn scan_rust_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             source_file: rel_path.to_string(),
             line_number: line_number_at_offset(content, whole.start()),
             handler_name,
+            summary: None,
+            group: None,
+            query_params: Vec::new(),
+            body_kind: None,
         });
     }
 
@@ -285,6 +587,10 @@ fn scan_rust_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             source_file: rel_path.to_string(),
             line_number: line_number_at_offset(content, whole.start()),
             handler_name: handler,
+            summary: None,
+            group: None,
+            query_params: Vec::new(),
+            body_kind: None,
         });
     }
 
@@ -318,6 +624,10 @@ fn scan_rust_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                 source_file: rel_path.to_string(),
                 line_number,
                 handler_name: handler,
+                summary: None,
+                group: None,
+                query_params: Vec::new(),
+                body_kind: None,
             });
         }
     }
@@ -422,7 +732,7 @@ fn convert_file_segments_to_route(segments: &[&str]) -> String {
 }
 
 fn strip_js_extension(file_name: &str) -> &str {
-    for ext in [".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs"] {
+    for ext in [".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts"] {
         if let Some(stripped) = file_name.strip_suffix(ext) {
             return stripped;
         }
@@ -430,7 +740,7 @@ fn strip_js_extension(file_name: &str) -> &str {
     file_name
 }
 
-fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
+fn scan_js_ts_file(rel_path: &str, content: &str, mounts: &mounts::Mounts) -> Vec<DiscoveredRoute> {
     let mut out = Vec::new();
     let segments: Vec<&str> = rel_path.split('/').collect();
 
@@ -453,6 +763,10 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                         source_file: rel_path.to_string(),
                         line_number: line_number_at_offset(content, whole.start()),
                         handler_name: Some(caps[1].to_string()),
+                        summary: None,
+                        group: None,
+                        query_params: Vec::new(),
+                        body_kind: None,
                     });
                 }
                 if !out.is_empty() {
@@ -476,16 +790,19 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             for caps in js_export_verb_re().captures_iter(content) {
                 let Some(whole) = caps.get(0) else { continue };
                 if let Ok(method) = HttpMethod::from_str(&caps[1]) {
-                    exported_verbs.push((method, line_number_at_offset(content, whole.start()), caps[1].to_string()));
+                    exported_verbs.push((
+                        method,
+                        line_number_at_offset(content, whole.start()),
+                        caps[1].to_string(),
+                    ));
                 }
             }
 
             if !exported_verbs.is_empty() {
                 let is_next_pages_api =
                     rel_path.starts_with("pages/api/") || rel_path.contains("/pages/api/");
-                let is_astro = content.contains("APIRoute")
-                    || content.contains("astro")
-                    || !is_next_pages_api;
+                let is_astro =
+                    content.contains("APIRoute") || content.contains("astro") || !is_next_pages_api;
                 let fw = if is_astro {
                     RouteFramework::Astro
                 } else {
@@ -499,6 +816,10 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                         source_file: rel_path.to_string(),
                         line_number,
                         handler_name: Some(handler),
+                        summary: None,
+                        group: None,
+                        query_params: Vec::new(),
+                        body_kind: None,
                     });
                 }
                 return out;
@@ -512,7 +833,8 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                 for caps in js_req_method_check_re().captures_iter(content) {
                     let Some(whole) = caps.get(0) else { continue };
                     if let Ok(method) = HttpMethod::from_str(&caps[1]) {
-                        detected_methods.push((method, line_number_at_offset(content, whole.start())));
+                        detected_methods
+                            .push((method, line_number_at_offset(content, whole.start())));
                     }
                 }
                 if detected_methods.is_empty() {
@@ -526,6 +848,10 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                         source_file: rel_path.to_string(),
                         line_number,
                         handler_name: Some("default".to_string()),
+                        summary: None,
+                        group: None,
+                        query_params: Vec::new(),
+                        body_kind: None,
                     });
                 }
                 return out;
@@ -534,8 +860,7 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
     }
 
     // 3. Express / Fastify imperative registrations
-    let file_mentions_fastify =
-        content.contains("fastify") || content.contains("Fastify");
+    let file_mentions_fastify = content.contains("fastify") || content.contains("Fastify");
 
     for caps in js_fastify_route_obj_re().captures_iter(content) {
         let Some(whole) = caps.get(0) else { continue };
@@ -549,9 +874,21 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             source_file: rel_path.to_string(),
             line_number: line_number_at_offset(content, whole.start()),
             handler_name: None,
+            summary: None,
+            group: None,
+            query_params: Vec::new(),
+            body_kind: None,
         });
     }
 
+    static ROUTER: OnceLock<Regex> = OnceLock::new();
+    let routers: BTreeSet<_> = ROUTER
+        .get_or_init(|| Regex::new(r"(\w+)\s*=\s*(?:express\.)?Router\s*\(").unwrap())
+        .captures_iter(content)
+        .map(|c| c[1].to_string())
+        .collect();
+    static HANDLER: OnceLock<Regex> = OnceLock::new();
+    let handler = HANDLER.get_or_init(|| Regex::new(r"^\s*,\s*([\w.]+)\s*\)").unwrap());
     for caps in js_imperative_route_re().captures_iter(content) {
         let Some(whole) = caps.get(0) else { continue };
         let receiver = &caps[1];
@@ -561,7 +898,7 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             "app" | "router" | "fastify" | "server" | "api" | "v1" | "routes"
         ) || lower_recv.ends_with("router")
             || lower_recv.ends_with("app");
-        if !is_likely_router {
+        if !is_likely_router && !routers.contains(receiver) && !mounts.contains(receiver) {
             continue;
         }
         let raw_path = &caps[3];
@@ -576,14 +913,22 @@ fn scan_js_ts_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
         } else {
             RouteFramework::Express
         };
-        out.push(DiscoveredRoute {
-            method,
-            path: clean_route_path(raw_path),
-            framework,
-            source_file: rel_path.to_string(),
-            line_number: line_number_at_offset(content, whole.start()),
-            handler_name: None,
-        });
+        for path in mounts.paths(receiver, raw_path) {
+            out.push(DiscoveredRoute {
+                method,
+                path,
+                framework,
+                source_file: rel_path.to_string(),
+                line_number: line_number_at_offset(content, whole.start()),
+                handler_name: handler
+                    .captures(&content[whole.end()..])
+                    .map(|c| c[1].to_string()),
+                summary: None,
+                group: None,
+                query_params: Vec::new(),
+                body_kind: None,
+            });
+        }
     }
 
     out
@@ -604,18 +949,15 @@ fn py_decorator_verb_re() -> &'static Regex {
 fn py_flask_route_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r#"@([A-Za-z_][A-Za-z0-9_.]*)\.route\s*\(\s*['"]([^'"]+)['"]([^\)]*)\)"#,
-        )
-        .expect("flask route decorator regex is valid")
+        Regex::new(r#"@([A-Za-z_][A-Za-z0-9_.]*)\.route\s*\(\s*['"]([^'"]+)['"]([^\)]*)\)"#)
+            .expect("flask route decorator regex is valid")
     })
 }
 
 fn py_methods_arg_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]"#)
-            .expect("flask methods regex is valid")
+        Regex::new(r#"methods\s*=\s*[\[\(]([^\]\)]+)[\]\)]"#).expect("flask methods regex is valid")
     })
 }
 
@@ -643,7 +985,8 @@ fn find_next_py_def(after_slice: &str) -> Option<String> {
 fn scan_python_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
     let mut out = Vec::new();
     let mentions_flask = content.contains("flask") || content.contains("Flask");
-    let mentions_fastapi = content.contains("fastapi") || content.contains("FastAPI") || content.contains("APIRouter");
+    let mentions_fastapi =
+        content.contains("fastapi") || content.contains("FastAPI") || content.contains("APIRouter");
 
     // @app.get("/items") / @router.post("/items") (FastAPI or Flask 2+)
     for caps in py_decorator_verb_re().captures_iter(content) {
@@ -665,6 +1008,10 @@ fn scan_python_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
             source_file: rel_path.to_string(),
             line_number: line_number_at_offset(content, whole.start()),
             handler_name,
+            summary: None,
+            group: None,
+            query_params: Vec::new(),
+            body_kind: None,
         });
     }
 
@@ -696,6 +1043,10 @@ fn scan_python_file(rel_path: &str, content: &str) -> Vec<DiscoveredRoute> {
                 source_file: rel_path.to_string(),
                 line_number,
                 handler_name: handler_name.clone(),
+                summary: None,
+                group: None,
+                query_params: Vec::new(),
+                body_kind: None,
             });
         }
     }

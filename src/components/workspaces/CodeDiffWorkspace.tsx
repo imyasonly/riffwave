@@ -818,13 +818,13 @@ export function CodeDiffWorkspace() {
   // Drain queued standalone / OS "Open With" files once CodeDiffWorkspace is ready
   useEffect(() => {
     if (queuedOpenFiles.length === 0) return;
-    const batch = queuedOpenFiles;
-    setMaximizedGitView(null);
+    const batch = queuedOpenFiles.filter((item) => !item.workspace || item.workspace === workspacePath);
+    if (batch.length) setMaximizedGitView(null);
     for (const item of batch) {
-      openFile(item.path);
+      openFile(item.path, { line: item.line, col: item.col });
     }
-    ackQueuedOpenFiles(batch.map((item) => item.id));
-  }, [queuedOpenFiles, ackQueuedOpenFiles, openFile]);
+    ackQueuedOpenFiles(queuedOpenFiles.map((item) => item.id));
+  }, [queuedOpenFiles, ackQueuedOpenFiles, openFile, workspacePath]);
 
   // Collapse sidebar once when entering standalone-only mode with no workspace
   const autoCollapsedStandaloneRef = useRef(false);

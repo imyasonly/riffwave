@@ -16,6 +16,12 @@ serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "fs", "net", "io-util"] }
 toml = "0.8"
+tree-sitter = "0.25"
+tree-sitter-go = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-typescript = "0.23"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 

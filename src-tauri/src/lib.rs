@@ -58,7 +58,7 @@ use commands::{
         harness_upsert_provider, HarnessState,
     },
     http::{
-        http_discover_routes, http_execute_request, http_load_collections, http_save_request,
+        http_clear_history, http_discover_routes, http_execute_request, http_load_collections, http_save_request,
         HttpState,
     },
     ops::{
@@ -364,6 +364,7 @@ pub fn run() {
             http_save_request,
             http_execute_request,
             http_discover_routes,
+            http_clear_history,
             // core-ops
             ops_list_hosts,
             ops_save_host,

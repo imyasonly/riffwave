@@ -1,3 +1,4 @@
+import { RouteCatalog } from "./RouteCatalog";
 import { useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -6,8 +7,6 @@ import {
   CopyPlus,
   FolderOpen,
   Plus,
-  Radar,
-  RefreshCw,
   Search,
   Trash2,
   X,
@@ -22,8 +21,8 @@ import { displayCollectionName, methodStyle, statusStyle } from "./utils";
 export type SidebarTabId = "collections" | "routes" | "history";
 
 interface CollectionSidebarProps {
-  isTauri: boolean;
-  hasWorkspace: boolean;
+  stats?:import("@/types/riffwave").ScanStats;
+  selectedRoute?: DiscoveredRoute;
   activeTab: SidebarTabId;
   onTabChange: (tab: SidebarTabId) => void;
   requests: HttpRequestSpec[];
@@ -43,8 +42,7 @@ interface CollectionSidebarProps {
 }
 
 export function CollectionSidebar({
-  isTauri,
-  hasWorkspace,
+  stats,selectedRoute,
   activeTab,
   onTabChange,
   requests,
@@ -63,7 +61,6 @@ export function CollectionSidebar({
   onClearHistory,
 }: CollectionSidebarProps) {
   const [filterQuery, setFilterQuery] = useState("");
-  const [routeFilter, setRouteFilter] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -90,26 +87,13 @@ export function CollectionSidebar({
     return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [requests, filterQuery]);
 
-  const filteredRoutes = useMemo(() => {
-    const q = routeFilter.trim().toLowerCase();
-    if (!q) return discoveredRoutes;
-    return discoveredRoutes.filter(
-      (r) =>
-        r.path.toLowerCase().includes(q) ||
-        r.method.toLowerCase().includes(q) ||
-        r.handlerName.toLowerCase().includes(q) ||
-        r.sourceFile.toLowerCase().includes(q) ||
-        r.framework.toLowerCase().includes(q)
-    );
-  }, [discoveredRoutes, routeFilter]);
-
   const toggleGroup = (col: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [col]: !prev[col] }));
   };
 
   return (
     <aside
-      className="w-[256px] shrink-0 border-r flex flex-col min-h-0"
+      className={`${activeTab === "routes" ? "w-[clamp(284px,24vw,400px)]" : "w-[256px]"} shrink-0 border-r flex flex-col min-h-0`}
       style={{
         backgroundColor: "var(--bg-panel)",
         borderColor: "var(--border-subtle)",
@@ -389,129 +373,8 @@ export function CollectionSidebar({
 
       {/* TAB 2: PROJECT ROUTES */}
       {activeTab === "routes" && (
-        <>
-          <div
-            className="p-2.5 border-b space-y-2 shrink-0"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <button
-              type="button"
-              onClick={onScanRoutes}
-              disabled={scanning}
-              className="rw-btn w-full justify-center py-1.5"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-              }}
-            >
-              {scanning ? (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
-              ) : (
-                <Radar className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              )}
-              <span>{scanning ? "正在扫描代码..." : "扫描代码路由"}</span>
-            </button>
-
-            {discoveredRoutes.length > 0 && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={routeFilter}
-                  onChange={(e) => setRouteFilter(e.target.value)}
-                  placeholder="筛选路径、框架或文件..."
-                  className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
-                />
-                {routeFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setRouteFilter("")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    aria-label="清空路由筛选"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-2 space-y-1.5">
-            {discoveredRoutes.length === 0 ? (
-              <div
-                className="m-1 rounded-[var(--radius-md)] border p-3.5 space-y-2"
-                style={{
-                  backgroundColor: "var(--bg-inset)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                  {!isTauri
-                    ? "桌面端解锁代码路由扫描"
-                    : !hasWorkspace
-                      ? "请先打开本地项目"
-                      : hasScannedRoutes
-                        ? "未在当前项目中发现接口路由"
-                        : "自动提取后端 API 路由"}
-                </div>
-                <p className="text-footnote text-[var(--text-muted)] leading-relaxed m-0">
-                  {!isTauri
-                    ? "当前处于 Web 预览模式，浏览器无法遍历本地磁盘代码。运行 pnpm tauri dev 启动桌面端后，内置 Rust AST / 正则扫描器将自动识别 Axum、Actix、Express、FastAPI、Next.js 与 Gin 路由。"
-                    : !hasWorkspace
-                      ? "在顶部项目切换器中打开包含后端代码的工作区目录后，即可扫描所有接口定义。"
-                      : hasScannedRoutes
-                        ? "暂未匹配到标准框架路由声明，你可以直接切换回「请求集合」手动创建 HTTP 请求。"
-                        : "点击上方「扫描代码路由」，提取后端代码中的 HTTP 路由并一键打开调试。"}
-                </p>
-              </div>
-            ) : filteredRoutes.length === 0 ? (
-              <div className="px-3 py-8 text-center text-footnote text-[var(--text-muted)]">
-                没有匹配「{routeFilter}」的路由
-              </div>
-            ) : (
-              filteredRoutes.map((route, idx) => {
-                const mStyle = methodStyle(route.method);
-                return (
-                  <button
-                    key={`${route.method}-${route.path}-${route.sourceFile}-${idx}`}
-                    type="button"
-                    onClick={() => onSelectRoute(route)}
-                    className="w-full text-left rounded-[var(--radius-sm)] p-2 border transition-colors hover:bg-[var(--bg-hover)] cursor-pointer space-y-1"
-                    style={{
-                      backgroundColor: "var(--bg-inset)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="inline-flex items-center justify-center rounded px-1.5 py-0.5 text-micro font-mono-code font-semibold shrink-0 min-w-[42px]"
-                        style={{ color: mStyle.color, backgroundColor: mStyle.bg }}
-                      >
-                        {route.method}
-                      </span>
-                      <span className="text-footnote font-mono-code text-[var(--text-primary)] truncate">
-                        {route.path}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 text-caption font-mono-code text-[var(--text-muted)]">
-                      <span className="truncate">
-                        {route.sourceFile}:{route.lineNumber}
-                      </span>
-                      <span
-                        className="px-1.5 py-0.5 rounded text-micro shrink-0"
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {route.framework}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </>
+        <RouteCatalog stats={stats} routes={discoveredRoutes} scanning={scanning} scanned={hasScannedRoutes}
+          onScan={onScanRoutes} onSelect={onSelectRoute} selected={selectedRoute} />
       )}
 
       {/* TAB 3: EXECUTION HISTORY */}
