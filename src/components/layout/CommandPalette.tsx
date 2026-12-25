@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Code2,
   CornerDownLeft,
+  Database,
   FileCode2,
   FileText,
   FolderOpen,
@@ -30,6 +31,7 @@ import { loadThreads } from "@/components/workspaces/ai-studio/storage";
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isImeComposing } from "@/lib/keyboard";
+import { isTabEnabled } from "@/lib/modules";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { THEME_PRESETS, type SymbolItem, type WorkspaceFileEntry } from "@/types/riffwave";
 
@@ -73,6 +75,7 @@ export function CommandPalette() {
     pickWorkspace,
     pickAndOpenFiles,
     setActiveTab,
+    enabledModules,
     setLaunchpadOpen,
     setThemePreset,
     openModelHub,
@@ -138,12 +141,25 @@ export function CommandPalette() {
   }, [activeEditorStatus?.content, activeEditorStatus?.language, commandPaletteOpen, mode]);
 
   const commands = useMemo<OmnibarItem[]>(() => {
-    const base: OmnibarItem[] = [
+    const navItems: OmnibarItem[] = [
       { id: "cmd-ai", kind: "command", group: "模块导航", label: "前往 AI Studio（对话与多协议编排）", shortcut: formatShortcut("workbench.navAi"), icon: MessageSquare, run: () => setActiveTab("ai") },
       { id: "cmd-code", kind: "command", group: "模块导航", label: "前往 Code & Diff（Monaco 与词级比对）", shortcut: formatShortcut("workbench.navCode"), icon: Code2, run: () => setActiveTab("code") },
       { id: "cmd-git", kind: "command", group: "模块导航", label: "前往 Git Pro（提交图谱与 3-Way 合并）", shortcut: formatShortcut("workbench.navGit"), icon: GitBranch, run: () => setActiveTab("git") },
       { id: "cmd-api", kind: "command", group: "模块导航", label: "前往 API Lab（原生接口调试）", shortcut: formatShortcut("workbench.navApi"), icon: TerminalSquare, run: () => setActiveTab("api") },
       { id: "cmd-ops", kind: "command", group: "模块导航", label: "前往 Deploy & Ops（服务器与 SFTP）", shortcut: formatShortcut("workbench.navOps"), icon: Rocket, run: () => setActiveTab("ops") },
+      { id: "cmd-db", kind: "command", group: "模块导航", label: "前往 DB Studio（多数据库查询、数据浏览与 MCP）", shortcut: formatShortcut("workbench.navDb"), icon: Database, run: () => setActiveTab("db") },
+    ];
+    const navTabByCmd: Record<string, "ai" | "code" | "git" | "api" | "ops" | "db"> = {
+      "cmd-ai": "ai",
+      "cmd-code": "code",
+      "cmd-git": "git",
+      "cmd-api": "api",
+      "cmd-ops": "ops",
+      "cmd-db": "db",
+    };
+    const base: OmnibarItem[] = [
+      ...navItems.filter((item) => isTabEnabled(navTabByCmd[item.id], enabledModules)),
+      { id: "cmd-manage-modules", kind: "command", group: "设置与外观", label: "管理工作区模块（显示 / 隐藏 AI、Code、API、Ops、DB）", icon: SlidersHorizontal, run: () => openSettings("appearance", "modules") },
       { id: "cmd-home", kind: "command", group: "项目与工作区", label: "打开项目启动台（切换 / 无项目对话）", icon: Home, run: () => setLaunchpadOpen(true) },
       { id: "cmd-open-folder", kind: "command", group: "项目与工作区", label: "打开本地项目目录...", icon: FolderOpen, run: () => void pickWorkspace() },
       { id: "cmd-open-file", kind: "command", group: "项目与工作区", label: "打开本地文件（支持大文件 / 日志 / PDF / Office）...", icon: FileText, run: () => void pickAndOpenFiles() },
@@ -205,6 +221,7 @@ export function CommandPalette() {
     return base;
   }, [
     createQuickCheckpoint,
+    enabledModules,
     formatShortcut,
     hasWorkspace,
     openKeymapModal,

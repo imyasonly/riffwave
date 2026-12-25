@@ -43,8 +43,9 @@ type PickedLines = { id: string; file: Entry; patch: GitFileDiff; index: number;
 const savedPositions = new Map<string, ReadingPosition>();
 
 export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty, unsaved, onOpenDiff, onOpenFile, onRefresh }: Props) {
-  const { workspacePath, handoffToAi, notify, refreshCheckpoints, agentEditingPaths, gitStatus } = useWorkbench();
-  const positionKey = JSON.stringify([workspacePath, paneId, source]);
+  const { workspacePath, activeGitRepoPath, handoffToAi, notify, refreshCheckpoints, agentEditingPaths, gitStatus } = useWorkbench();
+  const repoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
+  const positionKey = JSON.stringify([repoPath, paneId, source]);
   const restorePosition = useRef(savedPositions.get(positionKey));
   const [query, setQuery] = useState(() => restorePosition.current?.query ?? "");
   const [picked, setPicked] = useState<PickedLines | null>(null);
@@ -76,7 +77,7 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
     const load = async () => {
       if (source.kind === "working") return;
       if (source.kind === "checkpoint") {
-        const data = await riffwaveApi.gitReviewCheckpoint(workspacePath, source.refName);
+        const data = await riffwaveApi.gitReviewCheckpoint(repoPath, source.refName);
         if (cancelled) return;
         setSnapshot(data);
         // 撤回相邻块会改变序号，只沿用原始行号和内容都未改变的审阅标记。
@@ -98,14 +99,14 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
         return;
       }
       const files = source.kind === "commit"
-        ? await riffwaveApi.gitCommitFiles(workspacePath, source.oid)
-        : await riffwaveApi.gitCompareRefsFiles(workspacePath, source.base, source.target);
+        ? await riffwaveApi.gitCommitFiles(repoPath, source.oid)
+        : await riffwaveApi.gitCompareRefsFiles(repoPath, source.base, source.target);
       if (!cancelled) setEntries(files.map((f) => ({ filePath: f.path, staged: false })));
     };
     void load().catch((e) => { if (!cancelled) setError(message(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [workspacePath, source, revision, reload]);
+  }, [repoPath, source, revision, reload]);
 
   const untracked = useMemo(() => new Set(review.unstagedFiles.filter((f) => f.isUntracked).map((f) => f.path)), [review]);
   const selectable = useMemo(() => new Set([
@@ -204,10 +205,10 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
       if (patch || folded || pending.current.has(key)) continue;
       pending.current.add(key);
       const call = source.kind === "working"
-        ? riffwaveApi.gitFileDiff(workspacePath, file.filePath, file.staged)
+        ? riffwaveApi.gitFileDiff(repoPath, file.filePath, file.staged)
         : source.kind === "commit"
-          ? riffwaveApi.gitCommitFileDiff(workspacePath, source.oid, file.filePath)
-          : riffwaveApi.gitCompareRefsFileDiff(workspacePath, source.base, source.target, file.filePath);
+          ? riffwaveApi.gitCommitFileDiff(repoPath, source.oid, file.filePath)
+          : riffwaveApi.gitCompareRefsFileDiff(repoPath, source.base, source.target, file.filePath);
       void call.catch((e) => ({ error: message(e) })).then((result) => {
         if (current !== generation.current) return;
         pending.current.delete(key);
@@ -239,15 +240,15 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
     if (busy || dirty.has(file.filePath)) return;
     setBusy(true);
     try {
-      const fresh = await riffwaveApi.gitFileDiff(workspacePath, file.filePath, file.staged);
+      const fresh = await riffwaveApi.gitFileDiff(repoPath, file.filePath, file.staged);
       if (JSON.stringify(fresh.hunks) !== JSON.stringify(patch.hunks)) {
         setReload((v) => v + 1);
         throw new Error("文件已变化，已刷新差异，请重新选择");
       }
       if (lines?.size) {
-        await riffwaveApi.gitStageLines(workspacePath, file.filePath, index, [...lines].sort((a, b) => a - b), file.staged);
-      } else if (!file.staged && untracked.has(file.filePath)) await riffwaveApi.gitStageFile(workspacePath, file.filePath);
-      else await riffwaveApi.gitStageHunk(workspacePath, file.filePath, index, file.staged);
+        await riffwaveApi.gitStageLines(repoPath, file.filePath, index, [...lines].sort((a, b) => a - b), file.staged);
+      } else if (!file.staged && untracked.has(file.filePath)) await riffwaveApi.gitStageFile(repoPath, file.filePath);
+      else await riffwaveApi.gitStageHunk(repoPath, file.filePath, index, file.staged);
       setPicked(null);
       await onRefresh([file.filePath]);
     } catch (e) {
@@ -261,7 +262,7 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
     if (!undo || busy || source.kind !== "checkpoint" || !snapshot || protectedWork) return;
     setBusy(true);
     try {
-      const backup = await riffwaveApi.gitUndoCheckpointReview(workspacePath, source.refName, snapshot.version, undo);
+      const backup = await riffwaveApi.gitUndoCheckpointReview(repoPath, source.refName, snapshot.version, undo);
       await Promise.all([onRefresh(undo === "all" ? snapshot.files.map((f) => f.path) : [undo.filePath], undo === "all"), refreshCheckpoints()]);
       notify("success", undo === "all" ? "已恢复工作区" : "已撤回所选代码块", "自动备份 " + backup.split("/").pop());
     } catch (e) {

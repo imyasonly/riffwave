@@ -11,6 +11,9 @@ import type * as Monaco from "monaco-editor";
 import {
   ArrowLeft,
   ArrowRight,
+  Code2,
+  Columns2,
+  Eye,
   GitCompareArrows,
   History,
   Loader2,
@@ -23,6 +26,22 @@ import {
 } from "lucide-react";
 import { AiPatchReview } from "./AiPatchReview";
 import { applyInlinePatch, inlineBlocks, type FilePatch } from "./aiPatch";
+import {
+  readStoredMarkdownLayout,
+  resolveInitialPreviewLayout,
+  resolvePreviewSpec,
+  saveStoredMarkdownLayout,
+  type PreviewLayout,
+} from "./previewMode";
+import {
+  DataTablePreview,
+  HtmlLivePreview,
+  ImageZoomPreview,
+  MarkdownRichPreview,
+  SqlSchemaPreview,
+  StructuredTreePreview,
+} from "./RichPreviewPane";
+import { getFileName, inferLanguageTag } from "./types";
 import { Skeleton } from "@/components/ui";
 import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath, splitFileForFs } from "@/lib/file-path";
@@ -35,7 +54,7 @@ import {
   syncMonacoTheme,
 } from "@/lib/monaco";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import type { SymbolItem, SymbolLocation } from "@/types/riffwave";
+import type { DocumentInspection, SymbolItem, SymbolLocation } from "@/types/riffwave";
 import type { EditorBufferState } from "./types";
 import type { UnifiedCodeEditorHandle } from "./UnifiedCodeEditor";
 
@@ -197,6 +216,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       highlightLine,
       jumpTarget,
       saving,
+      isFocusedPane,
       onFocusPane,
       onChangeDraft,
       onSave,
@@ -238,6 +258,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     const [formatting, setFormatting] = useState(false);
     const [symbolResults, setSymbolResults] = useState<{ title: string; items: SymbolLocation[] } | null>(null);
     const [activeSymbolIdx, setActiveSymbolIdx] = useState(0);
+    const [inspection, setInspection] = useState<DocumentInspection | null>(null);
 
     // Inline AI Edit (Ctrl+I) state
     const [inlineOpen, setInlineOpen] = useState(false);
@@ -256,6 +277,28 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     const inlineInputRef = useRef<HTMLInputElement>(null);
 
     const language = buffer?.language || "text";
+    const resolvedLang = useMemo(() => inferLanguageTag(filePath, buffer?.language), [filePath, buffer?.language]);
+    const previewSpec = useMemo(() => resolvePreviewSpec(filePath, buffer?.language), [filePath, buffer?.language]);
+    const [previewLayout, setPreviewLayout] = useState<PreviewLayout>(() =>
+      resolveInitialPreviewLayout(
+        resolvePreviewSpec(filePath, buffer?.language),
+        readStoredMarkdownLayout(),
+        Boolean(jumpTarget && !appliedJumps.has(jumpTarget))
+      )
+    );
+    const previewLayoutRef = useRef<PreviewLayout>(previewLayout);
+    previewLayoutRef.current = previewLayout;
+    const previewSpecRef = useRef(previewSpec);
+    previewSpecRef.current = previewSpec;
+    const applyPreviewLayout = useCallback(
+      (next: PreviewLayout) => {
+        setPreviewLayout(next);
+        if (previewSpecRef.current?.kind === "markdown") {
+          saveStoredMarkdownLayout(next);
+        }
+      },
+      []
+    );
     const monacoLang = useMemo(() => mapToMonacoLanguage(filePath, language), [filePath, language]);
     const isReadOnly = Boolean(buffer?.readOnly || buffer?.blockedReason);
     const isBufferLoaded = Boolean(buffer?.loaded);
@@ -335,6 +378,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       lookupSymbol: null as null | ((mode: "definition" | "usages", override?: { position: Monaco.IPosition; word: string; qualifier: string | null }) => Promise<void>),
       triggerAskAi: null as null | (() => void),
       openInlineEdit: null as null | (() => void),
+      togglePreview: null as null | (() => void),
     });
     latestRef.current = {
       onSave,
@@ -355,7 +399,77 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       lookupSymbol: latestRef.current.lookupSymbol,
       triggerAskAi: latestRef.current.triggerAskAi,
       openInlineEdit: latestRef.current.openInlineEdit,
+      togglePreview: latestRef.current.togglePreview,
     };
+
+    const togglePreviewMode = useCallback(() => {
+      if (!previewSpecRef.current) return;
+      const next: PreviewLayout = previewLayoutRef.current === "preview" ? "code" : "preview";
+      applyPreviewLayout(next);
+    }, [applyPreviewLayout]);
+    latestRef.current.togglePreview = togglePreviewMode;
+
+    // Reset preview mode when switching file or preview kind
+    useEffect(() => {
+      setInspection(null);
+      const spec = resolvePreviewSpec(filePath, buffer?.language);
+      setPreviewLayout(
+        resolveInitialPreviewLayout(
+          spec,
+          readStoredMarkdownLayout(),
+          Boolean(pendingJumpRef.current && !appliedJumps.has(pendingJumpRef.current))
+        )
+      );
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [filePath, previewSpec?.kind]);
+
+    // Ctrl+Shift+V shortcut works even when Monaco is hidden in pure preview mode
+    useEffect(() => {
+      if (!isFocusedPane || !previewSpec) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") {
+          e.preventDefault();
+          togglePreviewMode();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [isFocusedPane, previewSpec, togglePreviewMode]);
+
+    // Ensure Monaco recalculates layout when coming back from pure preview mode or switching split
+    useEffect(() => {
+      if (previewLayout !== "preview") {
+        const rafId = requestAnimationFrame(() => editorRef.current?.layout());
+        return () => cancelAnimationFrame(rafId);
+      }
+    }, [previewLayout]);
+
+    // Lazy structural inspection for SQL / table / tree previews
+    useEffect(() => {
+      if (
+        !isBufferLoaded ||
+        previewLayout === "code" ||
+        !previewSpec ||
+        (previewSpec.kind !== "sql" && previewSpec.kind !== "table" && previewSpec.kind !== "tree")
+      ) {
+        return;
+      }
+      let cancelled = false;
+      const timer = window.setTimeout(() => {
+        void riffwaveApi
+          .inspectDocument(draftText, resolvedLang)
+          .then((res) => {
+            if (!cancelled) setInspection(res);
+          })
+          .catch(() => {
+            if (!cancelled) setInspection(null);
+          });
+      }, 250);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    }, [draftText, isBufferLoaded, previewLayout, previewSpec, resolvedLang]);
 
     // Load symbols lazily in background for breadcrumb tracking
     useEffect(() => {
@@ -734,29 +848,43 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       };
     }, []);
 
+    const ensureEditorVisible = useCallback((fn: () => void) => {
+      if (previewSpecRef.current && previewLayoutRef.current === "preview") {
+        applyPreviewLayout("split");
+        requestAnimationFrame(() => {
+          editorRef.current?.layout();
+          fn();
+        });
+      } else {
+        fn();
+      }
+    }, [applyPreviewLayout]);
+
     useImperativeHandle(
       ref,
       () => ({
-        openFind: () => editorRef.current?.trigger("rw", "actions.find", null),
-        openReplace: () => editorRef.current?.trigger("rw", "editor.action.startFindReplaceAction", null),
-        openGoToLine: () => editorRef.current?.trigger("rw", "editor.action.gotoLine", null),
-        openOutline: () => editorRef.current?.trigger("rw", "editor.action.quickOutline", null),
+        openFind: () => ensureEditorVisible(() => editorRef.current?.trigger("rw", "actions.find", null)),
+        openReplace: () => ensureEditorVisible(() => editorRef.current?.trigger("rw", "editor.action.startFindReplaceAction", null)),
+        openGoToLine: () => ensureEditorVisible(() => editorRef.current?.trigger("rw", "editor.action.gotoLine", null)),
+        openOutline: () => ensureEditorVisible(() => editorRef.current?.trigger("rw", "editor.action.quickOutline", null)),
         goToDefinition: () => void lookupSymbol("definition"),
         findUsages: () => void lookupSymbol("usages"),
         formatDocument: () => void runFormat(),
         save: () => latestRef.current.onSave(),
         jumpToLine: (line: number, col?: number) => {
-          const editor = editorRef.current;
-          const model = editor?.getModel();
-          if (!editor || !model) return;
-          const safeLine = Math.min(model.getLineCount(), Math.max(1, line));
-          editor.setPosition({ lineNumber: safeLine, column: Math.max(1, col ?? 1) });
-          editor.revealLineInCenter(safeLine);
-          editor.focus();
+          ensureEditorVisible(() => {
+            const editor = editorRef.current;
+            const model = editor?.getModel();
+            if (!editor || !model) return;
+            const safeLine = Math.min(model.getLineCount(), Math.max(1, line));
+            editor.setPosition({ lineNumber: safeLine, column: Math.max(1, col ?? 1) });
+            editor.revealLineInCenter(safeLine);
+            editor.focus();
+          });
         },
-        focus: () => editorRef.current?.focus(),
+        focus: () => ensureEditorVisible(() => editorRef.current?.focus()),
       }),
-      [lookupSymbol, runFormat]
+      [ensureEditorVisible, lookupSymbol, runFormat]
     );
 
     // Mount standalone Monaco Editor directly (eliminates @monaco-editor/react blank-file race forever!)
@@ -791,6 +919,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => latestRef.current.onSave());
       editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyL, () => latestRef.current.triggerAskAi?.());
       editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyI, () => latestRef.current.openInlineEdit?.());
+      editor.addCommand(m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.KeyV, () => latestRef.current.togglePreview?.());
       editor.addCommand(m.KeyCode.F12, () => void latestRef.current.lookupSymbol?.("definition"));
       editor.addCommand(m.KeyMod.Shift | m.KeyCode.F12, () => void latestRef.current.lookupSymbol?.("usages"));
 
@@ -1090,6 +1219,10 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         return;
       }
       if (appliedJumps.has(jumpTarget)) return;
+      if (previewSpec && previewLayout === "preview") {
+        setPreviewLayout("split");
+        return;
+      }
       appliedJumps.add(jumpTarget);
 
       const safeLine = Math.min(model.getLineCount(), Math.max(1, jumpTarget.line));
@@ -1116,7 +1249,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         cancelAnimationFrame(rafId);
         window.clearTimeout(timerId);
       };
-    }, [draftText, isBufferLoaded, jumpTarget, uriString]);
+    }, [draftText, isBufferLoaded, jumpTarget, previewLayout, previewSpec, uriString]);
 
     useEffect(() => {
       const col = highlightDecRef.current;
@@ -1200,6 +1333,46 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           </div>
 
           <div className="flex items-center gap-1 max-w-full overflow-x-auto rw-scroll [&>*]:shrink-0">
+            {previewSpec && (
+              <div
+                className="flex items-center p-0.5 rounded-[var(--radius-sm)] border mr-1"
+                style={{
+                  backgroundColor: "var(--bg-inset)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                role="tablist"
+                aria-label="文档预览模式"
+              >
+                {(
+                  [
+                    { id: "code", label: "源码", Icon: Code2 },
+                    { id: "split", label: "分栏", Icon: Columns2 },
+                    { id: "preview", label: previewSpec.label, Icon: Eye },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = previewLayout === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => applyPreviewLayout(id)}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors whitespace-nowrap"
+                      style={{
+                        backgroundColor: active ? "var(--bg-elevated)" : "transparent",
+                        color: active ? "var(--text-primary)" : "var(--text-muted)",
+                        fontWeight: active ? 600 : 500,
+                      }}
+                      title={`${label} (Ctrl+Shift+V 切换)`}
+                    >
+                      <Icon className="w-3 h-3 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setWordWrap((v) => !v)}
@@ -1426,19 +1599,177 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           </div>
         )}
 
-        {/* Standalone Monaco Editor Surface */}
-        <div className="relative flex-1 min-h-0 min-w-0">
-          <div ref={containerRef} className="w-full h-full" />
-          {!isBufferLoaded && !buffer?.blockedReason && (
+        {/* Standalone Monaco Editor + Optional Rich Preview Split Surface */}
+        <div className="relative flex-1 min-h-0 min-w-0 flex overflow-hidden">
+          <div
+            className={
+              previewSpec && previewLayout === "preview"
+                ? "hidden"
+                : previewSpec && previewLayout === "split"
+                  ? "relative w-1/2 min-w-0 min-h-0 border-r"
+                  : "relative flex-1 min-w-0 min-h-0"
+            }
+            style={previewSpec && previewLayout === "split" ? { borderColor: "var(--border-subtle)" } : undefined}
+          >
+            <div ref={containerRef} className="w-full h-full" />
+            {!isBufferLoaded && !buffer?.blockedReason && (
+              <div
+                className="absolute inset-0 p-4 space-y-2.5 z-10"
+                style={{ backgroundColor: "var(--bg-canvas)" }}
+              >
+                <Skeleton height={14} width="35%" />
+                <Skeleton height={14} width="72%" />
+                <Skeleton height={14} width="58%" />
+                <Skeleton height={14} width="84%" />
+                <Skeleton height={14} width="46%" />
+              </div>
+            )}
+          </div>
+
+          {previewSpec && previewLayout !== "code" && (
             <div
-              className="absolute inset-0 p-4 space-y-2.5 z-10"
+              className={
+                previewLayout === "split"
+                  ? "w-1/2 min-w-0 min-h-0 flex flex-col overflow-hidden"
+                  : "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+              }
               style={{ backgroundColor: "var(--bg-canvas)" }}
             >
-              <Skeleton height={14} width="35%" />
-              <Skeleton height={14} width="72%" />
-              <Skeleton height={14} width="58%" />
-              <Skeleton height={14} width="84%" />
-              <Skeleton height={14} width="46%" />
+              {!isBufferLoaded && !buffer?.blockedReason ? (
+                <div className="p-6 space-y-2.5">
+                  <Skeleton height={18} width="40%" />
+                  <Skeleton height={14} width="85%" />
+                  <Skeleton height={14} width="76%" />
+                  <Skeleton height={14} width="64%" />
+                </div>
+              ) : previewSpec.kind === "markdown" ? (
+                <MarkdownRichPreview
+                  content={draftText}
+                  onJumpToLine={(ln) => {
+                    if (previewLayout === "split") {
+                      const editor = editorRef.current;
+                      const model = editor?.getModel();
+                      if (editor && model) {
+                        const safeLine = Math.min(model.getLineCount(), Math.max(1, ln));
+                        editor.setPosition({ lineNumber: safeLine, column: 1 });
+                        editor.revealLineInCenter(safeLine);
+                      }
+                    }
+                  }}
+                />
+              ) : previewSpec.kind === "svg" ? (
+                <ImageZoomPreview
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(draftText)}`}
+                  alt={getFileName(filePath)}
+                  fileSize={buffer?.fileSize}
+                />
+              ) : previewSpec.kind === "html" ? (
+                <HtmlLivePreview content={draftText} />
+              ) : previewSpec.kind === "sql" ? (
+                inspection?.payload.kind === "sql" ? (
+                  <SqlSchemaPreview
+                    statements={inspection.payload.statements}
+                    tables={inspection.payload.tables}
+                    views={inspection.payload.views}
+                    indexes={inspection.payload.indexes}
+                    routines={inspection.payload.routines}
+                    triggers={inspection.payload.triggers}
+                    ctes={inspection.payload.ctes}
+                    diagnostics={inspection.diagnostics}
+                    onJumpToLine={(ln) => {
+                      ensureEditorVisible(() => {
+                        const editor = editorRef.current;
+                        const model = editor?.getModel();
+                        if (!editor || !model) return;
+                        const safeLine = Math.min(model.getLineCount(), Math.max(1, ln));
+                        editor.setPosition({ lineNumber: safeLine, column: 1 });
+                        editor.revealLineInCenter(safeLine);
+                        editor.focus();
+                      });
+                    }}
+                  />
+                ) : (
+                  <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    正在解析 SQL 结构...
+                  </div>
+                )
+              ) : previewSpec.kind === "table" ? (
+                inspection?.payload.kind === "table" ? (
+                  <DataTablePreview
+                    headers={inspection.payload.headers}
+                    columnTypes={inspection.payload.columnTypes}
+                    rows={inspection.payload.rows}
+                    totalRows={inspection.payload.totalRows}
+                    truncated={inspection.payload.truncated}
+                    delimiterLabel={inspection.payload.delimiter === "\t" ? "TAB" : inspection.payload.delimiter}
+                    onCopyCell={(v) => onNotify("info", "已复制单元格", v)}
+                  />
+                ) : (
+                  <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    正在解析表格数据...
+                  </div>
+                )
+              ) : previewSpec.kind === "tree" ? (
+                inspection?.payload.kind === "tree" ? (
+                  <StructuredTreePreview
+                    value={inspection.payload.value}
+                    rootType={inspection.payload.rootType}
+                    nodeCount={inspection.payload.nodeCount}
+                    maxDepth={inspection.payload.maxDepth}
+                    diagnostics={inspection.diagnostics}
+                    onJumpToLine={(ln) => {
+                      ensureEditorVisible(() => {
+                        const editor = editorRef.current;
+                        const model = editor?.getModel();
+                        if (!editor || !model) return;
+                        const safeLine = Math.min(model.getLineCount(), Math.max(1, ln));
+                        editor.setPosition({ lineNumber: safeLine, column: 1 });
+                        editor.revealLineInCenter(safeLine);
+                        editor.focus();
+                      });
+                    }}
+                    onCopyPath={(p) => onNotify("info", "已复制节点路径", p)}
+                  />
+                ) : inspection && !inspection.valid ? (
+                  <div className="flex-1 flex items-center justify-center p-6">
+                    <div
+                      className="max-w-[440px] w-full rounded-[var(--radius-md)] border p-4 space-y-2"
+                      style={{ backgroundColor: "var(--status-err-soft)", borderColor: "var(--status-err)" }}
+                    >
+                      <div className="text-body-sm font-semibold" style={{ color: "var(--status-err)" }}>
+                        {inspection.summary || "文档存在语法错误"}
+                      </div>
+                      {inspection.diagnostics.map((d, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            ensureEditorVisible(() => {
+                              const editor = editorRef.current;
+                              const model = editor?.getModel();
+                              if (!editor || !model) return;
+                              const safeLine = Math.min(model.getLineCount(), Math.max(1, d.line));
+                              editor.setPosition({ lineNumber: safeLine, column: Math.max(1, d.col) });
+                              editor.revealLineInCenter(safeLine);
+                              editor.focus();
+                            });
+                          }}
+                          className="block text-left font-mono-code text-footnote text-[var(--text-primary)] hover:underline cursor-pointer"
+                        >
+                          L{d.line}:{d.col} {d.message}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                    正在解析文档结构...
+                  </div>
+                )
+              ) : null}
             </div>
           )}
         </div>

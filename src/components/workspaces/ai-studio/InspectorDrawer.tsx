@@ -31,6 +31,7 @@ type InspectorTab = "changes" | "runtime" | "worktrees" | "usage";
 export function InspectorDrawer({ onClose, width = 320 }: InspectorDrawerProps) {
   const {
     workspacePath,
+    activeGitRepoPath,
     hasWorkspace,
     isTauri,
     gitStatus,
@@ -44,6 +45,8 @@ export function InspectorDrawer({ onClose, width = 320 }: InspectorDrawerProps) 
     openPluginsHub,
     notify,
   } = useWorkbench();
+
+  const repoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
 
   const [tab, setTab] = useState<InspectorTab>("changes");
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
@@ -89,7 +92,7 @@ export function InspectorDrawer({ onClose, width = 320 }: InspectorDrawerProps) 
     if (diffCache[filePath]) return;
     setLoadingDiff(filePath);
     try {
-      const diff = await riffwaveApi.gitFileDiff(workspacePath, filePath, isStaged);
+      const diff = await riffwaveApi.gitFileDiff(repoPath, filePath, isStaged);
       setDiffCache((prev) => ({ ...prev, [filePath]: diff }));
     } catch {
       // keep clean empty diff

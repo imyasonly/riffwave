@@ -442,6 +442,8 @@ export function WorkingChangesView({
     return (
       <div
         key={`${isStagedRow ? "s" : "u"}-${file.path}`}
+        data-git-selected={isSelected ? "true" : undefined}
+        data-git-no-expand={confirmingDiscard ? "" : undefined}
         onContextMenu={(e) => {
           e.preventDefault();
           setFileCtxMenu({
@@ -451,9 +453,9 @@ export function WorkingChangesView({
             y: Math.min(e.clientY, Math.max(6, window.innerHeight - 356)),
           });
         }}
-        className="group rounded-[var(--radius-sm)] border transition-colors"
+        className="group rounded-[var(--radius-sm)] border transition-colors hover:bg-[var(--bg-hover)]"
         style={{
-          backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
+          backgroundColor: isSelected ? "var(--bg-selected)" : undefined,
           borderColor: isSelected ? "var(--border-default)" : "transparent",
         }}
       >
@@ -475,16 +477,17 @@ export function WorkingChangesView({
             </span>
             <div className="min-w-0 flex-1">
               <div
+                data-git-label=""
                 className="font-mono-code text-footnote truncate leading-tight"
                 style={{
-                  color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
-                  fontWeight: isSelected ? 600 : 400,
+                  color: "var(--text-primary)",
+                  fontWeight: isSelected ? 600 : 500,
                 }}
               >
                 {name}
               </div>
               {!hideDir && dir && (
-                <div className="text-caption font-mono-code text-[var(--text-muted)] truncate mt-0.5">
+                <div data-git-dir="" className="text-caption font-mono-code text-[var(--text-muted)] truncate mt-0.5">
                   {dir}
                 </div>
               )}
@@ -512,12 +515,14 @@ export function WorkingChangesView({
             </div>
           ) : (
             <div
+              data-git-row-tail=""
               className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
                 isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
               }`}
             >
               {showClPicker && changelists.length > 1 && (
                 <select
+                  data-git-action=""
                   value={file.changelistId ?? "default"}
                   onChange={(e) => void onMoveFileToChangelist(file.path, e.target.value)}
                   className="rw-input py-0 px-1 text-micro max-w-[82px]"
@@ -533,6 +538,7 @@ export function WorkingChangesView({
 
               <button
                 type="button"
+                data-git-action=""
                 disabled={isBusy}
                 onClick={() => void handleSingleStage(file.path, isStagedRow)}
                 className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
@@ -548,6 +554,7 @@ export function WorkingChangesView({
               {!isStagedRow && (
                 <button
                   type="button"
+                  data-git-action=""
                   disabled={isBusy}
                   onClick={() => setConfirmDiscardPath(file.path)}
                   className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer disabled:opacity-40"

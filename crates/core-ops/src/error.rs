@@ -22,6 +22,25 @@ pub enum OpsError {
         actual: String,
     },
 
+    #[error("SSH host key unknown for '{host}:{port}' ({algorithm} {fingerprint})")]
+    HostKeyUnknown {
+        host: String,
+        port: u16,
+        algorithm: String,
+        fingerprint: String,
+        openssh_key: String,
+    },
+
+    #[error("SSH host key changed for '{host}:{port}' (expected {expected}, got {actual})")]
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        algorithm: String,
+        expected: String,
+        actual: String,
+        openssh_key: String,
+    },
+
     #[error("failed to load SSH private key: {0}")]
     KeyLoadFailed(String),
 

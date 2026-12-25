@@ -1,6 +1,7 @@
 pub mod app_icon;
 pub mod bridge;
 pub mod code;
+pub mod db;
 pub mod git;
 pub mod harness;
 pub mod http;

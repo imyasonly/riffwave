@@ -1,4 +1,4 @@
-export type WorkspaceId = "ai" | "code" | "git" | "api" | "ops";
+export type WorkspaceId = "ai" | "code" | "git" | "api" | "ops" | "db";
 export type ThemeMode = "dark" | "light";
 export type ThemePresetId = "obsidian" | "paper" | "porcelain" | "terminal";
 
@@ -78,7 +78,7 @@ export interface ApplyAppIconResult {
 
 /* ======================== core-bridge ======================== */
 
-export type DiagnosticSource = "git_conflict" | "http_failure" | "ops_log_error" | "code_snippet";
+export type DiagnosticSource = "git_conflict" | "http_failure" | "ops_log_error" | "code_snippet" | "db_query_error";
 export type DiagnosticSeverity = "info" | "warning" | "error" | "critical";
 
 export interface DiagnosticContext {
@@ -1034,6 +1034,24 @@ export interface GitRepoStatus {
   conflictCount: number;
 }
 
+export interface GitRepoSummary {
+  repoRoot: string;
+  name: string;
+  relPath: string;
+  branch: string;
+  detached: boolean;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+  stagedCount: number;
+  unstagedCount: number;
+  untrackedCount: number;
+  conflictCount: number;
+  changeCount: number;
+  isRoot: boolean;
+  files: FileStatusEntry[];
+}
+
 export interface GitStashEntry {
   index: number;
   message: string;
@@ -1304,17 +1322,150 @@ export interface HttpCollectionsBundle {
 
 /* ======================== core-ops ======================== */
 
+export type OpsAuthKind = "key" | "password" | "inline_key" | "keyboard_interactive" | "agent";
+export type TunnelKind = "local" | "remote" | "dynamic";
+
+export interface AgentKeyInfoDto {
+  algorithm: string;
+  fingerprint: string;
+  comment: string;
+}
+
+export interface AgentStatusDto {
+  available: boolean;
+  location: string;
+  keys: AgentKeyInfoDto[];
+  error?: string | null;
+}
+
+export interface TunnelRuleDto {
+  id: string;
+  name: string;
+  kind: TunnelKind;
+  bindAddr: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+  autoStart: boolean;
+}
+
+export interface TunnelRuntimeDto {
+  rule: TunnelRuleDto;
+  active: boolean;
+  activeConnections: number;
+  totalConnections: number;
+  statusText: string;
+}
+
 export interface HostProfileDto {
   id: string;
   name: string;
   host: string;
   port: number;
   username: string;
-  authKind: "key" | "password";
+  authKind: OpsAuthKind;
   keyPath?: string;
   password?: string;
+  passphrase?: string;
+  inlineKeyPem?: string;
+  hasPassword?: boolean;
+  hasPassphrase?: boolean;
   regionTag?: string;
-  status: "online" | "degraded" | "offline";
+  group?: string;
+  color?: string;
+  notes?: string;
+  proxyUrl?: string;
+  jumpHostIds?: string[];
+  termType?: string;
+  keepaliveSecs?: number;
+  enableCwdTracking?: boolean;
+  mcpAccess?: boolean;
+  tunnels?: TunnelRuleDto[];
+  sftpBookmarks?: string[];
+  sftpRecentPaths?: string[];
+  lastConnectedAt?: string;
+  latencyMs?: number;
+  status: "online" | "degraded" | "offline" | "untested";
+}
+
+export interface HostKeyPromptPayload {
+  kind: "unknown" | "changed";
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  expectedFingerprint: string | null;
+  opensshKey: string;
+}
+
+export interface KnownHostEntryDto {
+  hostPort: string;
+  algorithm: string;
+  fingerprint: string;
+  opensshKey: string;
+}
+
+export interface ConnectionTestResultDto {
+  ok: boolean;
+  latencyMs: number;
+  fingerprint?: string | null;
+  keyAlgorithm?: string | null;
+  hostKeyStatus: string;
+  osBanner?: string | null;
+  hostname?: string | null;
+  error?: string | null;
+}
+
+export interface ImportedSshHostDto {
+  alias: string;
+  hostname: string;
+  user: string;
+  port: number;
+  identityFile?: string | null;
+  proxyJump?: string | null;
+  alreadyExists: boolean;
+}
+
+export interface SshShellSessionDto {
+  sessionId: string;
+  hostId: string;
+  title: string;
+}
+
+export interface SshShellAttachSnapshotDto {
+  backlog: string;
+  seq: number;
+  exited: boolean;
+  exitCode: number | null;
+  cwd: string | null;
+}
+
+export interface DiskMountSummary {
+  filesystem: string;
+  mountPoint: string;
+  usedGb: number;
+  totalGb: number;
+  usedPercent: number;
+}
+
+export interface HostSystemInfoDto {
+  osName: string;
+  kernel: string;
+  arch: string;
+  hostname: string;
+  cpuModel: string;
+  cpuCores: number;
+  ipAddresses: string;
+}
+
+export interface RemoteProcessDto {
+  pid: number;
+  user: string;
+  cpuPercent: number;
+  memPercent: number;
+  rssKb: number;
+  command: string;
+  ports: string[];
 }
 
 export interface ContainerSummary {
@@ -1322,10 +1473,10 @@ export interface ContainerSummary {
   name: string;
   image: string;
   status: string;
-  state: "running" | "restarting" | "exited";
+  state: "running" | "restarting" | "exited" | string;
   ports: string;
-  cpuPercent?: string;
-  memUsage?: string;
+  cpuPercent?: string | null;
+  memUsage?: string | null;
 }
 
 export interface HostMetricsDto {
@@ -1333,13 +1484,22 @@ export interface HostMetricsDto {
   collectedAt: string;
   cpuUsagePercent: number;
   cpuHistory: number[];
+  memHistory?: number[];
+  netRxBps?: number;
+  netTxBps?: number;
+  netRxHistory?: number[];
+  netTxHistory?: number[];
   memUsedMb: number;
   memTotalMb: number;
+  swapUsedMb?: number;
+  swapTotalMb?: number;
   diskUsedGb: number;
   diskTotalGb: number;
   diskMount: string;
+  disks?: DiskMountSummary[];
   loadAvg: [number, number, number];
   uptimeHuman: string;
+  systemInfo?: HostSystemInfoDto | null;
   containers: ContainerSummary[];
 }
 
@@ -1355,9 +1515,19 @@ export interface SshExecResult {
 export interface LogStreamLine {
   id: string;
   timestamp: string;
-  level: "info" | "warn" | "error";
+  level: "debug" | "info" | "warn" | "error";
   service: string;
   text: string;
+}
+
+export interface DiscoveredLogFileDto {
+  path: string;
+  sizeBytes: number;
+}
+
+export interface DiscoveredLogSourcesDto {
+  systemdUnits: string[];
+  logFiles: DiscoveredLogFileDto[];
 }
 
 export interface SftpEntry {
@@ -1366,7 +1536,19 @@ export interface SftpEntry {
   isDir: boolean;
   size: number;
   permissions: string;
+  permissionsOctal?: string | null;
   modifiedAt: string;
+}
+
+export interface SftpTransferItem {
+  transferId: string;
+  hostId: string;
+  direction: "upload" | "download";
+  name: string;
+  bytesDone: number;
+  totalBytes: number;
+  speedBps: number;
+  status: "running" | "done" | "cancelled" | "failed";
 }
 
 export interface DeployRecipeStep {
@@ -1374,6 +1556,7 @@ export interface DeployRecipeStep {
   command: string;
   status?: "pending" | "running" | "success" | "failed";
   output?: string;
+  durationMs?: number;
 }
 
 export interface DeployRecipeDto {
@@ -1384,4 +1567,471 @@ export interface DeployRecipeDto {
   targetDir: string;
   createCheckpointBeforeDeploy: boolean;
   steps: DeployRecipeStep[];
+  failureDiagnostic?: DiagnosticContext | null;
+}
+
+export interface QuickCommandDto {
+  id: string;
+  name: string;
+  command: string;
+  group: string;
+  sendEnter: boolean;
+}
+
+export interface AuditEntryDto {
+  v: number;
+  seq: number;
+  ts: string;
+  action: string;
+  hostId?: string | null;
+  hostLabel?: string | null;
+  hostAddr?: string | null;
+  summary: string;
+  ok: boolean;
+  detail?: string | null;
+  durationMs: number;
+  prev: string;
+  hash: string;
+}
+
+export interface AuditQueryResultDto {
+  entries: AuditEntryDto[];
+  chainValid: boolean;
+  totalRecords: number;
+  brokenAtSeq?: number | null;
+}
+
+export type OpsMcpAuthMode = "bearer_token" | "oauth_jwks";
+
+export interface OpsMcpOAuthSettingsDto {
+  issuer: string;
+  resource: string;
+  jwksFile: string;
+  requiredScope: string;
+  allowedSubjects: string[];
+}
+
+export interface OpsMcpSettingsDto {
+  enabled: boolean;
+  autoStartHttp: boolean;
+  httpBind: string;
+  authMode: OpsMcpAuthMode;
+  hasBearerToken: boolean;
+  bearerTokenPreview: string;
+  allowedOrigins: string[];
+  oauth: OpsMcpOAuthSettingsDto;
+  readOnlyMode: boolean;
+  useSavedCredentials: boolean;
+  allowCommands: boolean;
+  allowSudo: boolean;
+  allowFileTransfers: boolean;
+  allowFileWrites: boolean;
+  allowDestructiveOps: boolean;
+  allowDeployRecipes: boolean;
+  allowConfigImport: boolean;
+  auditEnabled: boolean;
+  commandGuardrailEnabled: boolean;
+  extraBlockedPatterns: string[];
+}
+
+export interface OpsMcpToolCatalogItemDto {
+  name: string;
+  category: string;
+  description: string;
+  readOnly: boolean;
+  destructive: boolean;
+  enabled: boolean;
+  blockedReason?: string | null;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface OpsMcpCallEventDto {
+  id: string;
+  ts: string;
+  transport: string;
+  tool: string;
+  hostId?: string | null;
+  hostLabel?: string | null;
+  summary: string;
+  ok: boolean;
+  error?: string | null;
+  durationMs: number;
+  subject?: string | null;
+}
+
+export interface OpsMcpStatusDto {
+  running: boolean;
+  endpointUrl: string;
+  activeSessions: number;
+  totalRequests: number;
+  totalToolCalls: number;
+  hostsCount: number;
+  exposedHostsCount: number;
+  dataDir: string;
+  stdioBinaryPath: string;
+  stdioBinaryFound: boolean;
+  settings: OpsMcpSettingsDto;
+  tools: OpsMcpToolCatalogItemDto[];
+  recentCalls: OpsMcpCallEventDto[];
+}
+
+/* ======================== core-db ======================== */
+
+export type DbEngine =
+  | "postgres"
+  | "mysql"
+  | "mariadb"
+  | "sqlite"
+  | "mssql"
+  | "clickhouse"
+  | "redis"
+  | "mongodb";
+
+export type DbEnvironment = "local" | "dev" | "staging" | "production";
+export type DbTlsMode = "disable" | "prefer" | "require" | "verify_ca" | "verify_full";
+export type DbExportFormat = "csv" | "json" | "sql_insert" | "markdown";
+
+export interface DbConnectionProfileDto {
+  id: string;
+  name: string;
+  group: string;
+  engine: DbEngine;
+  environment: DbEnvironment;
+  host: string;
+  port: number;
+  database?: string | null;
+  username?: string | null;
+  password?: string | null;
+  hasPassword?: boolean;
+  filePath?: string | null;
+  authSource?: string | null;
+  uri?: string | null;
+  hasUri?: boolean;
+  tlsMode: DbTlsMode;
+  readOnly: boolean;
+  mcpAccess: boolean;
+  sshHostId?: string | null;
+  connectTimeoutSecs: number;
+  notes?: string | null;
+  lastConnectedAt?: string | null;
+  latencyMs?: number | null;
+  serverVersion?: string | null;
+  status: "online" | "offline" | "untested" | string;
+}
+
+export interface ParsedDbUriDto {
+  engine: DbEngine;
+  host: string;
+  port: number;
+  database?: string | null;
+  username?: string | null;
+  password?: string | null;
+  filePath?: string | null;
+  authSource?: string | null;
+  tlsMode: DbTlsMode;
+}
+
+export interface DbConnectionTestResultDto {
+  ok: boolean;
+  latencyMs: number;
+  serverVersion?: string | null;
+  currentDatabase?: string | null;
+  error?: string | null;
+}
+
+export interface DbObjectSummaryDto {
+  name: string;
+  objectType: "table" | "view" | "collection" | "redis_db" | "materialized_view" | string;
+  schema?: string | null;
+  database?: string | null;
+  rowEstimate?: number | null;
+  sizeBytes?: number | null;
+}
+
+export interface DbSchemaNodeDto {
+  name: string;
+  tables: DbObjectSummaryDto[];
+  views: DbObjectSummaryDto[];
+}
+
+export interface DbDatabaseNodeDto {
+  name: string;
+  schemas: DbSchemaNodeDto[];
+  isCurrent: boolean;
+}
+
+export interface DbSchemaTreeDto {
+  connectionId: string;
+  engine: DbEngine;
+  databases: DbDatabaseNodeDto[];
+  fetchedAt: string;
+}
+
+export interface DbColumnInfoDto {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  defaultValue?: string | null;
+  isPrimaryKey: boolean;
+  isUnique: boolean;
+  comment?: string | null;
+}
+
+export interface DbIndexInfoDto {
+  name: string;
+  columns: string[];
+  isUnique: boolean;
+  isPrimary: boolean;
+  indexType?: string | null;
+}
+
+export interface DbForeignKeyInfoDto {
+  name: string;
+  columns: string[];
+  referencedTable: string;
+  referencedColumns: string[];
+  onUpdate?: string | null;
+  onDelete?: string | null;
+}
+
+export interface DbTableStructureDto {
+  database?: string | null;
+  schema?: string | null;
+  table: string;
+  columns: DbColumnInfoDto[];
+  indexes: DbIndexInfoDto[];
+  foreignKeys: DbForeignKeyInfoDto[];
+  ddl?: string | null;
+  rowEstimate?: number | null;
+}
+
+export interface DbResultColumnDto {
+  name: string;
+  dataType: string;
+}
+
+export interface DbQueryResultDto {
+  columns: DbResultColumnDto[];
+  rows: unknown[][];
+  affectedRows?: number | null;
+  durationMs: number;
+  truncated: boolean;
+  totalEstimate?: number | null;
+  statementKind: string;
+  message?: string | null;
+}
+
+export interface DbExplainResultDto {
+  engine: DbEngine;
+  format: "json" | "text" | string;
+  planText: string;
+  durationMs: number;
+}
+
+export interface DbTableDataRequestDto {
+  database?: string | null;
+  schema?: string | null;
+  table: string;
+  limit: number;
+  offset: number;
+  orderBy?: string | null;
+  orderDir?: "asc" | "desc" | null;
+  filterWhere?: string | null;
+}
+
+export type DbRowMutationDto =
+  | { op: "insert"; values: Record<string, unknown> }
+  | { op: "update"; primary_key: Record<string, unknown>; changes: Record<string, unknown> }
+  | { op: "delete"; primary_key: Record<string, unknown> };
+
+export interface DbActiveSessionDto {
+  id: string;
+  user: string;
+  database: string;
+  state: string;
+  durationMs?: number | null;
+  query: string;
+}
+
+export interface DbServerMetricsDto {
+  connectionId: string;
+  engine: DbEngine;
+  version: string;
+  uptimeSeconds?: number | null;
+  activeConnections?: number | null;
+  maxConnections?: number | null;
+  memoryUsedBytes?: number | null;
+  cacheHitRatio?: number | null;
+  databaseCount?: number | null;
+  extra: Array<[string, string]>;
+  activeSessions: DbActiveSessionDto[];
+  collectedAt: string;
+}
+
+export interface RedisKeySummaryDto {
+  key: string;
+  keyType: string;
+  ttl: number;
+  sizeHint?: number | null;
+}
+
+export interface RedisScanResultDto {
+  dbIndex: number;
+  cursor: string;
+  finished: boolean;
+  keys: RedisKeySummaryDto[];
+  totalDbKeys?: number | null;
+}
+
+export interface RedisKeyDetailDto {
+  key: string;
+  keyType: string;
+  ttl: number;
+  value: unknown;
+  encoding?: string | null;
+  memoryBytes?: number | null;
+}
+
+export interface RedisSetKeyInputDto {
+  dbIndex: number;
+  key: string;
+  keyType: "string" | "hash" | "list" | "set" | "zset";
+  value: unknown;
+  ttl?: number | null;
+}
+
+export interface MongoQueryRequestDto {
+  database: string;
+  collection: string;
+  operation: "find" | "aggregate" | "count" | "distinct";
+  filter?: Record<string, unknown> | null;
+  sort?: Record<string, unknown> | null;
+  projection?: Record<string, unknown> | null;
+  pipeline?: Record<string, unknown>[] | null;
+  field?: string | null;
+  limit: number;
+  skip: number;
+}
+
+export interface MongoMutateRequestDto {
+  database: string;
+  collection: string;
+  operation: "insert_one" | "update_one" | "delete_one";
+  filter?: Record<string, unknown> | null;
+  document?: Record<string, unknown> | null;
+}
+
+export interface SavedQueryDto {
+  id: string;
+  name: string;
+  connectionId?: string | null;
+  engine?: DbEngine | null;
+  database?: string | null;
+  query: string;
+  description?: string | null;
+  updatedAt: string;
+}
+
+export interface QueryHistoryEntryDto {
+  id: string;
+  connectionId: string;
+  connectionName: string;
+  engine: DbEngine;
+  database?: string | null;
+  query: string;
+  ok: boolean;
+  errorMessage?: string | null;
+  rowCount?: number | null;
+  durationMs: number;
+  executedAt: string;
+}
+
+export interface DbAuditEntryDto {
+  v: number;
+  seq: number;
+  ts: string;
+  action: string;
+  connectionId?: string | null;
+  connectionName?: string | null;
+  engine?: string | null;
+  summary: string;
+  ok: boolean;
+  detail?: string | null;
+  durationMs: number;
+  prev: string;
+  hash: string;
+}
+
+export interface DbAuditQueryResultDto {
+  entries: DbAuditEntryDto[];
+  chainValid: boolean;
+  totalRecords: number;
+  brokenAtSeq?: number | null;
+}
+
+export type DbMcpAuthMode = "bearer_token" | "oauth_jwks";
+
+export interface DbMcpOAuthSettingsDto {
+  issuer: string;
+  resource: string;
+  jwksFile: string;
+  requiredScope: string;
+  allowedSubjects: string[];
+}
+
+export interface DbMcpSettingsDto {
+  enabled: boolean;
+  autoStartHttp: boolean;
+  httpBind: string;
+  authMode: DbMcpAuthMode;
+  hasBearerToken: boolean;
+  bearerTokenPreview: string;
+  allowedOrigins: string[];
+  oauth: DbMcpOAuthSettingsDto;
+  readOnlyMode: boolean;
+  allowWriteQueries: boolean;
+  allowDdl: boolean;
+  allowExplain: boolean;
+  maxRows: number;
+  auditEnabled: boolean;
+  guardrailEnabled: boolean;
+  extraBlockedPatterns: string[];
+}
+
+export interface DbMcpToolCatalogItemDto {
+  name: string;
+  category: string;
+  description: string;
+  readOnly: boolean;
+  enabled: boolean;
+  disabledReason?: string | null;
+}
+
+export interface DbMcpCallEventDto {
+  id: string;
+  ts: string;
+  frontend: string;
+  tool: string;
+  connectionId?: string | null;
+  connectionName?: string | null;
+  ok: boolean;
+  durationMs: number;
+  summary: string;
+  error?: string | null;
+}
+
+export interface DbMcpStatusDto {
+  running: boolean;
+  endpointUrl: string;
+  activeSessions: number;
+  totalRequests: number;
+  totalToolCalls: number;
+  connectionsCount: number;
+  exposedConnectionsCount: number;
+  dataDir: string;
+  stdioBinaryPath: string;
+  stdioBinaryFound: boolean;
+  settings: DbMcpSettingsDto;
+  tools: DbMcpToolCatalogItemDto[];
+  recentCalls: DbMcpCallEventDto[];
 }

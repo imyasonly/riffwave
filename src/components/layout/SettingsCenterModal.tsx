@@ -49,6 +49,7 @@ import {
   type UiDensity,
 } from "@/lib/fonts";
 import { KEYMAP_PRESETS } from "@/lib/keymap";
+import { ALL_RAIL_MODULES, RAIL_MODULES } from "@/lib/modules";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import {
   THEME_PRESETS,
@@ -75,10 +76,15 @@ const CATEGORIES: NavCategory[] = [
     id: "appearance",
     labelZh: "外观与主题",
     labelEn: "Appearance",
-    descZh: "语言、启动动画、配色与图标",
-    descEn: "Language, splash, themes & icons",
+    descZh: "语言、模块、配色与图标",
+    descEn: "Language, modules, themes & icons",
     icon: Palette,
-    keywords: ["主题", "外观", "图标", "logo", "icon", "语言", "中文", "英文", "language", "english", "chinese", "启动", "动画", "splash", "animation", "黄色", "蜜金黄", "深色", "浅色", "暖纸", "石墨", "瓷白", "终端", "theme", "color"],
+    keywords: [
+      "主题", "外观", "图标", "logo", "icon", "语言", "中文", "英文", "language", "english", "chinese",
+      "启动", "动画", "splash", "animation", "黄色", "蜜金黄", "深色", "浅色", "暖纸", "石墨", "瓷白",
+      "终端", "theme", "color", "模块", "侧边栏", "导航", "专注", "隐藏", "ai", "code", "api", "ops",
+      "db", "database", "module", "sidebar", "rail",
+    ],
   },
   {
     id: "editor",
@@ -187,8 +193,14 @@ export function SettingsCenterModal() {
   const {
     settingsOpen,
     settingsTab,
+    settingsFocusSection,
+    clearSettingsFocusSection,
     openSettings,
     closeSettings,
+    enabledModules,
+    toggleModuleEnabled,
+    enableAllModules,
+    settingsSessionInitialModules,
     themePreset,
     setThemePreset,
     preferences,
@@ -196,6 +208,7 @@ export function SettingsCenterModal() {
     resetPreferences,
     replayStartupSplash,
     workspacePath,
+    activeGitRepoPath,
     hasWorkspace,
     gitStatus,
     checkpoints,
@@ -217,6 +230,8 @@ export function SettingsCenterModal() {
   const { lang, tr } = useI18n();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const modulesCardRef = useRef<HTMLDivElement>(null);
+  const [highlightModulesCard, setHighlightModulesCard] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(settingsTab);
   const [search, setSearch] = useState("");
 
@@ -312,13 +327,29 @@ export function SettingsCenterModal() {
     }
   }, [settingsOpen]);
 
+  // Smoothly scroll & highlight the Modules card when navigated from Single-Module pill or Command Palette
+  useEffect(() => {
+    if (!settingsOpen || settingsFocusSection !== "modules" || activeTab !== "appearance") return;
+    const t = window.setTimeout(() => {
+      modulesCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightModulesCard(true);
+      clearSettingsFocusSection();
+    }, 60);
+    const clearTimer = window.setTimeout(() => setHighlightModulesCard(false), 1500);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(clearTimer);
+    };
+  }, [settingsOpen, settingsFocusSection, activeTab, clearSettingsFocusSection]);
+
   // Load real Git repo config when opening Git tab
+  const gitRepoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
   useEffect(() => {
     if (!settingsOpen || activeTab !== "git" || !hasWorkspace || !gitStatus) return;
     let cancelled = false;
     setLoadingGitCfg(true);
     riffwaveApi
-      .gitGetRepoConfig(workspacePath)
+      .gitGetRepoConfig(gitRepoPath)
       .then((cfg) => {
         if (!cancelled) setRepoConfig(cfg);
       })
@@ -331,7 +362,7 @@ export function SettingsCenterModal() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, gitStatus, hasWorkspace, settingsOpen, workspacePath]);
+  }, [activeTab, gitStatus, hasWorkspace, settingsOpen, gitRepoPath]);
 
   const filteredCategories = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -363,7 +394,7 @@ export function SettingsCenterModal() {
     if (!hasWorkspace) return;
     setSavingGitKey(key);
     try {
-      const updated = await riffwaveApi.gitSetRepoConfig(workspacePath, key, value);
+      const updated = await riffwaveApi.gitSetRepoConfig(gitRepoPath, key, value);
       setRepoConfig(updated);
       notify("success", "已更新 Git 仓库配置", `${key} = ${value || "(已清除)"}`);
     } catch (err) {
@@ -393,7 +424,8 @@ export function SettingsCenterModal() {
     preferences.defaultDiffMode !== DEFAULT_PREFERENCES.defaultDiffMode ||
     preferences.defaultDiffWrap !== DEFAULT_PREFERENCES.defaultDiffWrap ||
     preferences.defaultDiffContext !== DEFAULT_PREFERENCES.defaultDiffContext ||
-    preferences.openProjectBehavior !== DEFAULT_PREFERENCES.openProjectBehavior;
+    preferences.openProjectBehavior !== DEFAULT_PREFERENCES.openProjectBehavior ||
+    preferences.enabledModules.length !== ALL_RAIL_MODULES.length;
 
   const uiPresetKnown = UI_FONT_PRESETS.some((p) => p.id === preferences.uiFont);
   const cjkPresetKnown = CJK_FONT_PRESETS.some((p) => p.id === preferences.cjkFont);
@@ -636,6 +668,150 @@ export function SettingsCenterModal() {
                       />
                     </div>
                   </div>
+                </div>
+
+                {/* Workbench Modules & Collapsible Sidebar Card */}
+                <div
+                  id="rw-settings-modules"
+                  ref={modulesCardRef}
+                  className={`rounded-[var(--radius-md)] border divide-y ${
+                    highlightModulesCard ? "rw-section-highlight" : ""
+                  }`}
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="p-4 flex items-start justify-between gap-3 flex-wrap">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-body-sm font-semibold text-[var(--text-primary)]">
+                          {tr("工作区模块与侧边栏", "Workbench Modules & Sidebar")}
+                        </span>
+                        <span
+                          className="rw-badge text-micro font-mono-code tabular-nums"
+                          style={
+                            enabledModules.length === 1
+                              ? {
+                                  backgroundColor: "var(--accent-primary-soft)",
+                                  color: "var(--accent-primary)",
+                                }
+                              : {
+                                  backgroundColor: "var(--bg-inset)",
+                                  color: "var(--text-muted)",
+                                }
+                          }
+                        >
+                          {enabledModules.length === 1
+                            ? tr("单模块专注 · 已隐藏侧边栏", "Focus mode · Sidebar hidden")
+                            : tr(
+                                `已启用 ${enabledModules.length} / ${ALL_RAIL_MODULES.length}`,
+                                `${enabledModules.length} / ${ALL_RAIL_MODULES.length} active`
+                              )}
+                        </span>
+                      </div>
+                      <div className="text-caption text-[var(--text-muted)] leading-relaxed">
+                        {tr(
+                          "按需开启或隐藏左侧模块（至少保留 1 个）；仅剩 1 个时自动隐藏侧边栏进入专注视图。关闭设置后生效。",
+                          "Show or hide left-rail modules (at least 1 required). The sidebar auto-hides in single-module mode. Changes animate out when Settings closes."
+                        )}
+                      </div>
+                    </div>
+                    {enabledModules.length < ALL_RAIL_MODULES.length && (
+                      <button
+                        type="button"
+                        onClick={enableAllModules}
+                        className="rw-btn py-1 px-2.5 text-caption shrink-0"
+                      >
+                        {tr("全部开启", "Enable all")}
+                      </button>
+                    )}
+                  </div>
+
+                  {RAIL_MODULES.map((mod) => {
+                    const ModIcon = mod.icon;
+                    const enabled = enabledModules.includes(mod.id);
+                    const isOnlyRemaining = enabled && enabledModules.length === 1;
+                    const pendingRemove =
+                      !enabled && settingsSessionInitialModules.includes(mod.id);
+                    const pendingAdd =
+                      enabled && !settingsSessionInitialModules.includes(mod.id);
+
+                    return (
+                      <div
+                        key={mod.id}
+                        className="px-4 py-3 flex items-center justify-between gap-3"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-8 h-8 rounded-[var(--radius-sm)] border flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: enabled ? "var(--bg-selected)" : "var(--bg-inset)",
+                              borderColor: enabled ? "var(--border-default)" : "var(--border-subtle)",
+                            }}
+                          >
+                            <ModIcon
+                              className="w-4 h-4"
+                              style={{
+                                color: enabled ? "var(--accent-primary)" : "var(--text-muted)",
+                              }}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-body-sm font-medium text-[var(--text-primary)]">
+                                {tr(mod.nameZh, mod.nameEn)}
+                              </span>
+                              {isOnlyRemaining && (
+                                <span
+                                  className="rw-badge text-micro"
+                                  style={{
+                                    backgroundColor: "var(--bg-inset)",
+                                    color: "var(--text-muted)",
+                                  }}
+                                >
+                                  {tr("至少保留 1 个", "Keep at least 1")}
+                                </span>
+                              )}
+                              {pendingRemove && (
+                                <span
+                                  className="rw-badge text-micro"
+                                  style={{
+                                    backgroundColor: "var(--status-warn-soft)",
+                                    color: "var(--status-warn)",
+                                  }}
+                                >
+                                  {tr("关闭设置后移除", "Removes on close")}
+                                </span>
+                              )}
+                              {pendingAdd && (
+                                <span
+                                  className="rw-badge text-micro"
+                                  style={{
+                                    backgroundColor: "var(--status-ok-soft)",
+                                    color: "var(--status-ok)",
+                                  }}
+                                >
+                                  {tr("关闭设置后入场", "Appears on close")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-caption text-[var(--text-muted)] truncate mt-0.5">
+                              {tr(mod.descZh, mod.descEn)}
+                            </div>
+                          </div>
+                        </div>
+
+                        <Switch
+                          ariaLabel={tr(
+                            `显示 ${mod.nameZh} 模块`,
+                            `Show ${mod.nameEn} module`
+                          )}
+                          checked={enabled}
+                          disabled={isOnlyRemaining}
+                          onChange={(next) => toggleModuleEnabled(mod.id, next)}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <div className="space-y-2.5">

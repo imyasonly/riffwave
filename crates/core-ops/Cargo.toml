@@ -6,17 +6,39 @@ license.workspace = true
 description = "Pure-Rust SSH/SFTP engine, one-click deploy recipes, and agentless server monitoring."
 
 [dependencies]
+aes = "0.8"
+aes-gcm = "0.10"
+argon2 = "0.5"
 async-trait = "0.1"
+axum = "0.8"
+base64 = "0.22"
+cbc = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 core-bridge = { path = "../core-bridge" }
+futures-util = "0.3"
+glob = "0.3"
+hmac = "0.12"
+rand = "0.8"
+regex = "1"
+rsa = { version = "0.9", features = ["sha2"] }
 russh = "0.49"
 russh-sftp = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "fs", "io-util", "net", "process", "sync"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "fs", "io-util", "io-std", "net", "process", "signal", "sync"] }
+tokio-util = "0.7"
 toml = "0.8"
+url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
+
+[[bin]]
+name = "riffwave-ops-mcp"
+path = "src/bin/riffwave_ops_mcp.rs"
 
 [dev-dependencies]
 tempfile = "3"

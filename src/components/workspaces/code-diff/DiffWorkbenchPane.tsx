@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { Skeleton } from "@/components/ui";
+import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
 import type { MonacoDiffViewHandle } from "./MonacoDiffView";
 
@@ -34,6 +35,7 @@ import {
 } from "lucide-react";
 import { splitFileForFs } from "@/lib/file-path";
 import { riffwaveApi } from "@/lib/riffwave-api";
+import { resolveOwningRepo } from "../git-pro/multiRepo";
 import type {
   WordDiffResult,
   WorkspaceFileEntry,
@@ -284,6 +286,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     ref
   ) {
     const { tr } = useI18n();
+  const { gitRepositories } = useWorkbench();
     const [diffLayout, setDiffLayout] = useState<"split" | "inline">("split");
     const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
     const [collapseContext, setCollapseContext] = useState(true);
@@ -344,13 +347,17 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
           if (isExternal || !root) {
             throw new Error("外部独立文件不支持与 Git HEAD 对比");
           }
+          const owned = resolveOwningRepo(root, rel, gitRepositories);
+          if (owned) {
+            return await riffwaveApi.gitFileHead(owned.repo.repoRoot, owned.repoRelPath);
+          }
           return await riffwaveApi.gitFileHead(root, rel);
         }
         const { root, rel } = splitFileForFs(workspacePath, path);
         const full = await riffwaveApi.readFullFileText(root, rel);
         return full.content;
       },
-      [buffers, workspacePath]
+      [buffers, workspacePath, gitRepositories]
     );
 
     // Load left & right source text whenever specs or explicit reload change

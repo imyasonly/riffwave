@@ -68,9 +68,10 @@ function useReviewDisplay() {
 
 export function GitDiffEditorTab(props: GitDiffEditorTabProps) {
   const display = useReviewDisplay();
-  const { meta, workspacePath } = props;
-  // 切换文件时沿用显示偏好，每个版本独立挂载，避免迟到的数据串到下一份差异。
-  const version = JSON.stringify([workspacePath, meta.mode, meta.commitOid, meta.filePath, meta.staged]);
+  const { meta, workspacePath, repoRoot } = props;
+  const effectiveRootKey = repoRoot || meta.repoRoot || workspacePath;
+  // 切换文件或仓库时沿用显示偏好，每个版本独立挂载，避免迟到的数据串到下一份差异。
+  const version = JSON.stringify([effectiveRootKey, meta.mode, meta.commitOid, meta.filePath, meta.staged]);
   return <GitDiffContent key={version} {...props} display={display} />;
 }
 
@@ -152,8 +153,8 @@ function GitDiffContent({
       setError("");
       setConfirmRestore(false);
       const patch = isWorking
-        ? await riffwaveApi.gitFileDiff(workspacePath, path, isStaged, diffOptions)
-        : await riffwaveApi.gitCommitFileDiff(workspacePath, meta.commitOid ?? "HEAD", path, diffOptions);
+        ? await riffwaveApi.gitFileDiff(effectiveRoot, path, isStaged, diffOptions)
+        : await riffwaveApi.gitCommitFileDiff(effectiveRoot, meta.commitOid ?? "HEAD", path, diffOptions);
       if (cancelled) return;
       if (patch.isBinary) {
         setDiff(patch);
@@ -184,7 +185,7 @@ function GitDiffContent({
     });
     return () => { cancelled = true; };
   }, [deleted, diffNonce, diffOptions, effectiveRoot, isStaged, isWorking, localNonce,
-    meta.commitOid, meta.filePath, meta.parentOid, workspacePath]);
+    meta.commitOid, meta.filePath, meta.parentOid]);
 
   // 仅对可见的干净工作区检查外部编辑，后台标签不反复读取整份文件。
   useEffect(() => {
@@ -223,10 +224,10 @@ function GitDiffContent({
     setBusyAction(true);
     try {
       if (isStaged) {
-        await riffwaveApi.gitUnstageFile(workspacePath, meta.filePath);
+        await riffwaveApi.gitUnstageFile(effectiveRoot, meta.filePath);
         onNotify("info", "已移出待提交区", meta.filePath);
       } else {
-        await riffwaveApi.gitStageFile(workspacePath, meta.filePath);
+        await riffwaveApi.gitStageFile(effectiveRoot, meta.filePath);
         onNotify("success", "已加入待提交区", meta.filePath);
       }
       await reloadAfterMutation();
@@ -240,7 +241,7 @@ function GitDiffContent({
   const handleStageLines = useCallback(async (hunkIdx: number, lineIndices: number[]) => {
     try {
       await riffwaveApi.gitStageLines(
-        workspacePath,
+        effectiveRoot,
         meta.filePath,
         hunkIdx,
         lineIndices,
@@ -258,11 +259,11 @@ function GitDiffContent({
     } catch (err) {
       onNotify("error", tr("按块暂存失败", "Line staging failed"), err instanceof Error ? err.message : String(err));
     }
-  }, [diffOptions, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr, workspacePath]);
+  }, [diffOptions, effectiveRoot, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr]);
 
   const handleStageHunk = useCallback(async (hunkIdx: number) => {
     try {
-      await riffwaveApi.gitStageHunk(workspacePath, meta.filePath, hunkIdx, isStaged, diffOptions);
+      await riffwaveApi.gitStageHunk(effectiveRoot, meta.filePath, hunkIdx, isStaged, diffOptions);
       await reloadAfterMutation();
       onNotify(
         "success",
@@ -272,7 +273,7 @@ function GitDiffContent({
     } catch (err) {
       onNotify("error", tr("区块操作失败", "Hunk action failed"), err instanceof Error ? err.message : String(err));
     }
-  }, [diffOptions, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr, workspacePath]);
+  }, [diffOptions, effectiveRoot, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr]);
 
   const unifiedHunkActions = useMemo(
     () =>

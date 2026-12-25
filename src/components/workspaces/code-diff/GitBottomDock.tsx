@@ -1,4 +1,5 @@
 import { GitFileList, GitTreeToggle } from "../git-pro/GitFileList";
+import { GitRepoPicker } from "../git-pro/GitRepoPicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -108,7 +109,20 @@ export function GitBottomDock({
   onAfterGitMutation,
   onNotify,
 }: GitBottomDockProps) {
-  const { toggleBottomPanel, openBottomPanel, notify: workbenchNotify } = useWorkbench();
+  const {
+    toggleBottomPanel,
+    openBottomPanel,
+    notify: workbenchNotify,
+    gitRepositories,
+    gitReposScanning,
+    activeGitRepoPath,
+    hiddenGitRepoCount,
+    selectGitRepo,
+    addGitRepository,
+    hideGitRepository,
+    restoreHiddenGitRepositories,
+    refreshGitRepositories,
+  } = useWorkbench();
   const [drawerHeight, setDrawerHeight] = useState(276);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ y: number; h: number } | null>(null);
@@ -831,6 +845,20 @@ export function GitBottomDock({
               <span className="text-footnote font-semibold text-[var(--text-primary)] shrink-0">
                 {panelMeta[activePanel].title}
               </span>
+              {gitRepositories.length >= 2 && (
+                <GitRepoPicker
+                  repos={gitRepositories}
+                  activeRepoRoot={activeGitRepoPath || gitStatus?.repoRoot || ""}
+                  scanning={gitReposScanning}
+                  hiddenCount={hiddenGitRepoCount}
+                  compact
+                  onSelect={selectGitRepo}
+                  onAddRepo={() => void addGitRepository()}
+                  onHideRepo={hideGitRepository}
+                  onRestoreHidden={restoreHiddenGitRepositories}
+                  onRescan={() => void refreshGitRepositories()}
+                />
+              )}
 
               {activePanel === "history" && gitStatus && (
                 <>
@@ -1184,7 +1212,7 @@ export function GitBottomDock({
                         <span className="truncate">
                           修改文件 ({changedFiles.length})
                         </span>
-                        <GitTreeToggle />
+                        <GitTreeToggle scope="commit" />
                         <button className="rw-btn text-caption shrink-0" onClick={() => onReview({
                           kind: "commit", oid: selectedCommit.oid, parent: selectedCommit.parents[0], subject: selectedCommit.subject
                         })}>连续审阅</button>
@@ -1247,7 +1275,7 @@ export function GitBottomDock({
                             无变更文件
                           </div>
                         ) : (
-                          <GitFileList files={visibleChangedFiles} controls={false} filter={fileFilter} activePath={visibleChangedFiles.find(cf => activeCommitFileKey === `${selectedCommit.oid}:${cf.path}`)?.path}>
+                          <GitFileList files={visibleChangedFiles} scope="commit" controls={false} filter={fileFilter} activePath={visibleChangedFiles.find(cf => activeCommitFileKey === `${selectedCommit.oid}:${cf.path}`)?.path}>
                             {(cf, tree) => {
                               const key = `${selectedCommit.oid}:${cf.path}`;
                               const isActive = activeCommitFileKey === key;
@@ -1256,9 +1284,10 @@ export function GitBottomDock({
                               return (
                                 <div
                                   key={cf.path}
+                                  data-git-selected={isActive ? "true" : undefined}
                                   className="group flex items-center gap-1 px-1.5 py-1 rounded-[var(--radius-sm)] border transition-colors hover:bg-[var(--bg-hover)]"
                                   style={{
-                                    backgroundColor: isActive ? "var(--bg-selected)" : "transparent",
+                                    backgroundColor: isActive ? "var(--bg-selected)" : undefined,
                                     borderColor: isActive ? "var(--border-default)" : "transparent",
                                   }}
                                 >
@@ -1276,23 +1305,22 @@ export function GitBottomDock({
                                         {badge.label}
                                       </span>
                                       <span
+                                        data-git-label=""
                                         className="font-mono-code text-footnote truncate"
                                         style={{
-                                          color: isActive
-                                            ? "var(--text-primary)"
-                                            : "var(--text-secondary)",
-                                          fontWeight: isActive ? 600 : 400,
+                                          color: "var(--text-primary)",
+                                          fontWeight: isActive ? 600 : 500,
                                         }}
                                       >
                                         {name}
                                       </span>
                                       {!tree && dir && (
-                                        <span className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                                        <span data-git-dir="" className="font-mono-code text-micro text-[var(--text-muted)] truncate">
                                           {dir}
                                         </span>
                                       )}
                                     </span>
-                                    <span className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
+                                    <span data-git-row-tail="" className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
                                       {cf.isBinary ? (
                                         <span className="text-[var(--text-muted)]">BIN</span>
                                       ) : (
@@ -1313,6 +1341,8 @@ export function GitBottomDock({
                                   </button>
                                   <button
                                     type="button"
+                                    data-git-row-tail=""
+                                    data-git-action=""
                                     onClick={() => onOpenSourceFile(cf.path)}
                                     className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
                                     title="直接在上方主区打开当前源文件"

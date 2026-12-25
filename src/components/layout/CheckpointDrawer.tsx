@@ -8,6 +8,8 @@ import type { ShadowCheckpointDto } from "@/types/riffwave";
 export function CheckpointDrawer() {
   const {
     workspacePath,
+    activeGitRepoPath,
+    gitStatus,
     hasWorkspace,
     checkpoints,
     refreshCheckpoints,
@@ -18,6 +20,8 @@ export function CheckpointDrawer() {
     setActiveTab,
     notify,
   } = useWorkbench();
+
+  const repoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
 
   const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
@@ -43,7 +47,7 @@ export function CheckpointDrawer() {
   const handleInspectDiff = async (chk: ShadowCheckpointDto) => {
     setSelected(chk);
     try {
-      const diff = await riffwaveApi.gitDiffCheckpoint(workspacePath, chk.refName);
+      const diff = await riffwaveApi.gitDiffCheckpoint(repoPath, chk.refName);
       setDiffText(diff || "与当前工作区完全一致，无差异。");
     } catch (err) {
       setDiffText(`无法读取差异：${String(err)}`);
@@ -51,7 +55,7 @@ export function CheckpointDrawer() {
   };
 
   const handleReview = (refName: string) => {
-    setPendingReview({ workspace: workspacePath, refName });
+    setPendingReview({ workspace: repoPath, refName });
     setActiveTab("code");
     setCheckpointDrawerOpen(false);
   };
@@ -60,7 +64,7 @@ export function CheckpointDrawer() {
     setDeletingRef(chk.refName);
     setConfirmDeleteRef(null);
     try {
-      await riffwaveApi.gitDeleteCheckpoint(workspacePath, chk.refName);
+      await riffwaveApi.gitDeleteCheckpoint(repoPath, chk.refName);
       if (selected?.refName === chk.refName) {
         setSelected(null);
         setDiffText(null);
@@ -78,7 +82,7 @@ export function CheckpointDrawer() {
     setClearingAll(true);
     setConfirmClearAll(false);
     try {
-      const count = await riffwaveApi.gitClearCheckpoints(workspacePath);
+      const count = await riffwaveApi.gitClearCheckpoints(repoPath);
       setSelected(null);
       setDiffText(null);
       await refreshCheckpoints();

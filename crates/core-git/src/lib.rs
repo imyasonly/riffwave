@@ -9,6 +9,7 @@ pub mod changelist;
 pub mod checkpoint;
 pub mod conflict;
 pub mod diff;
+pub mod discover;
 pub mod error;
 pub mod graph;
 pub mod history;
@@ -28,6 +29,10 @@ pub use conflict::{
     ConflictHunk, ConflictKind,
 };
 pub use diff::{parse_unified_diff, DiffHunk, DiffLine, DiffLineKind, FileDiff};
+pub use discover::{
+    discover_repositories, find_enclosing_repo_root, is_git_repo_root, normalize_repo_path,
+    repo_dedup_key, DiscoveredRepo, DEFAULT_SCAN_MAX_DEPTH, SCAN_BUDGET,
+};
 pub use error::{GitError, Result};
 pub use graph::{
     CommitGraph, CommitGraphQuery, CommitNode, CommitRef, CommitRefKind, GraphEdge,

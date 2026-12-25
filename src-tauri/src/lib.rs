@@ -8,8 +8,19 @@ use commands::{
         code_cancel_symbols, code_workspace_symbols, code_delete_path, code_detect_formatters, code_file_symbols, code_find_definitions, code_find_usages,
         code_format_document, code_git_file_head, code_inspect_binary, code_inspect_document,
         code_list_dir, code_list_files, code_read_full_text, code_read_hex_window, code_read_window,
-        code_rename_path, code_replace_in_workspace, code_search_workspace,
+        code_rename_path, code_replace_in_workspace, code_reveal_in_explorer, code_search_workspace,
         code_search_workspace_v2, code_write_file, CodeEngineState,
+    },
+    db::{
+        db_clear_history, db_delete_connection, db_delete_query, db_describe_table, db_disconnect,
+        db_error_to_diagnostic, db_execute_query, db_explain_query, db_export_result,
+        db_fetch_metrics, db_fetch_table_data, db_get_schema_tree, db_list_connections,
+        db_list_history, db_list_saved_queries, db_mcp_get_status, db_mcp_reveal_token,
+        db_mcp_rotate_token, db_mcp_set_connection_access, db_mcp_start_server,
+        db_mcp_stop_server, db_mcp_test_tool, db_mcp_update_settings, db_mongo_mutate,
+        db_mongo_query, db_mutate_row, db_parse_uri, db_query_audit_log, db_redis_delete_key,
+        db_redis_exec, db_redis_get_key, db_redis_scan_keys, db_redis_set_key,
+        db_save_connection, db_save_query, db_test_connection, DbState,
     },
     git::{
         git_abort_operation, git_accept_conflict_side, git_add_ignore_rule, git_add_remote,
@@ -22,7 +33,8 @@ use commands::{
         git_delete_branch, git_delete_changelist, git_delete_checkpoint,
         git_delete_remote_branch, git_delete_tag, git_diff_checkpoint,
         git_review_checkpoint, git_undo_checkpoint_review,
-        git_discard_file, git_discard_hunk, git_discard_lines, git_drop_commits,
+        git_discard_file, git_discard_hunk, git_discard_lines, git_discover_repos,
+        git_drop_commits,
         git_export_commit_patch,
         git_export_working_patch, git_file_diff, git_file_history, git_generate_commit_message,
         git_clear_command_logs, git_list_command_logs, GitLogState,
@@ -32,6 +44,7 @@ use commands::{
         git_rebase_onto_branch, git_rebase_plan, git_rebase_skip, git_remote_action,
         git_remote_action_v2, git_remove_remote, git_remove_worktree, git_rename_branch,
         git_rename_changelist, git_rename_remote, git_reset_to, git_resolve_conflict,
+        git_resolve_repo_root,
         git_restore_checkpoint, git_revert_commit, git_reword_commit, git_run_interactive_rebase,
         git_set_remote_url, git_set_repo_config, git_show_file, git_squash_commits, git_stage_all, git_stage_file, git_stage_files,
         git_stage_hunk, git_stage_lines, git_stash_apply, git_stash_branch, git_stash_drop,
@@ -64,9 +77,21 @@ use commands::{
         HttpState,
     },
     ops::{
-        ops_exec_ssh, ops_fetch_metrics, ops_list_hosts, ops_list_recipes, ops_log_to_diagnostic,
-        ops_run_recipe, ops_save_host, ops_sftp_download, ops_sftp_list, ops_sftp_mkdir,
-        ops_sftp_upload, ops_tail_logs, OpsState,
+        ops_container_action, ops_delete_host, ops_delete_quick_command, ops_delete_recipe,
+        ops_discover_log_sources, ops_exec_ssh, ops_fetch_container_stats, ops_fetch_metrics,
+        ops_import_ssh_config_apply,
+        ops_import_ssh_config_preview, ops_kill_process, ops_list_hosts, ops_list_known_hosts,
+        ops_list_processes, ops_list_quick_commands, ops_list_recipes, ops_log_to_diagnostic,
+        ops_mcp_get_status, ops_mcp_reveal_token, ops_mcp_rotate_token, ops_mcp_set_host_access,
+        ops_mcp_start_server, ops_mcp_stop_server, ops_mcp_test_tool, ops_mcp_update_settings,
+        ops_probe_ssh_agent, ops_query_audit_log, ops_remove_known_host, ops_run_recipe, ops_save_host,
+        ops_save_quick_command, ops_save_recipe, ops_sftp_cancel_transfer, ops_sftp_chmod,
+        ops_sftp_delete, ops_sftp_download, ops_sftp_list, ops_sftp_mkdir, ops_sftp_read_text,
+        ops_sftp_rename, ops_sftp_toggle_bookmark, ops_sftp_touch, ops_sftp_upload,
+        ops_sftp_write_text, ops_shell_attach, ops_shell_clear, ops_shell_close, ops_shell_open,
+        ops_shell_resize, ops_shell_write, ops_tail_logs, ops_test_connection, ops_trust_host_key,
+        ops_tunnel_delete_rule, ops_tunnel_list, ops_tunnel_save_rule, ops_tunnel_start,
+        ops_tunnel_stop, OpsState,
     },
     shell_assoc::{
         shell_ensure_open_with_registered, shell_get_open_with_status, shell_register_open_with,
@@ -92,6 +117,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 pub fn run() {
     let harness_state = HarnessState::init_default();
     let ops_state = OpsState::init_default();
+    let db_state = DbState::init_default();
     let git_log_state = GitLogState::default();
     let terminal_state = TerminalState::default();
 
@@ -110,6 +136,7 @@ pub fn run() {
         .manage(CodeEngineState::default())
         .manage(HttpState::default())
         .manage(ops_state)
+        .manage(db_state)
         .manage(git_log_state.clone())
         .manage(terminal_state)
         .on_window_event(|window, event| {
@@ -183,6 +210,27 @@ pub fn run() {
                     *guard = Some(handle);
                 }
             });
+
+            let ops_app_handle = app.handle().clone();
+            if ops_app_handle.state::<OpsState>().should_auto_start_mcp() {
+                tauri::async_runtime::spawn(async move {
+                    let ops_state = ops_app_handle.state::<OpsState>();
+                    if let Err(err) = ops_state.start_mcp_server_inner(ops_app_handle.clone()).await
+                    {
+                        eprintln!("[riffwave-ops-mcp] auto-start skipped: {err}");
+                    }
+                });
+            }
+
+            let db_app_handle = app.handle().clone();
+            if db_app_handle.state::<DbState>().should_auto_start_mcp() {
+                tauri::async_runtime::spawn(async move {
+                    let db_state = db_app_handle.state::<DbState>();
+                    if let Err(err) = db_state.start_mcp_server_inner(db_app_handle.clone()).await {
+                        eprintln!("[riffwave-db-mcp] auto-start skipped: {err}");
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -251,6 +299,7 @@ pub fn run() {
             code_create_dir,
             code_rename_path,
             code_delete_path,
+            code_reveal_in_explorer,
             code_read_window,
             code_read_full_text,
             code_write_file,
@@ -271,6 +320,8 @@ pub fn run() {
             code_inspect_binary,
             // core-git
             git_status,
+            git_discover_repos,
+            git_resolve_repo_root,
             git_commit_graph,
             git_commit_graph_page,
             git_commit_files,
@@ -386,16 +437,99 @@ pub fn run() {
             // core-ops
             ops_list_hosts,
             ops_save_host,
+            ops_delete_host,
+            ops_test_connection,
+            ops_probe_ssh_agent,
+            ops_trust_host_key,
+            ops_list_known_hosts,
+            ops_remove_known_host,
+            ops_import_ssh_config_preview,
+            ops_import_ssh_config_apply,
+            ops_shell_open,
+            ops_shell_attach,
+            ops_shell_write,
+            ops_shell_resize,
+            ops_shell_clear,
+            ops_shell_close,
             ops_fetch_metrics,
+            ops_fetch_container_stats,
+            ops_list_processes,
+            ops_kill_process,
+            ops_container_action,
             ops_exec_ssh,
             ops_tail_logs,
+            ops_discover_log_sources,
             ops_log_to_diagnostic,
             ops_sftp_list,
             ops_sftp_mkdir,
+            ops_sftp_touch,
+            ops_sftp_delete,
+            ops_sftp_rename,
+            ops_sftp_chmod,
+            ops_sftp_read_text,
+            ops_sftp_write_text,
             ops_sftp_upload,
             ops_sftp_download,
+            ops_sftp_cancel_transfer,
+            ops_sftp_toggle_bookmark,
+            ops_tunnel_list,
+            ops_tunnel_save_rule,
+            ops_tunnel_delete_rule,
+            ops_tunnel_start,
+            ops_tunnel_stop,
             ops_list_recipes,
+            ops_save_recipe,
+            ops_delete_recipe,
             ops_run_recipe,
+            ops_list_quick_commands,
+            ops_save_quick_command,
+            ops_delete_quick_command,
+            ops_query_audit_log,
+            ops_mcp_get_status,
+            ops_mcp_update_settings,
+            ops_mcp_start_server,
+            ops_mcp_stop_server,
+            ops_mcp_rotate_token,
+            ops_mcp_reveal_token,
+            ops_mcp_set_host_access,
+            ops_mcp_test_tool,
+            // core-db
+            db_list_connections,
+            db_save_connection,
+            db_delete_connection,
+            db_test_connection,
+            db_disconnect,
+            db_parse_uri,
+            db_get_schema_tree,
+            db_describe_table,
+            db_fetch_table_data,
+            db_mutate_row,
+            db_execute_query,
+            db_explain_query,
+            db_export_result,
+            db_redis_scan_keys,
+            db_redis_get_key,
+            db_redis_set_key,
+            db_redis_delete_key,
+            db_redis_exec,
+            db_mongo_query,
+            db_mongo_mutate,
+            db_list_saved_queries,
+            db_save_query,
+            db_delete_query,
+            db_list_history,
+            db_clear_history,
+            db_fetch_metrics,
+            db_error_to_diagnostic,
+            db_query_audit_log,
+            db_mcp_get_status,
+            db_mcp_update_settings,
+            db_mcp_start_server,
+            db_mcp_stop_server,
+            db_mcp_rotate_token,
+            db_mcp_reveal_token,
+            db_mcp_set_connection_access,
+            db_mcp_test_tool,
             // window & launch target routing
             app_set_icon,
             app_set_tray_language,
@@ -424,6 +558,12 @@ pub fn run() {
         if matches!(event, RunEvent::Exit) {
             if let Some(term_state) = app_handle.try_state::<TerminalState>() {
                 term_state.kill_all();
+            }
+            if let Some(ops_state) = app_handle.try_state::<OpsState>() {
+                ops_state.shutdown_all();
+            }
+            if let Some(db_state) = app_handle.try_state::<DbState>() {
+                db_state.shutdown_all();
             }
         }
     });

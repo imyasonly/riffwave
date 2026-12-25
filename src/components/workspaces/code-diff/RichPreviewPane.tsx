@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -801,9 +801,10 @@ export function MarkdownRichPreview({
   onJumpToLine?: (line: number) => void;
 }) {
   const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const parsed = useMemo(() => {
-    const lines = content.split("\n");
+    const lines = content.replace(/\r\n/g, "\n").split("\n");
     const toc: Array<{ level: number; text: string; line: number }> = [];
     const blocks: React.ReactNode[] = [];
     let i = 0;
@@ -872,12 +873,14 @@ export function MarkdownRichPreview({
       if (heading) {
         const level = heading[1].length;
         const text = heading[2];
-        toc.push({ level, text, line: i + 1 });
+        const headingLine = i + 1;
+        toc.push({ level, text, line: headingLine });
         const sizeCls =
           level === 1 ? "text-display mt-4 mb-2" : level === 2 ? "text-title mt-3.5 mb-1.5" : "text-body mt-3 mb-1";
         blocks.push(
           <div
             key={`h-${i}`}
+            data-md-heading-line={headingLine}
             className={`font-semibold text-[var(--text-primary)] pb-1 ${level <= 2 ? "border-b" : ""} ${sizeCls}`}
             style={level <= 2 ? { borderColor: "var(--border-subtle)" } : undefined}
           >
@@ -956,24 +959,34 @@ export function MarkdownRichPreview({
         continue;
       }
 
-      // Task list / bullet list
-      const listMatch = line.match(/^\s*([-*+]|\d+\.)\s+(.*)$/);
+      // Task list / ordered / bullet list with nested indentation
+      const listMatch = line.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
       if (listMatch) {
-        const itemText = listMatch[2];
+        const indentSpaces = listMatch[1].replace(/\t/g, "  ").length;
+        const padLeft = 10 + Math.min(4, Math.floor(indentSpaces / 2)) * 14;
+        const marker = listMatch[2];
+        const itemText = listMatch[3];
         const task = itemText.match(/^\[([ xX])\]\s+(.*)$/);
         if (task) {
           const checked = task[1].toLowerCase() === "x";
           blocks.push(
-            <div key={`task-${i}`} className="flex items-start gap-2 my-1 pl-2 text-body-sm text-[var(--text-secondary)]">
+            <div key={`task-${i}`} className="flex items-start gap-2 my-1 text-body-sm text-[var(--text-secondary)]" style={{ paddingLeft: `${padLeft}px` }}>
               <input type="checkbox" checked={checked} readOnly className="mt-1 shrink-0" />
               <span className={checked ? "line-through opacity-70" : ""}>{renderInlineMd(task[2])}</span>
             </div>
           );
+        } else if (/^\d+\.$/.test(marker)) {
+          blocks.push(
+            <div key={`ol-${i}`} className="flex items-start gap-2 my-0.5 text-body-sm text-[var(--text-secondary)] leading-[1.65]" style={{ paddingLeft: `${padLeft}px` }}>
+              <span className="font-mono-code tabular-nums text-[var(--text-muted)] shrink-0 min-w-[1.25rem] text-right">{marker}</span>
+              <span className="min-w-0 flex-1">{renderInlineMd(itemText)}</span>
+            </div>
+          );
         } else {
           blocks.push(
-            <div key={`li-${i}`} className="flex items-start gap-2 my-0.5 pl-3 text-body-sm text-[var(--text-secondary)] leading-[1.65]">
+            <div key={`li-${i}`} className="flex items-start gap-2 my-0.5 text-body-sm text-[var(--text-secondary)] leading-[1.65]" style={{ paddingLeft: `${padLeft}px` }}>
               <span className="mt-2 w-1 h-1 rounded-full shrink-0" style={{ backgroundColor: "var(--text-muted)" }} />
-              <span>{renderInlineMd(itemText)}</span>
+              <span className="min-w-0 flex-1">{renderInlineMd(itemText)}</span>
             </div>
           );
         }
@@ -998,9 +1011,17 @@ export function MarkdownRichPreview({
     return { blocks, toc };
   }, [content, copiedBlock]);
 
+  const handleTocClick = (line: number) => {
+    const target = bodyRef.current?.querySelector(`[data-md-heading-line="${line}"]`);
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView({ block: "start", behavior: "smooth" });
+    }
+    onJumpToLine?.(line);
+  };
+
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
-      <div className="flex-1 min-h-0 overflow-y-auto rw-scroll px-6 py-5 selectable">
+      <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto rw-scroll px-6 py-5 selectable">
         <div className="max-w-[780px] mx-auto">{parsed.blocks}</div>
       </div>
       {parsed.toc.length >= 2 && (
@@ -1013,7 +1034,7 @@ export function MarkdownRichPreview({
             <button
               key={idx}
               type="button"
-              onClick={() => onJumpToLine?.(item.line)}
+              onClick={() => handleTocClick(item.line)}
               className="text-left text-footnote text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-[var(--radius-xs)] py-0.5 px-1.5 truncate cursor-pointer"
               style={{ paddingLeft: `${(item.level - 1) * 10 + 6}px` }}
               title={`第 ${item.line} 行`}
@@ -1029,32 +1050,77 @@ export function MarkdownRichPreview({
 
 function renderInlineMd(text: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
-  const regex = /(`[^`]+`)|(\*\*[^*]+\*\*)|(~~[^~]+~~)|(\[([^\]]+)\]\((https?:\/\/[^)]+)\))/g;
+  const regex =
+    /(!\[([^\]]*)\]\(([^)]+)\))|(`[^`]+`)|(\*\*[^*]+\*\*)|(~~[^~]+~~)|(\[([^\]]+)\]\(([^)]+)\))|((?<!\*)\*([^*\n]+)\*(?!\*))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let idx = 0;
   while ((m = regex.exec(text)) !== null) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     if (m[1]) {
+      const alt = m[2];
+      const src = m[3].trim();
+      if (/^(https?:\/\/|data:image\/)/i.test(src)) {
+        parts.push(
+          <img
+            key={idx++}
+            src={src}
+            alt={alt}
+            loading="lazy"
+            className="inline-block max-w-full rounded-[var(--radius-sm)] border my-1.5"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+        );
+      } else {
+        parts.push(
+          <span
+            key={idx++}
+            className="inline-flex items-center px-1.5 py-0.5 rounded-[var(--radius-xs)] text-caption font-mono-code"
+            style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
+            title={src}
+          >
+            {alt || src}
+          </span>
+        );
+      }
+    } else if (m[4]) {
       parts.push(
         <code
           key={idx++}
           className="font-mono-code px-1 py-0.5 rounded-[var(--radius-xs)] text-[0.9em]"
           style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}
         >
-          {m[1].slice(1, -1)}
+          {m[4].slice(1, -1)}
         </code>
       );
-    } else if (m[2]) {
-      parts.push(<strong key={idx++} className="font-semibold text-[var(--text-primary)]">{m[2].slice(2, -2)}</strong>);
-    } else if (m[3]) {
-      parts.push(<span key={idx++} className="line-through opacity-75">{m[3].slice(2, -2)}</span>);
-    } else if (m[4]) {
-      parts.push(
-        <a key={idx++} href={m[6]} target="_blank" rel="noreferrer" className="underline" style={{ color: "var(--accent-primary)" }}>
-          {m[5]}
-        </a>
-      );
+    } else if (m[5]) {
+      parts.push(<strong key={idx++} className="font-semibold text-[var(--text-primary)]">{m[5].slice(2, -2)}</strong>);
+    } else if (m[6]) {
+      parts.push(<span key={idx++} className="line-through opacity-75">{m[6].slice(2, -2)}</span>);
+    } else if (m[7]) {
+      const label = m[8];
+      const href = m[9].trim();
+      if (/^https?:\/\//i.test(href)) {
+        parts.push(
+          <a key={idx++} href={href} target="_blank" rel="noreferrer" className="underline" style={{ color: "var(--accent-primary)" }}>
+            {label}
+          </a>
+        );
+      } else {
+        parts.push(
+          <span
+            key={idx++}
+            className="inline-flex items-center px-1 py-0 rounded-[var(--radius-xs)] underline decoration-dotted"
+            style={{ color: "var(--accent-cyan)", backgroundColor: "var(--bg-inset)" }}
+            title={href}
+          >
+            {label}
+          </span>
+        );
+      }
+    } else if (m[10]) {
+      // Strictly NO italics per DESIGN.md — emphasize with medium weight & primary ink
+      parts.push(<span key={idx++} className="font-medium text-[var(--text-primary)]">{m[11]}</span>);
     }
     last = m.index + m[0].length;
   }

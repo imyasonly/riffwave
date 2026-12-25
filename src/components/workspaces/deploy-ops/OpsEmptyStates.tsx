@@ -14,6 +14,7 @@ export interface SegmentedTabItem<T extends string> {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   badge?: number;
+  badgeTone?: "err" | "neutral";
 }
 
 interface SegmentedTabsProps<T extends string> {
@@ -111,10 +112,18 @@ export function SegmentedTabs<T extends string>({
             {typeof item.badge === "number" && item.badge > 0 && (
               <span
                 className="px-1.5 rounded-full text-micro font-mono-code font-semibold tabular-nums"
-                style={{
-                  backgroundColor: "var(--status-err-soft)",
-                  color: "var(--status-err)",
-                }}
+                style={
+                  item.badgeTone === "neutral"
+                    ? {
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-secondary)",
+                        border: "1px solid var(--border-subtle)",
+                      }
+                    : {
+                        backgroundColor: "var(--status-err-soft)",
+                        color: "var(--status-err)",
+                      }
+                }
               >
                 {item.badge}
               </span>

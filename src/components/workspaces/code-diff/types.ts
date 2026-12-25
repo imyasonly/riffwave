@@ -21,6 +21,7 @@ export interface DiffSourceSpec {
 export interface GitDiffTabMeta {
   mode: "working" | "commit";
   filePath: string;
+  repoRoot?: string;
   staged?: boolean;
   commitOid?: string;
   commitShortOid?: string;

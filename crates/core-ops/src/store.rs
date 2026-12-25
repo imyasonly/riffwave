@@ -1,6 +1,6 @@
-//! JSON and TOML persistence for [`HostProfile`] and [`DeployRecipe`] collections.
+//! JSON and TOML persistence for [`HostProfile`], [`DeployRecipe`], and quick command collections.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::error::OpsError;
 use crate::models::{DeployRecipe, HostProfile, OpsStoreData};
+use crate::secret::SecretVault;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct HostsDoc {
@@ -19,6 +20,45 @@ struct HostsDoc {
 struct RecipesDoc {
     #[serde(default)]
     recipes: Vec<DeployRecipe>,
+}
+
+/// RAII guard for an exclusive cross-process OS lock on `<path>.lock`.
+pub(crate) struct FileLockGuard(File);
+
+impl Drop for FileLockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn acquire_sidecar_lock(path: &Path) -> Result<FileLockGuard, OpsError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("riffwave-ops");
+    let lock_path = path.with_file_name(format!(".{name}.lock"));
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)?;
+    file.lock()?;
+    Ok(FileLockGuard(file))
+}
+
+/// Runs `f` while holding an exclusive cross-process OS lock scoped to `store_path`.
+pub fn with_store_lock<F, R>(store_path: &Path, f: F) -> Result<R, OpsError>
+where
+    F: FnOnce() -> Result<R, OpsError>,
+{
+    let _guard = acquire_sidecar_lock(store_path)?;
+    f()
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), OpsError> {
@@ -33,9 +73,22 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), OpsError> {
         .unwrap_or("riffwave-ops");
     let tmp = path.with_file_name(format!(".{name}.{}.tmp", Uuid::new_v4()));
     fs::write(&tmp, bytes)?;
-    if let Err(err) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    }
+    if let Err(first_err) = fs::rename(&tmp, path) {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+            if let Err(retry_err) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(retry_err.into());
+            }
+        } else {
+            let _ = fs::remove_file(&tmp);
+            return Err(first_err.into());
+        }
     }
     Ok(())
 }
@@ -121,6 +174,43 @@ pub fn load_ops_store_json(path: &Path) -> Result<OpsStoreData, OpsError> {
     }
     let data = fs::read(path)?;
     Ok(serde_json::from_slice(&data)?)
+}
+
+/// Saves the combined store with all host credentials encrypted via `vault` (AES-256-GCM).
+pub fn save_ops_store_encrypted(
+    path: &Path,
+    vault: &SecretVault,
+    store: &OpsStoreData,
+) -> Result<(), OpsError> {
+    let mut mcp_settings = store.mcp_settings.clone();
+    if !mcp_settings.bearer_token.is_empty() {
+        mcp_settings.bearer_token = vault.encrypt(&mcp_settings.bearer_token)?;
+    }
+    let encrypted = OpsStoreData {
+        hosts: vault.encrypt_hosts_for_disk(&store.hosts)?,
+        recipes: store.recipes.clone(),
+        quick_commands: store.quick_commands.clone(),
+        mcp_settings,
+    };
+    save_ops_store_json(path, &encrypted)
+}
+
+/// Loads the combined store and decrypts any `enc:v1:` secrets via `vault`.
+/// Legacy plaintext values pass through cleanly and are encrypted on next save.
+pub fn load_ops_store_decrypted(
+    path: &Path,
+    vault: &SecretVault,
+) -> Result<OpsStoreData, OpsError> {
+    let mut store = load_ops_store_json(path)?;
+    vault.decrypt_hosts_from_disk(&mut store.hosts)?;
+    if store
+        .mcp_settings
+        .bearer_token
+        .starts_with(crate::secret::ENC_PREFIX)
+    {
+        store.mcp_settings.bearer_token = vault.decrypt(&store.mcp_settings.bearer_token)?;
+    }
+    Ok(store)
 }
 
 /// Saves both hosts and deploy recipes to a combined TOML file.

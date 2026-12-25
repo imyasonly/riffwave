@@ -141,6 +141,17 @@
   --backdrop-color: rgba(5, 6, 8, 0.64);
   --scrollbar-thumb: rgba(255, 255, 255, 0.18);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
+
+  --tree-guide: rgba(255, 255, 255, 0.085);
+  --tree-guide-hover: rgba(255, 255, 255, 0.16);
+  --folder-icon: #8b92a1;
+  --folder-path-fg: #7b818f;
+  --folder-leaf-fg: #99a0ad;
+  --overflow-row-bg: #232730;
+  --overflow-row-selected-bg: #272c36;
+  --overflow-row-border: rgba(255, 255, 255, 0.22);
+  --overflow-dir-fg: #c2c8d4;
+  --shadow-row-overflow: 0 6px 24px -2px rgba(0, 0, 0, 0.78), 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 /* ==================== PRESET 2: PAPER (Claude Desktop × Cursor Warm Daylight) ==================== */
@@ -219,6 +230,17 @@ html[data-theme-preset="paper"] {
   --backdrop-color: rgba(30, 29, 26, 0.34);
   --scrollbar-thumb: rgba(30, 29, 26, 0.24);
   --scrollbar-thumb-hover: rgba(30, 29, 26, 0.38);
+
+  --tree-guide: rgba(30, 29, 26, 0.11);
+  --tree-guide-hover: rgba(30, 29, 26, 0.21);
+  --folder-icon: #8c8476;
+  --folder-path-fg: #6e6a60;
+  --folder-leaf-fg: #5c5951;
+  --overflow-row-bg: #e5e1d4;
+  --overflow-row-selected-bg: #ece8dc;
+  --overflow-row-border: rgba(30, 29, 26, 0.28);
+  --overflow-dir-fg: #4a4842;
+  --shadow-row-overflow: 0 6px 20px -2px rgba(30, 29, 26, 0.22), 0 2px 6px rgba(30, 29, 26, 0.12);
 }
 
 /* ==================== PRESET 3: PORCELAIN (Vercel Geist × Raycast Crisp Monochrome) ==================== */
@@ -299,6 +321,17 @@ html[data-theme-preset="porcelain"] {
   --backdrop-color: rgba(0, 0, 0, 0.28);
   --scrollbar-thumb: rgba(0, 0, 0, 0.22);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.38);
+
+  --tree-guide: rgba(0, 0, 0, 0.09);
+  --tree-guide-hover: rgba(0, 0, 0, 0.18);
+  --folder-icon: #7a7a85;
+  --folder-path-fg: #6b6b74;
+  --folder-leaf-fg: #52525b;
+  --overflow-row-bg: #ececef;
+  --overflow-row-selected-bg: #f4f4f6;
+  --overflow-row-border: rgba(0, 0, 0, 0.24);
+  --overflow-dir-fg: #3f3f46;
+  --shadow-row-overflow: 0 6px 20px -2px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.10);
 }
 
 /* ==================== PRESET 4: TERMINAL (Warp × Resend Zinc Black + Phosphor) ==================== */
@@ -378,6 +411,17 @@ html[data-theme-preset="terminal"] {
   --backdrop-color: rgba(4, 4, 6, 0.72);
   --scrollbar-thumb: rgba(255, 255, 255, 0.20);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.34);
+
+  --tree-guide: rgba(255, 255, 255, 0.085);
+  --tree-guide-hover: rgba(255, 255, 255, 0.16);
+  --folder-icon: #858594;
+  --folder-path-fg: #7c7c8b;
+  --folder-leaf-fg: #9a9aa8;
+  --overflow-row-bg: #22222b;
+  --overflow-row-selected-bg: #202b25;
+  --overflow-row-border: #464654;
+  --overflow-dir-fg: #c4c4d0;
+  --shadow-row-overflow: 0 6px 24px -2px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
 /* Base Reset & Typography Discipline (Zero italics anywhere!) */
@@ -1319,21 +1363,39 @@ textarea:focus-visible,
   cursor: pointer !important;
 }
 
-/* Explorer Smooth Expand/Collapse */
-.rw-tree-children {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--dur-base) var(--ease-out);
+/* Git Tree Indent Guides & Winc-style In-Place Path Overflow */
+.rw-tree-guide {
+  background-color: var(--tree-guide);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
-.rw-tree-children[data-open="true"] {
-  grid-template-rows: 1fr;
+.rw-tree-surface:hover .rw-tree-guide {
+  background-color: var(--tree-guide-hover);
 }
-.rw-tree-children-inner {
-  overflow: hidden;
-  min-height: 0;
+
+[data-git-expanded="true"]:not([data-git-selected="true"]):not(:has(> [data-git-selected="true"])) {
+  background-color: var(--overflow-row-bg);
+  border-radius: var(--radius-sm);
 }
-.rw-tree-children[data-open="true"] > .rw-tree-children-inner {
+[data-git-expanded="true"][data-git-selected="true"],
+[data-git-expanded="true"]:has(> [data-git-selected="true"]) > [data-git-selected="true"] {
+  background-color: var(--overflow-row-selected-bg) !important;
+}
+/* Use visibility: hidden (not display: none) so row text width never oscillates on hover */
+[data-git-expanded="true"] [data-git-row-tail] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.rw-path-overflow {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
   overflow: visible;
+  z-index: 9999;
 }
 
 @keyframes rw-check-fade {
@@ -1385,5 +1447,332 @@ html[data-vt="theme"]::view-transition-new(root) {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Keep grabbing cursor active while dragging jump-chain hops across handles */
+html.rw-dragging-hops,
+html.rw-dragging-hops * {
+  cursor: grabbing !important;
+}
+
+/* Accessible binary switch (native switch attr with cross-browser WebView2 fallback) */
+.rw-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 19px;
+  border-radius: 9999px;
+  background-color: var(--bg-active);
+  border: 1px solid var(--border-default);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+.rw-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background-color: var(--text-primary);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.rw-switch:checked {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+.rw-switch:checked::after {
+  transform: translateX(15px);
+  background-color: var(--accent-fg);
+}
+.rw-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rw-switch:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* ==================== Collapsible IconRail & Module Vanish VFX ==================== */
+.rw-rail-shell {
+  width: 56px;
+  opacity: 1;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition:
+    width var(--dur-slow) var(--ease-drawer),
+    opacity var(--dur-base) var(--ease-out);
+}
+
+.rw-rail-inner {
+  transform: translateX(0);
+  transition: transform var(--dur-slow) var(--ease-drawer);
+}
+
+.rw-rail-shell[data-collapsed="true"] {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rw-rail-shell[data-collapsed="true"] .rw-rail-inner {
+  transform: translateX(-8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-rail-shell,
+  .rw-rail-inner {
+    transition-duration: 0.01ms;
+  }
+}
+
+.rw-rail-item-slot {
+  height: 48px;
+  margin-bottom: 4px;
+  transition:
+    height var(--dur-base) var(--ease-out),
+    margin-bottom var(--dur-base) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.rw-rail-item-slot:last-child {
+  margin-bottom: 0;
+}
+
+.rw-rail-item-slot[data-phase="collapsing"] {
+  height: 0;
+  margin-bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.rw-rail-item-slot[data-phase="pre-expand"] {
+  height: 0;
+  margin-bottom: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: none;
+}
+
+.rw-rail-item-slot[data-phase="expanding"] {
+  height: 48px;
+  margin-bottom: 4px;
+  opacity: 1;
+  overflow: hidden;
+}
+
+@keyframes rw-rail-enter {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.rw-rail-item-slot[data-phase="entering"] {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rw-rail-enter var(--dur-slow) var(--ease-out) both;
+  }
+}
+
+/* Vanish button exit choreography paired with Canvas 2D bursts */
+@keyframes rw-vanish-shatter {
+  0% { opacity: 1; transform: scale(1); }
+  22% { opacity: 1; transform: scale(1.06) rotate(-1.5deg); }
+  45% { opacity: 0.35; transform: scale(0.96) rotate(1.5deg); }
+  100% { opacity: 0; transform: scale(0.84) translate(6px, -4px); }
+}
+
+@keyframes rw-vanish-rm-rf {
+  0% { opacity: 1; transform: translateX(0); filter: none; }
+  20% { opacity: 0.9; transform: translateX(4px); }
+  40% { opacity: 0.65; transform: translateX(-3px); }
+  65% { opacity: 0.3; transform: translateX(10px) scaleY(0.75); }
+  100% { opacity: 0; transform: translateX(18px) scaleY(0.2); }
+}
+
+@keyframes rw-vanish-compile {
+  0% { opacity: 1; transform: scale(1); }
+  35% { opacity: 0.85; transform: scale(0.94); }
+  100% { opacity: 0; transform: scale(0.72) translate(8px, -6px); }
+}
+
+@keyframes rw-vanish-tokenize {
+  0% { opacity: 1; transform: translateY(0) scale(1); }
+  30% { opacity: 0.85; transform: translateY(-2px) scale(1.04); }
+  100% { opacity: 0; transform: translate(8px, -12px) scale(0.82); }
+}
+
+@keyframes rw-vanish-pick-strum {
+  0% { opacity: 1; transform: scale(1) rotate(0deg); }
+  18% { opacity: 1; transform: scale(1.08) rotate(-4deg); }
+  42% { opacity: 0.6; transform: scale(0.98) rotate(3deg) translateX(5px); }
+  100% { opacity: 0; transform: scale(0.82) rotate(7deg) translate(12px, 4px); }
+}
+
+@keyframes rw-vanish-amp-blast {
+  0% { opacity: 1; transform: scale(1); }
+  20% { opacity: 1; transform: scale(1.14); }
+  48% { opacity: 0.5; transform: scale(0.94) translateY(-4px); }
+  100% { opacity: 0; transform: scale(0.78) translateY(-10px); }
+}
+
+@keyframes rw-vanish-reduced-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.rw-rail-vanish--shatter,
+.rw-rail-vanish--dev_rm_rf,
+.rw-rail-vanish--dev_compile,
+.rw-rail-vanish--ai_tokenize,
+.rw-rail-vanish--rock_pick_strum,
+.rw-rail-vanish--rock_amp_blast {
+  pointer-events: none;
+  animation: rw-vanish-reduced-fade 140ms var(--ease-out) forwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rw-rail-vanish--shatter {
+    animation: rw-vanish-shatter 380ms var(--ease-out) forwards;
+  }
+  .rw-rail-vanish--dev_rm_rf {
+    animation: rw-vanish-rm-rf 360ms var(--ease-out) forwards;
+  }
+  .rw-rail-vanish--dev_compile {
+    animation: rw-vanish-compile 420ms var(--ease-out) forwards;
+  }
+  .rw-rail-vanish--ai_tokenize {
+    animation: rw-vanish-tokenize 420ms var(--ease-out) forwards;
+  }
+  .rw-rail-vanish--rock_pick_strum {
+    animation: rw-vanish-pick-strum 400ms var(--ease-out) forwards;
+  }
+  .rw-rail-vanish--rock_amp_blast {
+    animation: rw-vanish-amp-blast 380ms var(--ease-out) forwards;
+  }
+}
+
+/* Summon button entrance choreography paired with Canvas 2D inbound bursts */
+@keyframes rw-summon-reassemble {
+  0% { opacity: 0; transform: scale(0.84) translate(6px, -4px); }
+  55% { opacity: 0.72; transform: scale(0.98) rotate(-1deg); }
+  78% { opacity: 1; transform: scale(1.06) rotate(0.5deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+@keyframes rw-summon-checkout {
+  0% { opacity: 0; transform: translateX(18px) scaleY(0.28); }
+  45% { opacity: 0.65; transform: translateX(6px) scaleY(0.85); }
+  75% { opacity: 1; transform: translateX(-2px) scaleY(1.02); }
+  100% { opacity: 1; transform: translateX(0) scaleY(1); }
+}
+
+@keyframes rw-summon-hot-reload {
+  0% { opacity: 0; transform: scale(0.74) translate(8px, 6px); }
+  62% { opacity: 0.92; transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1) translate(0, 0); }
+}
+
+@keyframes rw-summon-materialize {
+  0% { opacity: 0; transform: translate(8px, -10px) scale(0.84); }
+  58% { opacity: 0.85; transform: translate(-1px, 1px) scale(1.04); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
+}
+
+@keyframes rw-summon-power-chord {
+  0% { opacity: 0; transform: scale(0.8) rotate(-6deg) translate(10px, 6px); }
+  45% { opacity: 0.88; transform: scale(1.08) rotate(2.5deg); }
+  72% { opacity: 1; transform: scale(0.98) rotate(-1deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg) translate(0, 0); }
+}
+
+@keyframes rw-summon-amp-poweron {
+  0% { opacity: 0; transform: scale(0.72) translateY(8px); }
+  52% { opacity: 0.9; transform: scale(1.12) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes rw-summon-reduced-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.rw-rail-summon--reassemble,
+.rw-rail-summon--dev_checkout,
+.rw-rail-summon--dev_hot_reload,
+.rw-rail-summon--ai_materialize,
+.rw-rail-summon--rock_power_chord,
+.rw-rail-summon--rock_amp_poweron {
+  pointer-events: none;
+  animation: rw-summon-reduced-fade 140ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rw-rail-summon--reassemble {
+    animation: rw-summon-reassemble 520ms var(--ease-out) both;
+  }
+  .rw-rail-summon--dev_checkout {
+    animation: rw-summon-checkout 460ms var(--ease-out) both;
+  }
+  .rw-rail-summon--dev_hot_reload {
+    animation: rw-summon-hot-reload 500ms var(--ease-out) both;
+  }
+  .rw-rail-summon--ai_materialize {
+    animation: rw-summon-materialize 520ms var(--ease-out) both;
+  }
+  .rw-rail-summon--rock_power_chord {
+    animation: rw-summon-power-chord 480ms var(--ease-out) both;
+  }
+  .rw-rail-summon--rock_amp_poweron {
+    animation: rw-summon-amp-poweron 480ms var(--ease-out) both;
+  }
+}
+
+/* Single-Module Focus Pill entry in TopHeader */
+@keyframes rw-focus-pill-enter {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.rw-focus-pill-enter {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rw-focus-pill-enter var(--dur-slow) var(--ease-out) both;
+  }
+}
+
+/* Gentle focus highlight when jumping straight to the Modules settings card */
+@keyframes rw-section-highlight {
+  0% {
+    box-shadow: 0 0 0 2px var(--accent-primary-soft);
+    border-color: var(--accent-primary);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+    border-color: var(--border-subtle);
+  }
+}
+
+.rw-section-highlight {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rw-section-highlight 1.4s var(--ease-out) both;
   }
 }

@@ -12,6 +12,7 @@ export type KeymapActionId =
   | "workbench.navGit"
   | "workbench.navApi"
   | "workbench.navOps"
+  | "workbench.navDb"
   | "code.findInFiles"
   | "code.replaceInFiles"
   | "code.quickOpen"
@@ -195,6 +196,14 @@ export const KEYMAP_ACTIONS: KeymapActionDef[] = [
     scope: "global",
     allowInInput: true,
   },
+  {
+    id: "workbench.navDb",
+    category: "工作台",
+    title: "前往 DB Studio",
+    description: "切换到主流数据库管理、查询控制台与 MCP 工作区",
+    scope: "global",
+    allowInInput: true,
+  },
 
   // 导航与搜索
   {
@@ -360,6 +369,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
     "workbench.navGit": ["Ctrl+Alt+3"],
     "workbench.navApi": ["Ctrl+Alt+4"],
     "workbench.navOps": ["Ctrl+Alt+5"],
+    "workbench.navDb": ["Ctrl+Alt+6"],
     "code.findInFiles": ["Ctrl+Shift+F"],
     "code.replaceInFiles": ["Ctrl+Shift+R"],
     "code.quickOpen": ["Ctrl+Shift+N"],
@@ -391,6 +401,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
     "workbench.navGit": ["Ctrl+Alt+3"],
     "workbench.navApi": ["Ctrl+Alt+4"],
     "workbench.navOps": ["Ctrl+Alt+5"],
+    "workbench.navDb": ["Ctrl+Alt+6"],
     "code.findInFiles": ["Ctrl+Shift+F"],
     "code.replaceInFiles": ["Ctrl+Shift+H"],
     "code.quickOpen": ["Ctrl+P"],
@@ -422,6 +433,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
     "workbench.navGit": ["Alt+3"],
     "workbench.navApi": ["Alt+4"],
     "workbench.navOps": ["Alt+5"],
+    "workbench.navDb": ["Alt+6"],
     "code.findInFiles": ["Ctrl+Shift+F"],
     "code.replaceInFiles": ["Ctrl+Shift+R"],
     "code.quickOpen": ["Ctrl+P"],
@@ -453,6 +465,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
     "workbench.navGit": ["Ctrl+Alt+3"],
     "workbench.navApi": ["Ctrl+Alt+4"],
     "workbench.navOps": ["Ctrl+Alt+5"],
+    "workbench.navDb": ["Ctrl+Alt+6"],
     "code.findInFiles": ["Ctrl+H"],
     "code.replaceInFiles": ["Ctrl+Shift+H"],
     "code.quickOpen": ["Ctrl+Shift+R"],

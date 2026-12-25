@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use core_bridge::{
-    CodeSnippetContext, DiagnosticContext, DiagnosticEntry, DiagnosticSeverity,
-    GitConflictContext, HttpFailureContext, OpsLogErrorContext, PromptLocale, SharedDiagnosticHub,
+    CodeSnippetContext, DbQueryErrorContext, DiagnosticContext, DiagnosticEntry,
+    DiagnosticSeverity, GitConflictContext, HttpFailureContext, OpsLogErrorContext, PromptLocale,
+    SharedDiagnosticHub,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -41,6 +42,7 @@ pub fn entry_to_ui(entry: &DiagnosticEntry) -> UiDiagnosticContext {
         DiagnosticContext::HttpFailure(_) => "http_failure",
         DiagnosticContext::OpsLogError(_) => "ops_log_error",
         DiagnosticContext::CodeSnippet(_) => "code_snippet",
+        DiagnosticContext::DbQueryError(_) => "db_query_error",
     }
     .to_string();
 
@@ -122,6 +124,28 @@ pub fn entry_to_ui(entry: &DiagnosticEntry) -> UiDiagnosticContext {
                     .unwrap_or_else(|| format!("来自 {} 的代码诊断片段", ctx.file_path)),
             )
         }
+        DiagnosticContext::DbQueryError(ctx) => {
+            metadata.insert("connection".to_string(), ctx.connection_name.clone());
+            metadata.insert("engine".to_string(), ctx.engine.clone());
+            if let Some(db) = &ctx.database {
+                metadata.insert("database".to_string(), db.clone());
+            }
+            metadata.insert("query".to_string(), ctx.query.clone());
+            if let Some(hint) = &ctx.schema_hint {
+                metadata.insert("schemaHint".to_string(), hint.clone());
+            }
+            let summary = match ctx.database.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(db) => format!(
+                    "连接 {}（{}/{}）执行查询失败，已捕获 SQL 与报错上下文。",
+                    ctx.connection_name, ctx.engine, db
+                ),
+                None => format!(
+                    "连接 {}（{}）执行查询失败，已捕获查询与报错上下文。",
+                    ctx.connection_name, ctx.engine
+                ),
+            };
+            (None, ctx.error_message.clone(), summary)
+        }
     };
 
     UiDiagnosticContext {
@@ -197,6 +221,22 @@ pub fn ui_to_context(ui: &UiDiagnosticContext) -> DiagnosticContext {
                 .cloned()
                 .unwrap_or_else(|| "service".to_string()),
             log_excerpt: ui.raw_excerpt.clone(),
+        }),
+        "db_query_error" => DiagnosticContext::DbQueryError(DbQueryErrorContext {
+            connection_name: ui
+                .metadata
+                .get("connection")
+                .cloned()
+                .unwrap_or_else(|| "database".to_string()),
+            engine: ui
+                .metadata
+                .get("engine")
+                .cloned()
+                .unwrap_or_else(|| "sql".to_string()),
+            database: ui.metadata.get("database").cloned(),
+            query: ui.metadata.get("query").cloned().unwrap_or_default(),
+            error_message: ui.raw_excerpt.clone(),
+            schema_hint: ui.metadata.get("schemaHint").cloned(),
         }),
         _ => DiagnosticContext::CodeSnippet(CodeSnippetContext {
             file_path: ui

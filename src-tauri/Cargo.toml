@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
 portable-pty = "0.9"
 core-bridge = { path = "../crates/core-bridge" }
 core-harness = { path = "../crates/core-harness" }
@@ -26,6 +27,7 @@ core-git = { path = "../crates/core-git" }
 core-code = { path = "../crates/core-code" }
 core-http = { path = "../crates/core-http" }
 core-ops = { path = "../crates/core-ops" }
+core-db = { path = "../crates/core-db" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 window-vibrancy = "0.6"

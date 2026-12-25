@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -8,6 +8,7 @@ import {
   Home,
   Minus,
   Search,
+  Settings,
   Square,
   X,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { useWorkbench } from "@/context/WorkbenchContext";
 import { getAppIconPreset } from "@/lib/app-icons";
 import { getPathBasename } from "@/lib/file-path";
 import { useI18n } from "@/lib/i18n";
+import { getRailModuleMeta } from "@/lib/modules";
 import { RunConfigsWidget } from "./RunConfigsWidget";
 
 type OpenPopover = null | "workspace" | "run";
@@ -37,8 +39,17 @@ export function TopHeader() {
     setLaunchpadOpen,
     setCommandPaletteOpen,
     gitStatus,
+    gitRepositories,
+    activeGitRepoPath,
     preferences,
     splashFlying,
+    railHidden,
+    enabledModules,
+    openSettings,
+    settingsOpen,
+    totalGitChangesCount,
+    totalGitConflictCount,
+    activeDiagnostic,
     isTauri,
     notify,
   } = useWorkbench();
@@ -46,10 +57,26 @@ export function TopHeader() {
   const activeAppIcon = getAppIconPreset(preferences.appIcon);
   const { formatShortcut } = useKeymap();
   const paletteShortcut = formatShortcut("workbench.commandPalette");
+  const soleModule = railHidden && enabledModules[0] ? getRailModuleMeta(enabledModules[0]) : null;
+  const SoleModuleIcon = soleModule?.icon ?? null;
+  const soleBadgeCount =
+    soleModule?.id === "code"
+      ? totalGitChangesCount
+      : soleModule?.id === "ai" && activeDiagnostic
+        ? 1
+        : 0;
+  const soleHasConflict = soleModule?.id === "code" && totalGitConflictCount > 0;
 
   const [openMenu, setOpenMenu] = useState<OpenPopover>(null);
   const [draftPath, setDraftPath] = useState("");
   const [isMaximized, setIsMaximized] = useState(false);
+
+  const activeRepoName = useMemo(() => {
+    if (gitRepositories.length < 2) return "";
+    const target = (activeGitRepoPath || gitStatus?.repoRoot || "").replace(/\\/g, "/").toLowerCase();
+    const hit = gitRepositories.find((r) => r.repoRoot.replace(/\\/g, "/").toLowerCase() === target);
+    return hit?.name ?? "";
+  }, [gitRepositories, activeGitRepoPath, gitStatus?.repoRoot]);
 
   const headerRef = useRef<HTMLElement>(null);
 
@@ -188,6 +215,53 @@ export function TopHeader() {
 
           <span className="text-[var(--border-strong)] text-body-sm select-none">/</span>
 
+          {soleModule && SoleModuleIcon && (
+            <>
+              <Tooltip
+                label={tr(
+                  "单模块专注模式（已隐藏侧边栏）· 点击管理模块",
+                  "Single-module focus mode (sidebar hidden) · Click to manage modules"
+                )}
+                side="bottom"
+              >
+                <button
+                  type="button"
+                  onClick={() => openSettings("appearance", "modules")}
+                  className="rw-focus-pill-enter flex items-center gap-1.5 h-7 px-2 rounded-[var(--radius-sm)] border text-footnote font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)] shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-selected)",
+                    borderColor: "var(--border-default)",
+                    color: "var(--text-primary)",
+                  }}
+                  aria-label={tr("管理工作区模块", "Manage workbench modules")}
+                >
+                  <SoleModuleIcon className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                  <span className="whitespace-nowrap">
+                    {tr(soleModule.nameZh, soleModule.nameEn)}
+                  </span>
+                  {soleBadgeCount > 0 && (
+                    <span
+                      className="min-w-[16px] h-[16px] px-1 rounded-full flex items-center justify-center text-micro font-semibold font-mono-code tabular-nums leading-none"
+                      style={{
+                        backgroundColor:
+                          soleHasConflict || soleModule.id === "ai"
+                            ? "var(--accent-primary)"
+                            : "var(--bg-active)",
+                        color:
+                          soleHasConflict || soleModule.id === "ai"
+                            ? "var(--accent-fg)"
+                            : "var(--text-primary)",
+                      }}
+                    >
+                      {soleBadgeCount > 99 ? "99" : soleBadgeCount}
+                    </span>
+                  )}
+                </button>
+              </Tooltip>
+              <span className="text-[var(--border-strong)] text-body-sm select-none">/</span>
+            </>
+          )}
+
           {/* Workspace Switcher Trigger & Popover */}
           <div className="relative">
             <button
@@ -210,7 +284,9 @@ export function TopHeader() {
               <span className="max-w-[160px] truncate">{projectName}</span>
               {hasWorkspace && gitStatus?.branch && (
                 <span className="hidden xl:inline text-caption font-mono-code text-[var(--text-muted)]">
-                  · {gitStatus.branch}
+                  {gitRepositories.length >= 2 && activeRepoName
+                    ? `· ${activeRepoName} · ${gitStatus.branch}`
+                    : `· ${gitStatus.branch}`}
                 </span>
               )}
               <ChevronDown
@@ -396,6 +472,37 @@ export function TopHeader() {
               {paletteShortcut && <Kbd>{paletteShortcut}</Kbd>}
             </button>
           </Tooltip>
+
+          {/* Compact Settings entry when IconRail is collapsed in Single-Module Focus Mode */}
+          {railHidden && (
+            <Tooltip
+              label={tr("设置中心 · 主题、模块、字体与快捷键", "Settings · Theme, modules, fonts & keymap")}
+              shortcut="Ctrl+,"
+              side="bottom"
+            >
+              <button
+                type="button"
+                onClick={() => openSettings("appearance")}
+                className="rw-focus-pill-enter w-7 h-7 rounded-[var(--radius-sm)] border flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                style={
+                  settingsOpen
+                    ? {
+                        backgroundColor: "var(--bg-selected)",
+                        borderColor: "var(--border-default)",
+                        color: "var(--accent-primary)",
+                      }
+                    : {
+                        backgroundColor: "var(--bg-inset)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }
+                }
+                aria-label={tr("打开设置中心", "Open Settings")}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </Tooltip>
+          )}
 
           {/* Native Frameless Window Controls (Windows / Linux Tauri Desktop; macOS uses native Overlay traffic lights) */}
           {isTauri && !isMac && (

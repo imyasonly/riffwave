@@ -8,7 +8,8 @@ use core_code::{
     detect_formatters, extract_file_symbols, find_symbol_definitions_with_context,
     find_symbol_usages, format_code_with_options, git_file_head, inspect_binary_file,
     inspect_document, list_directory, list_workspace_files, read_file_text, read_hex_window,
-    rename_path, replace_in_workspace, write_file_atomic, BinaryInspection, DiffLineKind,
+    rename_path, replace_in_workspace, resolve_safe_path, resolve_workspace_root,
+    strip_windows_verbatim_prefix, write_file_atomic, BinaryInspection, DiffLineKind,
     DiffOptions, DocumentInspection, FormatOptions, FormatterProbeEntry, HexWindow, LineIndexCache,
     ReplaceOptions, SearchOptions, SymbolKind, TreeOptions, DEFAULT_MAX_SEARCH_RESULTS,
 };
@@ -304,6 +305,93 @@ pub async fn code_list_dir(
     })
     .await
     .map_err(|e| format!("读取目录任务失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn code_reveal_in_explorer(
+    workspace_path: String,
+    relative_path: Option<String>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let canon_root =
+            resolve_workspace_root(Path::new(&workspace_path)).map_err(|e| e.to_string())?;
+        let trimmed_rel = relative_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let target = if let Some(rel) = trimmed_rel {
+            let rel_path = Path::new(rel);
+            match resolve_safe_path(&canon_root, rel_path) {
+                Ok(p) => p,
+                Err(_) => {
+                    // For deleted files (e.g., Git Changes), walk up to the nearest existing parent inside workspace.
+                    let mut fallback = canon_root.clone();
+                    let mut candidate = rel_path.parent();
+                    while let Some(parent) = candidate {
+                        if parent.as_os_str().is_empty() {
+                            break;
+                        }
+                        if let Ok(resolved) = resolve_safe_path(&canon_root, parent) {
+                            fallback = resolved;
+                            break;
+                        }
+                        candidate = parent.parent();
+                    }
+                    fallback
+                }
+            }
+        } else {
+            canon_root.clone()
+        };
+
+        let select_item = target != canon_root && target.exists();
+        let clean_path = strip_windows_verbatim_prefix(&target);
+
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let win_path = clean_path.replace('/', "\\");
+            let mut cmd = std::process::Command::new("explorer.exe");
+            if select_item {
+                cmd.raw_arg(format!("/select,\"{}\"", win_path.replace('"', "")));
+            } else {
+                cmd.arg(&win_path);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("无法打开 Windows 资源管理器: {e}"))?;
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let mut cmd = std::process::Command::new("open");
+            if select_item {
+                cmd.arg("-R");
+            }
+            cmd.arg(&clean_path);
+            cmd.spawn().map_err(|e| format!("无法打开 Finder: {e}"))?;
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let open_target = if target.is_dir() {
+                clean_path
+            } else {
+                target
+                    .parent()
+                    .map(strip_windows_verbatim_prefix)
+                    .unwrap_or(clean_path)
+            };
+            std::process::Command::new("xdg-open")
+                .arg(&open_target)
+                .spawn()
+                .map_err(|e| format!("无法打开文件管理器: {e}"))?;
+        }
+
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("打开资源管理器任务失败: {e}"))?
 }
 
 #[tauri::command]

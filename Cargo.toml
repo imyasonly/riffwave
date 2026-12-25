@@ -7,6 +7,7 @@ members = [
     "crates/core-code",
     "crates/core-http",
     "crates/core-ops",
+    "crates/core-db",
     "src-tauri",
 ]
 

@@ -8,17 +8,35 @@ import type {
   AiChatTurnInput,
   ApplyAppIconResult,
   BackgroundJobDto,
+  AgentStatusDto,
+  AuditQueryResultDto,
   BinaryInspectionDto,
   BlameLine,
   CommitFileChange,
   CommitGraphPage,
   ConflictFileDto,
+  ConnectionTestResultDto,
   CustomCliInputDto,
   CustomToolPluginDto,
+  DbAuditQueryResultDto,
+  DbConnectionProfileDto,
+  DbConnectionTestResultDto,
+  DbEngine,
+  DbExplainResultDto,
+  DbExportFormat,
+  DbMcpSettingsDto,
+  DbMcpStatusDto,
+  DbQueryResultDto,
+  DbRowMutationDto,
+  DbSchemaTreeDto,
+  DbServerMetricsDto,
+  DbTableDataRequestDto,
+  DbTableStructureDto,
   DeployRecipeDto,
   DetectedCliDto,
   DiagnosticContext,
   DiffSpan,
+  DiscoveredLogSourcesDto,
   DiscoveredRoute,
   DocumentInspection,
   EnvironmentProfile,
@@ -39,9 +57,11 @@ import type {
   GitPatchApplyResult,
   GitRepoConfigSnapshot,
   GitRepoStatus,
+  GitRepoSummary,
   GitWorktreeEntry,
   GraphCommitNode,
   HexWindowDto,
+  HostKeyPromptPayload,
   HostMetricsDto,
   HostProfileDto,
   HttpCollectionsBundle,
@@ -49,20 +69,34 @@ import type {
   HttpRequestSpec,
   HttpResponseSnapshot,
   ImportSourceDto,
+  ImportedSshHostDto,
   IncomingOpenTarget,
+  KnownHostEntryDto,
   LaunchScriptSuggestionResultDto,
   LogStreamLine,
   McpServerConfigDto,
   McpServerStatusDto,
   ModelAliasDto,
+  MongoMutateRequestDto,
+  MongoQueryRequestDto,
+  OpsMcpSettingsDto,
+  OpsMcpStatusDto,
+  ParsedDbUriDto,
   PermissionMode,
   ProviderConfigDto,
   ProviderTestResultDto,
+  QueryHistoryEntryDto,
+  QuickCommandDto,
   RebaseTodoItem,
   RedactionPreviewDto,
+  RedisKeyDetailDto,
+  RedisScanResultDto,
+  RedisSetKeyInputDto,
   ReflogEntry,
+  RemoteProcessDto,
   ReplaceInWorkspaceResult,
   RouteHealthSnapshotDto,
+  SavedQueryDto,
   SearchMatchItem,
   SearchRequestOptions,
   SearchWorkspaceResult,
@@ -71,6 +105,8 @@ import type {
   ShadowCheckpointDto,
   ShellOpenWithStatus,
   SkillSummaryDto,
+  SshShellAttachSnapshotDto,
+  SshShellSessionDto,
   TerminalProfile,
   TerminalSession,
   SshExecResult,
@@ -78,6 +114,8 @@ import type {
   SymbolLocation,
   ToolCallRecord,
   TransferSummary,
+  TunnelRuleDto,
+  TunnelRuntimeDto,
   UpsertProviderInput,
   UsageRecordDto,
   WindowedFileContent,
@@ -116,6 +154,22 @@ const STORAGE_HTTP_ENVS = "rw.http.envs.v2";
 const STORAGE_HTTP_HISTORY = "rw.http.history.v2";
 const STORAGE_OPS_HOSTS = "rw.ops.hosts.v2";
 const STORAGE_OPS_RECIPES = "rw.ops.recipes.v2";
+const STORAGE_OPS_QUICK_CMDS = "rw.ops.quick_cmds.v1";
+const STORAGE_DB_CONNECTIONS = "rw.db.connections.v1";
+const STORAGE_DB_SAVED_QUERIES = "rw.db.savedQueries.v1";
+const STORAGE_DB_HISTORY = "rw.db.history.v1";
+
+export function parseHostKeyPromptError(err: unknown): HostKeyPromptPayload | null {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const prefix = "RW_HOST_KEY_PROMPT::";
+  const idx = msg.indexOf(prefix);
+  if (idx === -1) return null;
+  try {
+    return JSON.parse(msg.slice(idx + prefix.length)) as HostKeyPromptPayload;
+  } catch {
+    return null;
+  }
+}
 
 interface StoredProvider extends ProviderConfigDto {
   rawApiKey?: string;
@@ -302,6 +356,88 @@ function saveLocalOpsRecipes(list: DeployRecipeDto[]) {
   writeJson(STORAGE_OPS_RECIPES, list);
 }
 
+function loadLocalOpsQuickCmds(): QuickCommandDto[] {
+  const list = readJson<QuickCommandDto[]>(STORAGE_OPS_QUICK_CMDS, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveLocalOpsQuickCmds(list: QuickCommandDto[]) {
+  writeJson(STORAGE_OPS_QUICK_CMDS, list);
+}
+
+function loadLocalDbConnections(): DbConnectionProfileDto[] {
+  const list = readJson<DbConnectionProfileDto[]>(STORAGE_DB_CONNECTIONS, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveLocalDbConnections(list: DbConnectionProfileDto[]) {
+  writeJson(STORAGE_DB_CONNECTIONS, list);
+}
+
+function loadLocalDbSavedQueries(): SavedQueryDto[] {
+  const list = readJson<SavedQueryDto[]>(STORAGE_DB_SAVED_QUERIES, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveLocalDbSavedQueries(list: SavedQueryDto[]) {
+  writeJson(STORAGE_DB_SAVED_QUERIES, list);
+}
+
+function loadLocalDbHistory(): QueryHistoryEntryDto[] {
+  const list = readJson<QueryHistoryEntryDto[]>(STORAGE_DB_HISTORY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function parseBrowserDbUri(raw: string): ParsedDbUriDto {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("连接 URI 不能为空");
+  if (trimmed === ":memory:" || trimmed.startsWith("sqlite:")) {
+    const filePath = trimmed.replace(/^sqlite:(\/\/)?/, "").split("?")[0] || ":memory:";
+    return { engine: "sqlite", host: "", port: 0, filePath, tlsMode: "disable" };
+  }
+  const url = new URL(trimmed);
+  const scheme = url.protocol.replace(":", "").toLowerCase();
+  const map: Record<string, [DbEngine, number]> = {
+    postgres: ["postgres", 5432],
+    postgresql: ["postgres", 5432],
+    mysql: ["mysql", 3306],
+    mariadb: ["mariadb", 3306],
+    mssql: ["mssql", 1433],
+    sqlserver: ["mssql", 1433],
+    clickhouse: ["clickhouse", 8123],
+    http: ["clickhouse", 8123],
+    https: ["clickhouse", 8443],
+    redis: ["redis", 6379],
+    rediss: ["redis", 6379],
+    mongodb: ["mongodb", 27017],
+    "mongodb+srv": ["mongodb", 27017],
+  };
+  const found = map[scheme];
+  if (!found) throw new Error(`不支持的连接 URI 协议：${scheme}`);
+  const db = url.pathname.replace(/^\/+/, "") || undefined;
+  const sslParam = (url.searchParams.get("sslmode") || "").toLowerCase();
+  const tlsMode =
+    scheme === "rediss" || scheme === "mongodb+srv" || scheme === "https" || sslParam === "require"
+      ? "require"
+      : sslParam === "verify-full"
+        ? "verify_full"
+        : sslParam === "verify-ca"
+          ? "verify_ca"
+          : sslParam === "prefer"
+            ? "prefer"
+            : "disable";
+  return {
+    engine: found[0],
+    host: url.hostname || "127.0.0.1",
+    port: url.port ? Number(url.port) : found[1],
+    database: db,
+    username: url.username ? decodeURIComponent(url.username) : undefined,
+    password: url.password ? decodeURIComponent(url.password) : undefined,
+    authSource: url.searchParams.get("authSource") || undefined,
+    tlsMode,
+  };
+}
+
 export const riffwaveApi = {
   /* ==================== Workspace & Multi-Window / Shell Integration ==================== */
   async pickWorkspaceFolder(): Promise<string | null> {
@@ -316,6 +452,18 @@ export const riffwaveApi = {
     }
     // Browser preview cannot expose arbitrary OS absolute paths via <input webkitdirectory>;
     // return null so UI opens the crisp path-input modal instead of inserting a fake path.
+    return null;
+  },
+
+  async pickGitRepoFolder(defaultPath?: string): Promise<string | null> {
+    if (!isTauriRuntime()) return null;
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      defaultPath: defaultPath || undefined,
+      title: "选择 Git 仓库目录",
+    });
+    if (typeof selected === "string") return selected;
     return null;
   },
 
@@ -1341,6 +1489,16 @@ export const riffwaveApi = {
     });
   },
 
+  async revealInExplorer(workspacePath: string, relativePath?: string): Promise<void> {
+    return callBackend(
+      "code_reveal_in_explorer",
+      { workspacePath, relativePath: relativePath || null },
+      () => {
+        throw new Error("浏览器预览模式无法打开本地资源管理器，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      }
+    );
+  },
+
   async searchWorkspace(
     workspacePath: string,
     query: string,
@@ -1613,6 +1771,26 @@ export const riffwaveApi = {
     if (!workspacePath.trim()) return null;
     if (!isTauriRuntime()) return null;
     return invoke<GitRepoStatus>("git_status", { workspacePath });
+  },
+
+  async gitDiscoverRepos(
+    workspacePath: string,
+    opts?: { maxDepth?: number; extraPaths?: string[]; ignoredPaths?: string[] }
+  ): Promise<GitRepoSummary[]> {
+    if (!workspacePath.trim()) return [];
+    if (!isTauriRuntime()) return [];
+    return invoke<GitRepoSummary[]>("git_discover_repos", {
+      workspacePath,
+      maxDepth: opts?.maxDepth ?? null,
+      extraPaths: opts?.extraPaths?.length ? opts.extraPaths : null,
+      ignoredPaths: opts?.ignoredPaths?.length ? opts.ignoredPaths : null,
+    });
+  },
+
+  async gitResolveRepoRoot(path: string): Promise<string | null> {
+    if (!path.trim()) return null;
+    if (!isTauriRuntime()) return null;
+    return invoke<string | null>("git_resolve_repo_root", { path });
   },
 
   async gitCommitGraph(workspacePath: string, limit = 40, search?: string): Promise<GraphCommitNode[]> {
@@ -2717,23 +2895,128 @@ export const riffwaveApi = {
   },
 
   async opsDeleteHost(hostId: string): Promise<HostProfileDto[]> {
-    if (isTauriRuntime()) {
-      try {
-        return await invoke<HostProfileDto[]>("ops_delete_host", { hostId });
-      } catch {
-        const current = await invoke<HostProfileDto[]>("ops_list_hosts", {}).catch(() => loadLocalOpsHosts());
-        const next = current.filter((h) => h.id !== hostId);
-        saveLocalOpsHosts(next);
-        return next;
-      }
-    }
-    const next = loadLocalOpsHosts().filter((h) => h.id !== hostId);
-    saveLocalOpsHosts(next);
-    return next;
+    return callBackend("ops_delete_host", { hostId }, () => {
+      const next = loadLocalOpsHosts().filter((h) => h.id !== hostId);
+      saveLocalOpsHosts(next);
+      return next;
+    });
+  },
+
+  async opsTestConnection(hostId: string): Promise<ConnectionTestResultDto> {
+    return callBackend("ops_test_connection", { hostId }, () => {
+      throw new Error("SSH 连接测试需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async opsProbeSshAgent(): Promise<AgentStatusDto> {
+    return callBackend("ops_probe_ssh_agent", {}, () => ({
+      available: false,
+      location: "SSH Agent",
+      keys: [],
+      error: "SSH Agent 探测需在 Tauri 桌面端运行（pnpm tauri dev）。",
+    }));
+  },
+
+  async opsTrustHostKey(
+    host: string,
+    port: number,
+    opensshKey: string,
+    hostId?: string
+  ): Promise<void> {
+    return callBackend(
+      "ops_trust_host_key",
+      { host, port, opensshKey, hostId: hostId ?? null },
+      () => undefined
+    );
+  },
+
+  async opsListKnownHosts(): Promise<KnownHostEntryDto[]> {
+    return callBackend("ops_list_known_hosts", {}, () => []);
+  },
+
+  async opsRemoveKnownHost(host: string, port: number): Promise<boolean> {
+    return callBackend("ops_remove_known_host", { host, port }, () => false);
+  },
+
+  async opsImportSshConfigPreview(): Promise<ImportedSshHostDto[]> {
+    return callBackend("ops_import_ssh_config_preview", {}, () => []);
+  },
+
+  async opsImportSshConfigApply(
+    aliases: string[],
+    targetGroup?: string
+  ): Promise<HostProfileDto[]> {
+    return callBackend(
+      "ops_import_ssh_config_apply",
+      { aliases, targetGroup: targetGroup ?? null },
+      () => loadLocalOpsHosts()
+    );
+  },
+
+  async opsShellOpen(
+    hostId: string,
+    cols = 100,
+    rows = 28
+  ): Promise<SshShellSessionDto> {
+    return callBackend("ops_shell_open", { hostId, cols, rows }, () => {
+      throw new Error("交互式 SSH PTY 终端需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async opsShellAttach(sessionId: string): Promise<SshShellAttachSnapshotDto> {
+    return callBackend("ops_shell_attach", { sessionId }, () => ({
+      backlog: "",
+      seq: 0,
+      exited: true,
+      exitCode: null,
+      cwd: null,
+    }));
+  },
+
+  async opsShellWrite(sessionId: string, data: string): Promise<void> {
+    return callBackend("ops_shell_write", { sessionId, data }, () => undefined);
+  },
+
+  async opsShellResize(sessionId: string, cols: number, rows: number): Promise<void> {
+    return callBackend("ops_shell_resize", { sessionId, cols, rows }, () => undefined);
+  },
+
+  async opsShellClear(sessionId: string): Promise<void> {
+    return callBackend("ops_shell_clear", { sessionId }, () => undefined);
+  },
+
+  async opsShellClose(sessionId: string): Promise<void> {
+    return callBackend("ops_shell_close", { sessionId }, () => undefined);
   },
 
   async opsFetchMetrics(hostId: string): Promise<HostMetricsDto | null> {
     return callBackend("ops_fetch_metrics", { hostId }, () => null);
+  },
+
+  async opsFetchContainerStats(
+    hostId: string
+  ): Promise<Record<string, { cpuPercent: string; memUsage: string }>> {
+    return callBackend("ops_fetch_container_stats", { hostId }, () => ({}));
+  },
+
+  async opsListProcesses(hostId: string): Promise<RemoteProcessDto[]> {
+    return callBackend("ops_list_processes", { hostId }, () => []);
+  },
+
+  async opsKillProcess(hostId: string, pid: number, force = false): Promise<void> {
+    return callBackend("ops_kill_process", { hostId, pid, force }, () => {
+      throw new Error("结束远程进程需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async opsContainerAction(
+    hostId: string,
+    containerName: string,
+    action: "restart" | "start" | "stop"
+  ): Promise<string> {
+    return callBackend("ops_container_action", { hostId, containerName, action }, () => {
+      throw new Error("操作远程 Docker 容器需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
   },
 
   async opsExecSsh(hostId: string, command: string): Promise<SshExecResult> {
@@ -2742,8 +3025,30 @@ export const riffwaveApi = {
     });
   },
 
-  async opsTailLogs(hostId: string, service: string, lines = 40): Promise<LogStreamLine[]> {
-    return callBackend("ops_tail_logs", { hostId, service, lines }, () => []);
+  async opsTailLogs(
+    hostId: string,
+    service: string,
+    lines = 200,
+    opts?: { since?: string; filter?: string }
+  ): Promise<LogStreamLine[]> {
+    return callBackend(
+      "ops_tail_logs",
+      {
+        hostId,
+        service,
+        lines,
+        since: opts?.since || null,
+        filter: opts?.filter || null,
+      },
+      () => []
+    );
+  },
+
+  async opsDiscoverLogSources(hostId: string): Promise<DiscoveredLogSourcesDto> {
+    return callBackend("ops_discover_log_sources", { hostId }, () => ({
+      systemdUnits: [],
+      logFiles: [],
+    }));
   },
 
   async opsLogToDiagnostic(hostName: string, service: string, excerpt: string): Promise<DiagnosticContext> {
@@ -2770,26 +3075,118 @@ export const riffwaveApi = {
     });
   },
 
+  async opsSftpTouch(hostId: string, remotePath: string): Promise<SftpEntry[]> {
+    return callBackend("ops_sftp_touch", { hostId, remotePath }, () => {
+      throw new Error("创建远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpDelete(
+    hostId: string,
+    remotePath: string,
+    recursive: boolean
+  ): Promise<SftpEntry[]> {
+    return callBackend("ops_sftp_delete", { hostId, remotePath, recursive }, () => {
+      throw new Error("删除远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpRename(
+    hostId: string,
+    oldPath: string,
+    newPath: string
+  ): Promise<SftpEntry[]> {
+    return callBackend("ops_sftp_rename", { hostId, oldPath, newPath }, () => {
+      throw new Error("重命名远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpChmod(
+    hostId: string,
+    remotePath: string,
+    mode: number
+  ): Promise<SftpEntry[]> {
+    return callBackend("ops_sftp_chmod", { hostId, remotePath, mode }, () => {
+      throw new Error("修改远程文件权限需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpReadText(hostId: string, remotePath: string): Promise<string> {
+    return callBackend("ops_sftp_read_text", { hostId, remotePath }, () => {
+      throw new Error("读取远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpWriteText(
+    hostId: string,
+    remotePath: string,
+    content: string
+  ): Promise<number> {
+    return callBackend("ops_sftp_write_text", { hostId, remotePath, content }, () => {
+      throw new Error("保存远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
   async opsSftpUpload(
     hostId: string,
     workspacePath: string,
     localRelativePath: string,
-    remotePath: string
+    remotePath: string,
+    transferId?: string
   ): Promise<TransferSummary> {
-    return callBackend("ops_sftp_upload", { hostId, workspacePath, localRelativePath, remotePath }, () => {
-      throw new Error("纯 Rust russh-sftp 文件上传需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
-    });
+    return callBackend(
+      "ops_sftp_upload",
+      { hostId, workspacePath, localRelativePath, remotePath, transferId: transferId ?? null },
+      () => {
+        throw new Error("纯 Rust russh-sftp 文件上传需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+      }
+    );
   },
 
   async opsSftpDownload(
     hostId: string,
     remotePath: string,
     workspacePath: string,
-    localRelativePath: string
+    localRelativePath: string,
+    transferId?: string
   ): Promise<TransferSummary> {
-    return callBackend("ops_sftp_download", { hostId, remotePath, workspacePath, localRelativePath }, () => {
-      throw new Error("纯 Rust russh-sftp 文件下载需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+    return callBackend(
+      "ops_sftp_download",
+      { hostId, remotePath, workspacePath, localRelativePath, transferId: transferId ?? null },
+      () => {
+        throw new Error("纯 Rust russh-sftp 文件下载需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+      }
+    );
+  },
+
+  async opsSftpCancelTransfer(transferId: string): Promise<boolean> {
+    return callBackend("ops_sftp_cancel_transfer", { transferId }, () => false);
+  },
+
+  async opsSftpToggleBookmark(hostId: string, remotePath: string): Promise<string[]> {
+    return callBackend("ops_sftp_toggle_bookmark", { hostId, remotePath }, () => []);
+  },
+
+  async opsTunnelList(hostId: string): Promise<TunnelRuntimeDto[]> {
+    return callBackend("ops_tunnel_list", { hostId }, () => []);
+  },
+
+  async opsTunnelSaveRule(hostId: string, rule: TunnelRuleDto): Promise<TunnelRuntimeDto[]> {
+    return callBackend("ops_tunnel_save_rule", { hostId, rule }, () => []);
+  },
+
+  async opsTunnelDeleteRule(hostId: string, ruleId: string): Promise<TunnelRuntimeDto[]> {
+    return callBackend("ops_tunnel_delete_rule", { hostId, ruleId }, () => []);
+  },
+
+  async opsTunnelStart(hostId: string, ruleId: string): Promise<TunnelRuntimeDto[]> {
+    return callBackend("ops_tunnel_start", { hostId, ruleId }, () => {
+      throw new Error("启动 SSH 端口转发需在 Tauri 桌面端运行（pnpm tauri dev）。");
     });
+  },
+
+  async opsTunnelStop(hostId: string, ruleId: string): Promise<TunnelRuntimeDto[]> {
+    return callBackend("ops_tunnel_stop", { hostId, ruleId }, () => []);
   },
 
   async opsListRecipes(): Promise<DeployRecipeDto[]> {
@@ -2801,48 +3198,624 @@ export const riffwaveApi = {
       ...recipe,
       id: recipe.id.trim() || `recipe-${Date.now()}`,
     };
-    if (isTauriRuntime()) {
-      try {
-        return await invoke<DeployRecipeDto[]>("ops_save_recipe", { recipe: normalized });
-      } catch {
-        const current = await invoke<DeployRecipeDto[]>("ops_list_recipes", {}).catch(() => loadLocalOpsRecipes());
-        const merged = new Map<string, DeployRecipeDto>();
-        for (const r of current) merged.set(r.id, r);
-        for (const r of loadLocalOpsRecipes()) merged.set(r.id, r);
-        merged.set(normalized.id, normalized);
-        const next = Array.from(merged.values());
-        saveLocalOpsRecipes(next);
-        return next;
-      }
-    }
-    const current = loadLocalOpsRecipes();
-    const exists = current.some((r) => r.id === normalized.id);
-    const next = exists
-      ? current.map((r) => (r.id === normalized.id ? normalized : r))
-      : [...current, normalized];
-    saveLocalOpsRecipes(next);
-    return next;
+    return callBackend("ops_save_recipe", { recipe: normalized }, () => {
+      const current = loadLocalOpsRecipes();
+      const exists = current.some((r) => r.id === normalized.id);
+      const next = exists
+        ? current.map((r) => (r.id === normalized.id ? normalized : r))
+        : [...current, normalized];
+      saveLocalOpsRecipes(next);
+      return next;
+    });
   },
 
   async opsDeleteRecipe(recipeId: string): Promise<DeployRecipeDto[]> {
-    if (isTauriRuntime()) {
-      try {
-        return await invoke<DeployRecipeDto[]>("ops_delete_recipe", { recipeId });
-      } catch {
-        const current = await invoke<DeployRecipeDto[]>("ops_list_recipes", {}).catch(() => loadLocalOpsRecipes());
-        const next = current.filter((r) => r.id !== recipeId);
-        saveLocalOpsRecipes(next);
-        return next;
-      }
-    }
-    const next = loadLocalOpsRecipes().filter((r) => r.id !== recipeId);
-    saveLocalOpsRecipes(next);
-    return next;
+    return callBackend("ops_delete_recipe", { recipeId }, () => {
+      const next = loadLocalOpsRecipes().filter((r) => r.id !== recipeId);
+      saveLocalOpsRecipes(next);
+      return next;
+    });
   },
 
   async opsRunRecipe(recipeId: string): Promise<DeployRecipeDto> {
     return callBackend("ops_run_recipe", { recipeId }, () => {
       throw new Error("执行远程部署配方依赖纯 Rust russh 引擎，请运行 pnpm tauri dev 启动 Tauri 桌面端。");
+    });
+  },
+
+  async opsListQuickCommands(): Promise<QuickCommandDto[]> {
+    return callBackend("ops_list_quick_commands", {}, () => loadLocalOpsQuickCmds());
+  },
+
+  async opsSaveQuickCommand(item: QuickCommandDto): Promise<QuickCommandDto[]> {
+    const normalized: QuickCommandDto = {
+      ...item,
+      id: item.id.trim() || `qc-${Date.now()}`,
+    };
+    return callBackend("ops_save_quick_command", { item: normalized }, () => {
+      const current = loadLocalOpsQuickCmds();
+      const exists = current.some((q) => q.id === normalized.id);
+      const next = exists
+        ? current.map((q) => (q.id === normalized.id ? normalized : q))
+        : [...current, normalized];
+      saveLocalOpsQuickCmds(next);
+      return next;
+    });
+  },
+
+  async opsDeleteQuickCommand(id: string): Promise<QuickCommandDto[]> {
+    return callBackend("ops_delete_quick_command", { id }, () => {
+      const next = loadLocalOpsQuickCmds().filter((q) => q.id !== id);
+      saveLocalOpsQuickCmds(next);
+      return next;
+    });
+  },
+
+  async opsQueryAuditLog(opts?: {
+    hostId?: string;
+    action?: string;
+    limit?: number;
+  }): Promise<AuditQueryResultDto> {
+    return callBackend(
+      "ops_query_audit_log",
+      {
+        hostId: opts?.hostId ?? null,
+        action: opts?.action ?? null,
+        limit: opts?.limit ?? 150,
+      },
+      () => ({
+        entries: [],
+        chainValid: true,
+        totalRecords: 0,
+        brokenAtSeq: null,
+      })
+    );
+  },
+
+  async opsMcpGetStatus(): Promise<OpsMcpStatusDto> {
+    return callBackend("ops_mcp_get_status", {}, () => {
+      const hosts = loadLocalOpsHosts();
+      return {
+        running: false,
+        endpointUrl: "http://127.0.0.1:28765/mcp",
+        activeSessions: 0,
+        totalRequests: 0,
+        totalToolCalls: 0,
+        hostsCount: hosts.length,
+        exposedHostsCount: hosts.filter((h) => h.mcpAccess !== false).length,
+        dataDir: "",
+        stdioBinaryPath: "riffwave-ops-mcp",
+        stdioBinaryFound: false,
+        settings: {
+          enabled: true,
+          autoStartHttp: false,
+          httpBind: "127.0.0.1:28765",
+          authMode: "bearer_token",
+          hasBearerToken: false,
+          bearerTokenPreview: "",
+          allowedOrigins: [],
+          oauth: {
+            issuer: "",
+            resource: "",
+            jwksFile: "",
+            requiredScope: "riffwave:ops:mcp",
+            allowedSubjects: [],
+          },
+          readOnlyMode: false,
+          useSavedCredentials: true,
+          allowCommands: true,
+          allowSudo: false,
+          allowFileTransfers: false,
+          allowFileWrites: false,
+          allowDestructiveOps: false,
+          allowDeployRecipes: false,
+          allowConfigImport: false,
+          auditEnabled: true,
+          commandGuardrailEnabled: true,
+          extraBlockedPatterns: [],
+        },
+        tools: [],
+        recentCalls: [],
+      };
+    });
+  },
+
+  async opsMcpUpdateSettings(settings: OpsMcpSettingsDto): Promise<OpsMcpStatusDto> {
+    return callBackend("ops_mcp_update_settings", { settings }, () => {
+      throw new Error("MCP 服务设置需在 Tauri 桌面端保存（pnpm tauri dev）。");
+    });
+  },
+
+  async opsMcpStartServer(): Promise<OpsMcpStatusDto> {
+    return callBackend("ops_mcp_start_server", {}, () => {
+      throw new Error("嵌入式 MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。");
+    });
+  },
+
+  async opsMcpStopServer(): Promise<OpsMcpStatusDto> {
+    return callBackend("ops_mcp_stop_server", {}, () => {
+      throw new Error("嵌入式 MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。");
+    });
+  },
+
+  async opsMcpRotateToken(): Promise<OpsMcpStatusDto> {
+    return callBackend("ops_mcp_rotate_token", {}, () => {
+      throw new Error("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async opsMcpRevealToken(): Promise<string> {
+    return callBackend("ops_mcp_reveal_token", {}, () => {
+      throw new Error("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async opsMcpSetHostAccess(hostId: string, allowed: boolean): Promise<HostProfileDto[]> {
+    return callBackend("ops_mcp_set_host_access", { hostId, allowed }, () => {
+      const next = loadLocalOpsHosts().map((h) =>
+        h.id === hostId ? { ...h, mcpAccess: allowed } : h
+      );
+      saveLocalOpsHosts(next);
+      return next;
+    });
+  },
+
+  async opsMcpTestTool(
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<unknown> {
+    return callBackend("ops_mcp_test_tool", { toolName, arguments: args }, () => {
+      throw new Error("MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  /* ==================== core-db (DB Studio) ==================== */
+  async dbListConnections(): Promise<DbConnectionProfileDto[]> {
+    return callBackend("db_list_connections", {}, () => loadLocalDbConnections());
+  },
+
+  async dbSaveConnection(connection: DbConnectionProfileDto): Promise<DbConnectionProfileDto[]> {
+    const normalized: DbConnectionProfileDto = {
+      ...connection,
+      id: connection.id.trim() || `db-${Date.now()}`,
+      hasPassword: Boolean(connection.password || connection.hasPassword),
+      hasUri: Boolean(connection.uri || connection.hasUri),
+    };
+    return callBackend("db_save_connection", { connection: normalized }, () => {
+      const current = loadLocalDbConnections();
+      const exists = current.some((c) => c.id === normalized.id);
+      const next = exists
+        ? current.map((c) => (c.id === normalized.id ? normalized : c))
+        : [...current, normalized];
+      saveLocalDbConnections(next);
+      return next;
+    });
+  },
+
+  async dbDeleteConnection(connectionId: string): Promise<DbConnectionProfileDto[]> {
+    return callBackend("db_delete_connection", { connectionId }, () => {
+      const next = loadLocalDbConnections().filter((c) => c.id !== connectionId);
+      saveLocalDbConnections(next);
+      return next;
+    });
+  },
+
+  async dbDisconnect(connectionId: string): Promise<void> {
+    return callBackend("db_disconnect", { connectionId }, () => undefined);
+  },
+
+  async dbTestConnection(connectionId: string): Promise<DbConnectionTestResultDto> {
+    return callBackend("db_test_connection", { connectionId }, () => ({
+      ok: false,
+      latencyMs: 0,
+      error: "浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。",
+    }));
+  },
+
+  async dbParseUri(uri: string): Promise<ParsedDbUriDto> {
+    return callBackend("db_parse_uri", { uri }, () => parseBrowserDbUri(uri));
+  },
+
+  async dbGetSchemaTree(connectionId: string, database?: string): Promise<DbSchemaTreeDto> {
+    return callBackend(
+      "db_get_schema_tree",
+      { connectionId, database: database || null },
+      () => {
+        throw new Error("读取数据库 Schema 需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbDescribeTable(
+    connectionId: string,
+    table: string,
+    opts?: { database?: string | null; schema?: string | null }
+  ): Promise<DbTableStructureDto> {
+    return callBackend(
+      "db_describe_table",
+      {
+        connectionId,
+        database: opts?.database ?? null,
+        schema: opts?.schema ?? null,
+        table,
+      },
+      () => {
+        throw new Error("读取表结构需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbFetchTableData(
+    connectionId: string,
+    request: DbTableDataRequestDto
+  ): Promise<DbQueryResultDto> {
+    return callBackend("db_fetch_table_data", { connectionId, request }, () => {
+      throw new Error("浏览表数据需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMutateRow(
+    connectionId: string,
+    table: string,
+    mutation: DbRowMutationDto,
+    opts?: { database?: string | null; schema?: string | null }
+  ): Promise<number> {
+    return callBackend(
+      "db_mutate_row",
+      {
+        connectionId,
+        database: opts?.database ?? null,
+        schema: opts?.schema ?? null,
+        table,
+        mutation,
+      },
+      () => {
+        throw new Error("修改表数据需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbExecuteQuery(
+    connectionId: string,
+    query: string,
+    opts?: { database?: string | null; maxRows?: number }
+  ): Promise<DbQueryResultDto> {
+    return callBackend(
+      "db_execute_query",
+      {
+        connectionId,
+        database: opts?.database ?? null,
+        query,
+        maxRows: opts?.maxRows ?? 500,
+      },
+      () => {
+        throw new Error("执行数据库查询需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbExplainQuery(
+    connectionId: string,
+    query: string,
+    database?: string | null
+  ): Promise<DbExplainResultDto> {
+    return callBackend(
+      "db_explain_query",
+      { connectionId, database: database ?? null, query },
+      () => {
+        throw new Error("EXPLAIN 分析需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbExportResult(
+    result: DbQueryResultDto,
+    format: DbExportFormat,
+    engine: DbEngine,
+    tableName?: string | null
+  ): Promise<string> {
+    return callBackend(
+      "db_export_result",
+      { result, format, engine, tableName: tableName ?? null },
+      () => {
+        if (format === "json") {
+          return JSON.stringify(
+            result.rows.map((row) =>
+              Object.fromEntries(result.columns.map((c, i) => [c.name, row[i] ?? null]))
+            ),
+            null,
+            2
+          );
+        }
+        const esc = (v: unknown) => {
+          const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+          return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        if (format === "csv") {
+          return [
+            result.columns.map((c) => esc(c.name)).join(","),
+            ...result.rows.map((r) => r.map(esc).join(",")),
+          ].join("\n");
+        }
+        return JSON.stringify(result.rows, null, 2);
+      }
+    );
+  },
+
+  async dbRedisScanKeys(
+    connectionId: string,
+    dbIndex: number,
+    pattern: string,
+    cursor = "0",
+    count = 100
+  ): Promise<RedisScanResultDto> {
+    return callBackend(
+      "db_redis_scan_keys",
+      { connectionId, dbIndex, pattern, cursor, count },
+      () => {
+        throw new Error("Redis 浏览需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbRedisGetKey(
+    connectionId: string,
+    dbIndex: number,
+    key: string
+  ): Promise<RedisKeyDetailDto> {
+    return callBackend(
+      "db_redis_get_key",
+      { connectionId, dbIndex, key },
+      () => {
+        throw new Error("Redis 键值读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbRedisSetKey(connectionId: string, input: RedisSetKeyInputDto): Promise<void> {
+    return callBackend("db_redis_set_key", { connectionId, input }, () => {
+      throw new Error("Redis 写入需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbRedisDeleteKey(connectionId: string, dbIndex: number, key: string): Promise<number> {
+    return callBackend("db_redis_delete_key", { connectionId, dbIndex, key }, () => {
+      throw new Error("Redis 删除需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbRedisExec(connectionId: string, dbIndex: number, command: string): Promise<unknown> {
+    return callBackend("db_redis_exec", { connectionId, dbIndex, command }, () => {
+      throw new Error("Redis 命令执行需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMongoQuery(
+    connectionId: string,
+    request: MongoQueryRequestDto
+  ): Promise<DbQueryResultDto> {
+    return callBackend("db_mongo_query", { connectionId, request }, () => {
+      throw new Error("MongoDB 查询需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMongoMutate(
+    connectionId: string,
+    request: MongoMutateRequestDto
+  ): Promise<unknown> {
+    return callBackend("db_mongo_mutate", { connectionId, request }, () => {
+      throw new Error("MongoDB 文档写入需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbListSavedQueries(): Promise<SavedQueryDto[]> {
+    return callBackend("db_list_saved_queries", {}, () => loadLocalDbSavedQueries());
+  },
+
+  async dbSaveQuery(query: SavedQueryDto): Promise<SavedQueryDto[]> {
+    const normalized: SavedQueryDto = {
+      ...query,
+      id: query.id.trim() || `sq-${Date.now()}`,
+      updatedAt: new Date().toISOString().slice(0, 16).replace("T", " "),
+    };
+    return callBackend("db_save_query", { query: normalized }, () => {
+      const current = loadLocalDbSavedQueries();
+      const exists = current.some((q) => q.id === normalized.id);
+      const next = exists
+        ? current.map((q) => (q.id === normalized.id ? normalized : q))
+        : [normalized, ...current];
+      saveLocalDbSavedQueries(next);
+      return next;
+    });
+  },
+
+  async dbDeleteQuery(queryId: string): Promise<SavedQueryDto[]> {
+    return callBackend("db_delete_query", { queryId }, () => {
+      const next = loadLocalDbSavedQueries().filter((q) => q.id !== queryId);
+      saveLocalDbSavedQueries(next);
+      return next;
+    });
+  },
+
+  async dbListHistory(connectionId?: string): Promise<QueryHistoryEntryDto[]> {
+    return callBackend(
+      "db_list_history",
+      { connectionId: connectionId ?? null },
+      () => loadLocalDbHistory().filter((h) => !connectionId || h.connectionId === connectionId)
+    );
+  },
+
+  async dbClearHistory(connectionId?: string): Promise<void> {
+    return callBackend("db_clear_history", { connectionId: connectionId ?? null }, () => {
+      const next = connectionId
+        ? loadLocalDbHistory().filter((h) => h.connectionId !== connectionId)
+        : [];
+      writeJson(STORAGE_DB_HISTORY, next);
+    });
+  },
+
+  async dbFetchMetrics(connectionId: string, database?: string | null): Promise<DbServerMetricsDto> {
+    return callBackend(
+      "db_fetch_metrics",
+      { connectionId, database: database ?? null },
+      () => {
+        throw new Error("采集数据库监控指标需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      }
+    );
+  },
+
+  async dbErrorToDiagnostic(payload: {
+    connectionName: string;
+    engine: string;
+    database?: string | null;
+    query: string;
+    errorMessage: string;
+    schemaHint?: string | null;
+  }): Promise<DiagnosticContext> {
+    return callBackend(
+      "db_error_to_diagnostic",
+      {
+        connectionName: payload.connectionName,
+        engine: payload.engine,
+        database: payload.database ?? null,
+        query: payload.query,
+        errorMessage: payload.errorMessage,
+        schemaHint: payload.schemaHint ?? null,
+      },
+      () => ({
+        id: `diag-db-${Date.now()}`,
+        source: "db_query_error",
+        severity: "error",
+        title: `数据库查询异常：${payload.connectionName} (${payload.engine}${payload.database ? `/${payload.database}` : ""})`,
+        summary: `连接 ${payload.connectionName} 执行查询失败。`,
+        createdAt: new Date().toLocaleTimeString(),
+        metadata: {
+          connection: payload.connectionName,
+          engine: payload.engine,
+          ...(payload.database ? { database: payload.database } : {}),
+          query: payload.query,
+          ...(payload.schemaHint ? { schemaHint: payload.schemaHint } : {}),
+        },
+        rawExcerpt: payload.errorMessage,
+        suggestedPromptZh: `请诊断并修复连接 \`${payload.connectionName}\`（引擎 \`${payload.engine}\`）上执行失败的查询：\n\n\`\`\`sql\n${payload.query}\n\`\`\`\n\n错误信息：\n\`\`\`\n${payload.errorMessage}\n\`\`\``,
+      })
+    );
+  },
+
+  async dbQueryAuditLog(opts?: {
+    connectionId?: string;
+    action?: string;
+    limit?: number;
+  }): Promise<DbAuditQueryResultDto> {
+    return callBackend(
+      "db_query_audit_log",
+      {
+        connectionId: opts?.connectionId ?? null,
+        action: opts?.action ?? null,
+        limit: opts?.limit ?? 150,
+      },
+      () => ({
+        entries: [],
+        chainValid: true,
+        totalRecords: 0,
+        brokenAtSeq: null,
+      })
+    );
+  },
+
+  async dbMcpGetStatus(): Promise<DbMcpStatusDto> {
+    return callBackend("db_mcp_get_status", {}, () => {
+      const conns = loadLocalDbConnections();
+      return {
+        running: false,
+        endpointUrl: "http://127.0.0.1:28766/mcp",
+        activeSessions: 0,
+        totalRequests: 0,
+        totalToolCalls: 0,
+        connectionsCount: conns.length,
+        exposedConnectionsCount: conns.filter((c) => c.mcpAccess !== false).length,
+        dataDir: "",
+        stdioBinaryPath: "riffwave-db-mcp",
+        stdioBinaryFound: false,
+        settings: {
+          enabled: true,
+          autoStartHttp: false,
+          httpBind: "127.0.0.1:28766",
+          authMode: "bearer_token",
+          hasBearerToken: false,
+          bearerTokenPreview: "",
+          allowedOrigins: [],
+          oauth: {
+            issuer: "",
+            resource: "",
+            jwksFile: "",
+            requiredScope: "riffwave:db:mcp",
+            allowedSubjects: [],
+          },
+          readOnlyMode: true,
+          allowWriteQueries: false,
+          allowDdl: false,
+          allowExplain: true,
+          maxRows: 500,
+          auditEnabled: true,
+          guardrailEnabled: true,
+          extraBlockedPatterns: [],
+        },
+        tools: [],
+        recentCalls: [],
+      };
+    });
+  },
+
+  async dbMcpUpdateSettings(settings: DbMcpSettingsDto): Promise<DbMcpStatusDto> {
+    return callBackend("db_mcp_update_settings", { settings }, () => {
+      throw new Error("DB MCP 设置需在 Tauri 桌面端保存（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMcpStartServer(): Promise<DbMcpStatusDto> {
+    return callBackend("db_mcp_start_server", {}, () => {
+      throw new Error("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMcpStopServer(): Promise<DbMcpStatusDto> {
+    return callBackend("db_mcp_stop_server", {}, () => {
+      throw new Error("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMcpRotateToken(): Promise<DbMcpStatusDto> {
+    return callBackend("db_mcp_rotate_token", {}, () => {
+      throw new Error("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMcpRevealToken(): Promise<string> {
+    return callBackend("db_mcp_reveal_token", {}, () => {
+      throw new Error("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+    });
+  },
+
+  async dbMcpSetConnectionAccess(
+    connectionId: string,
+    allowed: boolean
+  ): Promise<DbConnectionProfileDto[]> {
+    return callBackend("db_mcp_set_connection_access", { connectionId, allowed }, () => {
+      const next = loadLocalDbConnections().map((c) =>
+        c.id === connectionId ? { ...c, mcpAccess: allowed } : c
+      );
+      saveLocalDbConnections(next);
+      return next;
+    });
+  },
+
+  async dbMcpTestTool(
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<unknown> {
+    return callBackend("db_mcp_test_tool", { toolName, arguments: args }, () => {
+      throw new Error("DB MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。");
     });
   },
 };

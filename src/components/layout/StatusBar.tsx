@@ -21,6 +21,7 @@ import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { THEME_PRESETS, type SymbolItem } from "@/types/riffwave";
 import { getLanguageDotColor, getSymbolKindBadge } from "@/components/workspaces/code-diff/types";
+import { GitRepoPicker } from "@/components/workspaces/git-pro/GitRepoPicker";
 
 type BreadcrumbPopover =
   | null
@@ -32,6 +33,17 @@ export function StatusBar() {
     workspacePath,
     hasWorkspace,
     gitStatus,
+    gitRepositories,
+    gitReposScanning,
+    activeGitRepoPath,
+    hiddenGitRepoCount,
+    totalGitChangesCount,
+    totalGitConflictCount,
+    selectGitRepo,
+    addGitRepository,
+    hideGitRepository,
+    restoreHiddenGitRepositories,
+    refreshGitRepositories,
     themePreset,
     isTauri,
     providers,
@@ -241,7 +253,45 @@ export function StatusBar() {
             })}
           </>
         ) : hasWorkspace ? (
-          gitStatus ? (
+          gitRepositories.length >= 2 ? (
+            <div className="flex items-center gap-2">
+              <GitRepoPicker
+                repos={gitRepositories}
+                activeRepoRoot={activeGitRepoPath || gitStatus?.repoRoot || ""}
+                scanning={gitReposScanning}
+                hiddenCount={hiddenGitRepoCount}
+                compact
+                placement="up"
+                onSelect={selectGitRepo}
+                onAddRepo={() => void addGitRepository()}
+                onHideRepo={hideGitRepository}
+                onRestoreHidden={restoreHiddenGitRepositories}
+                onRescan={() => void refreshGitRepositories()}
+              />
+              {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
+                <span className="flex items-center gap-1 tabular-nums">
+                  <RefreshCw className="w-2.5 h-2.5" />
+                  <span>
+                    ↑{gitStatus.ahead} ↓{gitStatus.behind}
+                  </span>
+                </span>
+              )}
+              {totalGitConflictCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("git")}
+                  className="text-[var(--status-err)] font-medium hover:underline cursor-pointer"
+                >
+                  {totalGitConflictCount} 处冲突
+                </button>
+              )}
+              {totalGitChangesCount > 0 && totalGitConflictCount === 0 && (
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  {totalGitChangesCount} 处变更
+                </span>
+              )}
+            </div>
+          ) : gitStatus ? (
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
@@ -269,6 +319,8 @@ export function StatusBar() {
                 </button>
               )}
             </div>
+          ) : gitReposScanning ? (
+            <span>正在扫描 Git 仓库...</span>
           ) : (
             <span>本地目录（未连接 Git 仓库）</span>
           )
@@ -314,7 +366,22 @@ export function StatusBar() {
           </div>
         )}
 
-        {hasWorkspace && gitStatus && (
+        {hasWorkspace && gitRepositories.length >= 2 && (
+          <GitRepoPicker
+            repos={gitRepositories}
+            activeRepoRoot={activeGitRepoPath || gitStatus?.repoRoot || ""}
+            scanning={gitReposScanning}
+            hiddenCount={hiddenGitRepoCount}
+            compact
+            placement="up"
+            onSelect={selectGitRepo}
+            onAddRepo={() => void addGitRepository()}
+            onHideRepo={hideGitRepository}
+            onRestoreHidden={restoreHiddenGitRepositories}
+            onRescan={() => void refreshGitRepositories()}
+          />
+        )}
+        {hasWorkspace && gitRepositories.length < 2 && gitStatus && (
           <button
             type="button"
             onClick={() => setActiveTab("git")}

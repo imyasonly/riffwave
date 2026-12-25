@@ -1,13 +1,16 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Local, Utc};
 use core_bridge::PromptLocale;
 use core_git::{
-    conflict_to_diagnostic, init_repository, CommitFileChange, CommitGraphQuery, CommitRefKind,
-    DiffLineKind, FileChangeKind, FileDiff, GitCommandLogEntry, GitRepo, MergeOutcomeStatus,
-    OperationOutcome, OperationOutcomeStatus, RebaseAction, RebaseOutcomeStatus, RebaseTodoItem,
-    RepoOperationState, ResetMode,
+    conflict_to_diagnostic, discover_repositories, find_enclosing_repo_root, init_repository,
+    CommitFileChange, CommitGraphQuery, CommitRefKind, DiffLineKind, DiscoveredRepo,
+    FileChangeKind, FileDiff, GitCommandLogEntry, GitRepo, MergeOutcomeStatus, OperationOutcome,
+    OperationOutcomeStatus, RebaseAction, RebaseOutcomeStatus, RebaseTodoItem, RepoOperationState,
+    RepoStatus, ResetMode, DEFAULT_SCAN_MAX_DEPTH,
 };
 use core_harness::{ChatMessage, ChatRole, DirectChatRequest, DirectChatRunner};
 use serde::{Deserialize, Serialize};
@@ -96,6 +99,26 @@ pub struct UiGitRepoStatus {
     pub stashes: Vec<UiGitStashEntry>,
     pub changelists: Vec<UiGitChangelist>,
     pub conflict_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiGitRepoSummary {
+    pub repo_root: String,
+    pub name: String,
+    pub rel_path: String,
+    pub branch: String,
+    pub detached: bool,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    pub staged_count: usize,
+    pub unstaged_count: usize,
+    pub untracked_count: usize,
+    pub conflict_count: usize,
+    pub change_count: usize,
+    pub is_root: bool,
+    pub files: Vec<UiFileStatusEntry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -436,25 +459,10 @@ fn map_operation_outcome(outcome: OperationOutcome) -> UiOperationOutcome {
     }
 }
 
-fn build_repo_status(repo: &GitRepo) -> Result<UiGitRepoStatus, String> {
-    let status = repo.status().map_err(|e| e.to_string())?;
-    let branches = repo.list_branches().unwrap_or_default();
-    let tags = repo.list_tags().unwrap_or_default();
-    let remotes = repo.list_remotes().unwrap_or_default();
-    let stashes = repo.list_stashes().unwrap_or_default();
-    let head_message = repo.head_commit_message().ok().flatten();
-    let changelists = repo
-        .sync_changelists()
-        .or_else(|_| repo.load_changelists())
-        .unwrap_or_default();
-
-    let mut path_to_cl: HashMap<String, (String, String)> = HashMap::new();
-    for cl in &changelists {
-        for f in &cl.files {
-            path_to_cl.insert(f.clone(), (cl.id.clone(), cl.title.clone()));
-        }
-    }
-
+fn merge_status_entries(
+    status: &RepoStatus,
+    path_to_cl: Option<&HashMap<String, (String, String)>>,
+) -> Vec<UiFileStatusEntry> {
     let mut merged: HashMap<String, UiFileStatusEntry> = HashMap::new();
     let all_entries = status
         .staged
@@ -464,7 +472,7 @@ fn build_repo_status(repo: &GitRepo) -> Result<UiGitRepoStatus, String> {
         .chain(status.conflicted.iter());
 
     for entry in all_entries {
-        let cl_meta = path_to_cl.get(&entry.path);
+        let cl_meta = path_to_cl.and_then(|map| map.get(&entry.path));
         let item = merged
             .entry(entry.path.clone())
             .or_insert_with(|| UiFileStatusEntry {
@@ -496,6 +504,61 @@ fn build_repo_status(repo: &GitRepo) -> Result<UiGitRepoStatus, String> {
 
     let mut files: Vec<UiFileStatusEntry> = merged.into_values().collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
+}
+
+fn build_repo_summary(disc: &DiscoveredRepo) -> Option<UiGitRepoSummary> {
+    let repo = GitRepo::discover(&disc.root).ok()?;
+    let status = repo.status().ok()?;
+    let files = merge_status_entries(&status, None);
+    let change_count = files.len();
+    let branch = status.head_branch.unwrap_or_else(|| {
+        if status.is_detached {
+            "HEAD (detached)".to_string()
+        } else {
+            "main".to_string()
+        }
+    });
+    let repo_root = disc.root.to_string_lossy().replace('\\', "/");
+    Some(UiGitRepoSummary {
+        repo_root,
+        name: disc.name.clone(),
+        rel_path: disc.rel_path.clone(),
+        branch,
+        detached: status.is_detached,
+        upstream: status.upstream,
+        ahead: status.ahead,
+        behind: status.behind,
+        staged_count: status.staged.len(),
+        unstaged_count: status.unstaged.len(),
+        untracked_count: status.untracked.len(),
+        conflict_count: status.conflicted.len(),
+        change_count,
+        is_root: disc.is_root,
+        files,
+    })
+}
+
+fn build_repo_status(repo: &GitRepo) -> Result<UiGitRepoStatus, String> {
+    let status = repo.status().map_err(|e| e.to_string())?;
+    let branches = repo.list_branches().unwrap_or_default();
+    let tags = repo.list_tags().unwrap_or_default();
+    let remotes = repo.list_remotes().unwrap_or_default();
+    let stashes = repo.list_stashes().unwrap_or_default();
+    let head_message = repo.head_commit_message().ok().flatten();
+    let changelists = repo
+        .sync_changelists()
+        .or_else(|_| repo.load_changelists())
+        .unwrap_or_default();
+
+    let mut path_to_cl: HashMap<String, (String, String)> = HashMap::new();
+    for cl in &changelists {
+        for f in &cl.files {
+            path_to_cl.insert(f.clone(), (cl.id.clone(), cl.title.clone()));
+        }
+    }
+
+    let files = merge_status_entries(&status, Some(&path_to_cl));
 
     Ok(UiGitRepoStatus {
         repo_root: status.repo_root,
@@ -643,6 +706,78 @@ pub async fn git_status(workspace_path: String) -> Result<UiGitRepoStatus, Strin
         build_repo_status(&repo)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn git_discover_repos(
+    workspace_path: String,
+    max_depth: Option<usize>,
+    extra_paths: Option<Vec<String>>,
+    ignored_paths: Option<Vec<String>>,
+) -> Result<Vec<UiGitRepoSummary>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ws = Path::new(&workspace_path);
+        let depth = max_depth.unwrap_or(DEFAULT_SCAN_MAX_DEPTH);
+        let extras: Vec<PathBuf> = extra_paths
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+        let ignored: Vec<PathBuf> = ignored_paths
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from)
+            .collect();
+
+        let discovered = discover_repositories(ws, depth, &extras, &ignored);
+        if discovered.is_empty() {
+            return Vec::new();
+        }
+
+        let total = discovered.len();
+        let slots: Vec<Mutex<Option<UiGitRepoSummary>>> =
+            (0..total).map(|_| Mutex::new(None)).collect();
+        let next_idx = AtomicUsize::new(0);
+        let workers = total.min(6);
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if idx >= total {
+                        break;
+                    }
+                    let summary = build_repo_summary(&discovered[idx]);
+                    if let Ok(mut slot) = slots[idx].lock() {
+                        *slot = summary;
+                    }
+                });
+            }
+        });
+
+        slots
+            .into_iter()
+            .filter_map(|m| m.into_inner().ok().flatten())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn git_resolve_repo_root(path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        find_enclosing_repo_root(Path::new(trimmed))
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -2,10 +2,12 @@
 
 use std::fs;
 use std::path::Path;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileType, OpenFlags};
+use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::OpsError;
@@ -13,14 +15,17 @@ use crate::models::{HostProfile, RemoteDirEntry, RemoteEntryKind, TransferSummar
 use crate::ssh::SshSession;
 
 const IO_CHUNK_SIZE: usize = 64 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Opens an SFTP subsystem session over an authenticated [`SshSession`].
 pub async fn open_sftp_session(ssh: &SshSession) -> Result<SftpSession, OpsError> {
-    let channel = ssh
-        .handle
-        .channel_open_session()
-        .await
-        .map_err(|e| OpsError::SshChannel(e.to_string()))?;
+    let channel = {
+        let guard = ssh.handle.lock().await;
+        guard
+            .channel_open_session()
+            .await
+            .map_err(|e| OpsError::SshChannel(e.to_string()))?
+    };
 
     channel
         .request_subsystem(true, "sftp")
@@ -30,6 +35,21 @@ pub async fn open_sftp_session(ssh: &SshSession) -> Result<SftpSession, OpsError
     SftpSession::new(channel.into_stream())
         .await
         .map_err(|e| OpsError::Sftp(format!("SFTP handshake failed: {e}")))
+}
+
+/// Converts raw SFTP errors into clearer, user-friendly guidance.
+pub fn friendly_sftp_error(err: &OpsError) -> String {
+    let msg = err.to_string();
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("subsystem") || lower.contains("prohibited") {
+        "SFTP 子系统不可用，请检查服务器是否启用了 Subsystem sftp 或当前账户是否有权限。".to_string()
+    } else if lower.contains("permission denied") {
+        format!("远程权限不足：{msg}")
+    } else if lower.contains("no such file") {
+        format!("远程路径不存在：{msg}")
+    } else {
+        msg
+    }
 }
 
 /// Formats UNIX mode bits (e.g. `0o100644` / `0o040755`) into `drwxr-xr-x` form.
@@ -210,13 +230,269 @@ pub async fn mkdir_remote(
     res
 }
 
-/// Uploads a single local file to `remote_path` using an existing [`SftpSession`].
-pub async fn upload_file_via_session(
+/// Creates an empty remote file (without truncating if it already exists).
+pub async fn touch_remote_file_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+) -> Result<(), OpsError> {
+    let trimmed = remote_path.trim();
+    if trimmed.is_empty() {
+        return Err(OpsError::InvalidConfig("remote path cannot be empty".to_string()));
+    }
+    let mut file = sftp
+        .open_with_flags(trimmed, OpenFlags::CREATE | OpenFlags::WRITE)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("touch '{trimmed}': {e}")))?;
+    let _ = file.shutdown().await;
+    Ok(())
+}
+
+/// Renames or moves a remote file or directory.
+pub async fn rename_remote_path_via_session(
+    sftp: &SftpSession,
+    old_path: &str,
+    new_path: &str,
+) -> Result<(), OpsError> {
+    let from = old_path.trim();
+    let to = new_path.trim();
+    if from.is_empty() || to.is_empty() {
+        return Err(OpsError::InvalidConfig(
+            "source and target remote paths cannot be empty".to_string(),
+        ));
+    }
+    if is_dangerous_remote_path(from) || is_dangerous_remote_path(to) {
+        return Err(OpsError::InvalidConfig(
+            "refusing to rename root-equivalent or traversal path".to_string(),
+        ));
+    }
+    sftp.rename(from, to)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("rename '{from}' -> '{to}': {e}")))
+}
+
+/// Updates UNIX permission bits on a remote file or directory (e.g. `0o644` / `0o755`).
+pub async fn chmod_remote_path_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+    mode: u32,
+) -> Result<(), OpsError> {
+    let trimmed = remote_path.trim();
+    if trimmed.is_empty() {
+        return Err(OpsError::InvalidConfig("remote path cannot be empty".to_string()));
+    }
+    let attrs = FileAttributes {
+        size: None,
+        uid: None,
+        user: None,
+        gid: None,
+        group: None,
+        permissions: Some(mode & 0o7777),
+        atime: None,
+        mtime: None,
+    };
+    sftp.set_metadata(trimmed, attrs)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("chmod '{trimmed}': {e}")))
+}
+
+/// Reads a bounded UTF-8 text file over SFTP, rejecting binaries and oversized files cleanly.
+pub async fn read_remote_text_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+    max_bytes: usize,
+) -> Result<String, OpsError> {
+    let trimmed = remote_path.trim();
+    let meta = sftp
+        .metadata(trimmed)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("stat '{trimmed}': {e}")))?;
+    if meta.is_dir() {
+        return Err(OpsError::InvalidConfig(format!(
+            "'{trimmed}' is a directory, not a text file"
+        )));
+    }
+    let size = meta.size.unwrap_or(0) as usize;
+    if size > max_bytes {
+        return Err(OpsError::InvalidConfig(format!(
+            "file is {size} bytes, exceeding the {max_bytes}-byte inline editor limit; download it instead"
+        )));
+    }
+
+    let mut file = sftp
+        .open(trimmed)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("open '{trimmed}': {e}")))?;
+    let mut data = Vec::with_capacity(size.min(1024 * 1024));
+    let mut chunk = vec![0u8; IO_CHUNK_SIZE];
+    loop {
+        let n = file
+            .read(&mut chunk)
+            .await
+            .map_err(|e| OpsError::Sftp(format!("read '{trimmed}': {e}")))?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > max_bytes {
+            return Err(OpsError::InvalidConfig(format!(
+                "file exceeded {max_bytes}-byte inline editor limit"
+            )));
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+
+    let probe_len = data.len().min(8192);
+    if data[..probe_len].contains(&0) {
+        return Err(OpsError::InvalidConfig(
+            "binary file detected; please download it instead of editing inline".to_string(),
+        ));
+    }
+    String::from_utf8(data).map_err(|_| {
+        OpsError::InvalidConfig(
+            "file is not valid UTF-8 text; please download it to inspect locally".to_string(),
+        )
+    })
+}
+
+/// Writes UTF-8 text content to a remote file over SFTP using atomic stage-and-swap.
+///
+/// Writes to a sibling temporary file first, preserves original mode bits when the target
+/// already exists, and swaps cleanly so a mid-write failure never truncates a live config file.
+/// Falls back to direct write only when the parent directory rejects temp-file creation.
+pub async fn write_remote_text_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+    content: &str,
+) -> Result<u64, OpsError> {
+    let trimmed = remote_path.trim();
+    if trimmed.is_empty() {
+        return Err(OpsError::InvalidConfig("remote path cannot be empty".to_string()));
+    }
+    let bytes = content.as_bytes();
+    let existing_meta = sftp.metadata(trimmed).await.ok();
+    let existing_mode = existing_meta.as_ref().and_then(|m| m.permissions);
+
+    let (parent, base) = match trimmed.rsplit_once('/') {
+        Some((p, b)) if !b.is_empty() => (if p.is_empty() { "/" } else { p }, b),
+        _ => (".", trimmed),
+    };
+    let tmp_name = format!(".{base}.rwtmp.{}", uuid::Uuid::new_v4());
+    let tmp_path = if parent == "/" {
+        format!("/{tmp_name}")
+    } else if parent == "." {
+        tmp_name.clone()
+    } else {
+        format!("{parent}/{tmp_name}")
+    };
+
+    let stage_open = sftp
+        .open_with_flags(
+            &tmp_path,
+            OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+        )
+        .await;
+
+    let mut stage = match stage_open {
+        Ok(f) => f,
+        Err(_) if existing_meta.is_some() => {
+            // Read-only parent directory where the existing file itself is writable: direct fallback.
+            let mut file = sftp
+                .open_with_flags(
+                    trimmed,
+                    OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE,
+                )
+                .await
+                .map_err(|e| OpsError::Sftp(format!("open '{trimmed}': {e}")))?;
+            file.write_all(bytes)
+                .await
+                .map_err(|e| OpsError::Sftp(format!("write '{trimmed}': {e}")))?;
+            file.flush()
+                .await
+                .map_err(|e| OpsError::Sftp(format!("flush '{trimmed}': {e}")))?;
+            let _ = file.shutdown().await;
+            return Ok(bytes.len() as u64);
+        }
+        Err(e) => {
+            return Err(OpsError::Sftp(format!(
+                "failed to stage temporary file '{tmp_path}': {e}"
+            )));
+        }
+    };
+
+    let write_res: Result<(), OpsError> = async {
+        stage
+            .write_all(bytes)
+            .await
+            .map_err(|e| OpsError::Sftp(format!("write '{tmp_path}': {e}")))?;
+        stage
+            .flush()
+            .await
+            .map_err(|e| OpsError::Sftp(format!("flush '{tmp_path}': {e}")))?;
+        let _ = stage.shutdown().await;
+        Ok(())
+    }
+    .await;
+
+    if let Err(err) = write_res {
+        let _ = sftp.remove_file(&tmp_path).await;
+        return Err(err);
+    }
+
+    if let Some(mode) = existing_mode {
+        let _ = chmod_remote_path_via_session(sftp, &tmp_path, mode).await;
+    }
+
+    // Attempt direct rename first (succeeds on new files and servers with POSIX rename).
+    if sftp.rename(&tmp_path, trimmed).await.is_ok() {
+        return Ok(bytes.len() as u64);
+    }
+
+    if existing_meta.is_some() {
+        // Classic OpenSSH SFTP v3 refuses overwriting an existing file on rename.
+        // Move old aside, swap temp into place, and roll back if swapping fails.
+        let backup_name = format!(".{base}.rwold.{}", uuid::Uuid::new_v4());
+        let old_path = if parent == "/" {
+            format!("/{backup_name}")
+        } else if parent == "." {
+            backup_name
+        } else {
+            format!("{parent}/{backup_name}")
+        };
+        if sftp.rename(trimmed, &old_path).await.is_ok() {
+            match sftp.rename(&tmp_path, trimmed).await {
+                Ok(()) => {
+                    let _ = sftp.remove_file(&old_path).await;
+                    return Ok(bytes.len() as u64);
+                }
+                Err(swap_err) => {
+                    let _ = sftp.rename(&old_path, trimmed).await;
+                    let _ = sftp.remove_file(&tmp_path).await;
+                    return Err(OpsError::Sftp(format!(
+                        "atomic swap failed for '{trimmed}' (rolled back): {swap_err}"
+                    )));
+                }
+            }
+        }
+    }
+
+    let _ = sftp.remove_file(&tmp_path).await;
+    Err(OpsError::Sftp(format!(
+        "failed to move staged file '{tmp_path}' into '{trimmed}'"
+    )))
+}
+
+/// Uploads a single local file with live throttled progress callbacks and cancellation support.
+pub async fn upload_file_with_progress<F>(
     sftp: &SftpSession,
     local_path: &Path,
     remote_path: &str,
-) -> Result<TransferSummary, OpsError> {
+    cancel: Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<TransferSummary, OpsError>
+where
+    F: FnMut(u64, u64, u64),
+{
     let started = Instant::now();
+    let total_bytes = tokio::fs::metadata(local_path).await?.len();
     let mut local = tokio::fs::File::open(local_path).await?;
     let mut remote = sftp
         .open_with_flags(
@@ -227,9 +503,17 @@ pub async fn upload_file_via_session(
         .map_err(|e| OpsError::Sftp(format!("open remote '{remote_path}': {e}")))?;
 
     let mut buf = vec![0u8; IO_CHUNK_SIZE];
-    let mut total: u64 = 0;
+    let mut done: u64 = 0;
+    let mut last_emit = Instant::now();
+    on_progress(0, total_bytes, 0);
 
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = remote.shutdown().await;
+            drop(remote);
+            let _ = sftp.remove_file(remote_path).await;
+            return Err(OpsError::Sftp("transfer cancelled by user".to_string()));
+        }
         let n = local.read(&mut buf).await?;
         if n == 0 {
             break;
@@ -238,7 +522,12 @@ pub async fn upload_file_via_session(
             .write_all(&buf[..n])
             .await
             .map_err(|e| OpsError::Sftp(format!("write remote '{remote_path}': {e}")))?;
-        total += n as u64;
+        done += n as u64;
+        if last_emit.elapsed() >= PROGRESS_INTERVAL {
+            let secs = started.elapsed().as_secs_f64().max(0.001);
+            on_progress(done, total_bytes, (done as f64 / secs) as u64);
+            last_emit = Instant::now();
+        }
     }
 
     remote
@@ -246,13 +535,32 @@ pub async fn upload_file_via_session(
         .await
         .map_err(|e| OpsError::Sftp(format!("flush remote '{remote_path}': {e}")))?;
     let _ = remote.shutdown().await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let speed = (done as f64 / (elapsed_ms.max(1) as f64 / 1000.0)) as u64;
+    on_progress(done, total_bytes.max(done), speed);
 
     Ok(TransferSummary {
         local_path: local_path.to_string_lossy().into_owned(),
         remote_path: remote_path.to_string(),
-        bytes_transferred: total,
-        duration_ms: started.elapsed().as_millis() as u64,
+        bytes_transferred: done,
+        duration_ms: elapsed_ms,
     })
+}
+
+/// Uploads a single local file to `remote_path` using an existing [`SftpSession`].
+pub async fn upload_file_via_session(
+    sftp: &SftpSession,
+    local_path: &Path,
+    remote_path: &str,
+) -> Result<TransferSummary, OpsError> {
+    upload_file_with_progress(
+        sftp,
+        local_path,
+        remote_path,
+        Arc::new(AtomicBool::new(false)),
+        |_, _, _| {},
+    )
+    .await
 }
 
 /// Uploads a local file to `remote_path` over SFTP.
@@ -269,18 +577,30 @@ pub async fn upload_file(
     res
 }
 
-/// Downloads a remote file to `local_path` using an existing [`SftpSession`].
-pub async fn download_file_via_session(
+/// Downloads a remote file with live throttled progress callbacks and cancellation support.
+pub async fn download_file_with_progress<F>(
     sftp: &SftpSession,
     remote_path: &str,
     local_path: &Path,
-) -> Result<TransferSummary, OpsError> {
+    cancel: Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<TransferSummary, OpsError>
+where
+    F: FnMut(u64, u64, u64),
+{
     let started = Instant::now();
     if let Some(parent) = local_path.parent() {
         if !parent.as_os_str().is_empty() {
             tokio::fs::create_dir_all(parent).await?;
         }
     }
+
+    let total_bytes = sftp
+        .metadata(remote_path)
+        .await
+        .ok()
+        .and_then(|m| m.size)
+        .unwrap_or(0);
 
     let mut remote = sftp
         .open(remote_path)
@@ -289,9 +609,16 @@ pub async fn download_file_via_session(
     let mut local = tokio::fs::File::create(local_path).await?;
 
     let mut buf = vec![0u8; IO_CHUNK_SIZE];
-    let mut total: u64 = 0;
+    let mut done: u64 = 0;
+    let mut last_emit = Instant::now();
+    on_progress(0, total_bytes, 0);
 
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            drop(local);
+            let _ = tokio::fs::remove_file(local_path).await;
+            return Err(OpsError::Sftp("transfer cancelled by user".to_string()));
+        }
         let n = remote
             .read(&mut buf)
             .await
@@ -300,17 +627,41 @@ pub async fn download_file_via_session(
             break;
         }
         local.write_all(&buf[..n]).await?;
-        total += n as u64;
+        done += n as u64;
+        if last_emit.elapsed() >= PROGRESS_INTERVAL {
+            let secs = started.elapsed().as_secs_f64().max(0.001);
+            on_progress(done, total_bytes.max(done), (done as f64 / secs) as u64);
+            last_emit = Instant::now();
+        }
     }
 
     local.flush().await?;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let speed = (done as f64 / (elapsed_ms.max(1) as f64 / 1000.0)) as u64;
+    on_progress(done, total_bytes.max(done), speed);
 
     Ok(TransferSummary {
         local_path: local_path.to_string_lossy().into_owned(),
         remote_path: remote_path.to_string(),
-        bytes_transferred: total,
-        duration_ms: started.elapsed().as_millis() as u64,
+        bytes_transferred: done,
+        duration_ms: elapsed_ms,
     })
+}
+
+/// Downloads a remote file to `local_path` using an existing [`SftpSession`].
+pub async fn download_file_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+    local_path: &Path,
+) -> Result<TransferSummary, OpsError> {
+    download_file_with_progress(
+        sftp,
+        remote_path,
+        local_path,
+        Arc::new(AtomicBool::new(false)),
+        |_, _, _| {},
+    )
+    .await
 }
 
 /// Downloads a remote file to `local_path` over SFTP.
@@ -379,7 +730,6 @@ pub async fn remove_remote_path_via_session(
             .map_err(|e| OpsError::Sftp(format!("remove dir '{trimmed}': {e}")));
     }
 
-    // Iterative post-order traversal avoids boxed async recursion while keeping safe Rust.
     let mut stack: Vec<(String, bool)> = vec![(trimmed.to_string(), false)];
     while let Some((dir_path, children_visited)) = stack.pop() {
         if children_visited {
@@ -424,8 +774,6 @@ pub async fn remove_remote_path(
 }
 
 /// Recursively uploads a local file or directory tree into `remote_dir` via an open SFTP session.
-///
-/// Returns `(files_uploaded, total_bytes_uploaded)`.
 pub async fn upload_directory_via_session(
     sftp: &SftpSession,
     local_root: &Path,

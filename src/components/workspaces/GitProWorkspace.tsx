@@ -52,11 +52,20 @@ export function GitProWorkspace({
   hideToolbar = false,
 }: GitProWorkspaceProps) {
   const {
-    workspacePath,
+    workspacePath: openedWorkspacePath,
     setActiveTab,
     setPendingReview,
     setWorkspacePath,
     gitStatus,
+    gitRepositories,
+    gitReposScanning,
+    activeGitRepoPath,
+    hiddenGitRepoCount,
+    selectGitRepo,
+    addGitRepository,
+    hideGitRepository,
+    restoreHiddenGitRepositories,
+    refreshGitRepositories,
     refreshGitStatus,
     checkpoints,
     refreshCheckpoints,
@@ -65,6 +74,9 @@ export function GitProWorkspace({
     openBottomPanel,
     notify,
   } = useWorkbench();
+
+  // Target the active repository for all Git operations; keep openedWorkspacePath for git init.
+  const workspacePath = activeGitRepoPath || gitStatus?.repoRoot || openedWorkspacePath;
 
   const [subView, setSubView] = useState<GitSubView>(embeddedSubView ?? initialSubView ?? "changes");
 
@@ -446,9 +458,9 @@ export function GitProWorkspace({
 
   const handleInitRepo = async () => {
     try {
-      await riffwaveApi.gitInitRepo(workspacePath, "main");
+      await riffwaveApi.gitInitRepo(openedWorkspacePath, "main");
       await handleRefreshAll();
-      notify("success", "已初始化 Git 仓库", workspacePath);
+      notify("success", "已初始化 Git 仓库", openedWorkspacePath);
     } catch (err) {
       notify("error", "初始化 Git 仓库失败", err instanceof Error ? err.message : String(err));
     }
@@ -1228,6 +1240,15 @@ export function GitProWorkspace({
       {!hideToolbar && (
         <GitToolbar
           gitStatus={gitStatus}
+          gitRepositories={gitRepositories}
+          gitReposScanning={gitReposScanning}
+          activeRepoRoot={workspacePath}
+          hiddenRepoCount={hiddenGitRepoCount}
+          onSelectRepo={selectGitRepo}
+          onAddRepo={() => void addGitRepository()}
+          onHideRepo={hideGitRepository}
+          onRestoreHiddenRepos={restoreHiddenGitRepositories}
+          onRescanRepos={() => void refreshGitRepositories()}
           checkpointsCount={checkpoints.length}
           worktreesCount={worktrees.length}
           subView={subView}

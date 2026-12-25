@@ -28,7 +28,19 @@ import {
   toWorkspaceRelativePath,
 } from "@/lib/file-path";
 import { isTauriRuntime, riffwaveApi } from "@/lib/riffwave-api";
+import {
+  ALL_RAIL_MODULES,
+  getRailModuleMeta,
+  isTabEnabled,
+  normalizeEnabledModules,
+  workspaceToRailModule,
+  type RailModuleId,
+} from "@/lib/modules";
 import { runViewTransition } from "@/lib/transitions";
+import {
+  normalizeRepoKey,
+  pickInitialActiveRepo,
+} from "@/components/workspaces/git-pro/multiRepo";
 import {
   THEME_PRESETS,
   type AcpAgentOptionsDto,
@@ -42,6 +54,7 @@ import {
   type GatewayStatusDto,
   type GitCommandLogEntry,
   type GitRepoStatus,
+  type GitRepoSummary,
   type IncomingOpenTarget,
   type LaunchScriptItem,
   type McpServerStatusDto,
@@ -66,6 +79,15 @@ export type SettingsTabId =
   | "extensions"
   | "git"
   | "about";
+
+export type SettingsFocusSection = "modules" | null;
+
+export interface PendingModuleTransition {
+  id: number;
+  removed: RailModuleId[];
+  added: RailModuleId[];
+  wasRailHidden: boolean;
+}
 
 export interface ActiveEditorStatus {
   path: string;
@@ -105,6 +127,7 @@ export interface WorkbenchPreferences {
   defaultDiffContext: number;
   openProjectBehavior: OpenProjectBehavior;
   shellOpenWithEnabled: boolean;
+  enabledModules: RailModuleId[];
 }
 
 export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
@@ -132,6 +155,7 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   defaultDiffContext: 3,
   openProjectBehavior: "ask",
   shellOpenWithEnabled: true,
+  enabledModules: [...ALL_RAIL_MODULES],
 };
 
 export function resolveFormatOptionsForLanguage(
@@ -175,6 +199,72 @@ const KEY_WORKSPACE = "rw.workspace.v2";
 const KEY_RECENT = "rw.recentWorkspaces.v2";
 const KEY_THEME_PRESET = "rw.themePreset.v2";
 const KEY_PREFS = "rw.preferences.v1";
+const KEY_ACTIVE_GIT_REPO = "rw.git.activeRepo.v1";
+const KEY_GIT_REPO_EDITS = "rw.git.repoEdits.v1";
+
+interface GitRepoEdits {
+  added: string[];
+  hidden: string[];
+}
+
+function readJsonMap<T>(key: string): Record<string, T> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeJsonMap<T>(key: string, map: Record<string, T>) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getSavedActiveGitRepo(wsPath: string): string | null {
+  if (!wsPath.trim()) return null;
+  const map = readJsonMap<string>(KEY_ACTIVE_GIT_REPO);
+  return map[normalizeRepoKey(wsPath)] ?? null;
+}
+
+function setSavedActiveGitRepo(wsPath: string, repoRoot: string) {
+  if (!wsPath.trim()) return;
+  const map = readJsonMap<string>(KEY_ACTIVE_GIT_REPO);
+  const key = normalizeRepoKey(wsPath);
+  if (repoRoot.trim()) {
+    map[key] = repoRoot;
+  } else {
+    delete map[key];
+  }
+  writeJsonMap(KEY_ACTIVE_GIT_REPO, map);
+}
+
+function getSavedGitRepoEdits(wsPath: string): GitRepoEdits {
+  if (!wsPath.trim()) return { added: [], hidden: [] };
+  const map = readJsonMap<Partial<GitRepoEdits>>(KEY_GIT_REPO_EDITS);
+  const entry = map[normalizeRepoKey(wsPath)];
+  return {
+    added: Array.isArray(entry?.added) ? entry.added.filter((p): p is string => typeof p === "string") : [],
+    hidden: Array.isArray(entry?.hidden) ? entry.hidden.filter((p): p is string => typeof p === "string") : [],
+  };
+}
+
+function setSavedGitRepoEdits(wsPath: string, edits: GitRepoEdits) {
+  if (!wsPath.trim()) return;
+  const map = readJsonMap<GitRepoEdits>(KEY_GIT_REPO_EDITS);
+  const key = normalizeRepoKey(wsPath);
+  if (edits.added.length === 0 && edits.hidden.length === 0) {
+    delete map[key];
+  } else {
+    map[key] = edits;
+  }
+  writeJsonMap(KEY_GIT_REPO_EDITS, map);
+}
 
 function loadPreferences(): WorkbenchPreferences {
   try {
@@ -294,6 +384,7 @@ function loadPreferences(): WorkbenchPreferences {
         typeof parsed.shellOpenWithEnabled === "boolean"
           ? parsed.shellOpenWithEnabled
           : DEFAULT_PREFERENCES.shellOpenWithEnabled,
+      enabledModules: normalizeEnabledModules(parsed.enabledModules),
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -377,7 +468,16 @@ interface WorkbenchContextValue {
   enterScratchpad: () => void;
 
   activeTab: WorkspaceId;
-  setActiveTab: (tab: WorkspaceId) => void;
+  setActiveTab: (tab: WorkspaceId, opts?: { autoEnable?: boolean }) => void;
+
+  enabledModules: RailModuleId[];
+  isSingleModuleMode: boolean;
+  railHidden: boolean;
+  toggleModuleEnabled: (id: RailModuleId, nextEnabled?: boolean) => void;
+  enableAllModules: () => void;
+  settingsSessionInitialModules: RailModuleId[];
+  pendingModuleTransition: PendingModuleTransition | null;
+  completeModuleTransition: (transitionId: number) => void;
 
   themePreset: ThemePresetId;
   setThemePreset: (preset: ThemePresetId) => void;
@@ -399,7 +499,18 @@ interface WorkbenchContextValue {
   updateAcpOptionsCache: (agentId: string, options: AcpAgentOptionsDto) => void;
 
   gitStatus: GitRepoStatus | null;
-  refreshGitStatus: () => Promise<void>;
+  gitRepositories: GitRepoSummary[];
+  gitReposScanning: boolean;
+  activeGitRepoPath: string;
+  hiddenGitRepoCount: number;
+  totalGitChangesCount: number;
+  totalGitConflictCount: number;
+  refreshGitRepositories: () => Promise<GitRepoSummary[]>;
+  selectGitRepo: (repoRoot: string) => void;
+  addGitRepository: (inputPath?: string) => Promise<boolean>;
+  hideGitRepository: (repoRoot: string) => void;
+  restoreHiddenGitRepositories: () => void;
+  refreshGitStatus: (opts?: { rescanRepos?: boolean }) => Promise<void>;
   checkpoints: ShadowCheckpointDto[];
   refreshCheckpoints: () => Promise<void>;
   createQuickCheckpoint: (label?: string) => Promise<void>;
@@ -411,7 +522,9 @@ interface WorkbenchContextValue {
 
   settingsOpen: boolean;
   settingsTab: SettingsTabId;
-  openSettings: (tab?: SettingsTabId) => void;
+  settingsFocusSection: SettingsFocusSection;
+  clearSettingsFocusSection: () => void;
+  openSettings: (tab?: SettingsTabId, focusSection?: SettingsFocusSection) => void;
   closeSettings: () => void;
   preferences: WorkbenchPreferences;
   updatePreferences: (patch: Partial<WorkbenchPreferences>) => void;
@@ -504,12 +617,26 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     return initialPath.trim().length === 0;
   });
 
+  const [preferences, setPreferences] = useState<WorkbenchPreferences>(() => loadPreferences());
+  const [settingsFocusSection, setSettingsFocusSection] = useState<SettingsFocusSection>(null);
+  const [settingsSessionInitialModules, setSettingsSessionInitialModules] = useState<RailModuleId[]>(
+    () => loadPreferences().enabledModules
+  );
+  const [pendingModuleTransition, setPendingModuleTransition] = useState<PendingModuleTransition | null>(null);
+  const [vanishInProgress, setVanishInProgress] = useState(false);
+  const prevSettingsOpenRef = useRef(false);
+  const settingsSessionModulesRef = useRef<RailModuleId[]>(preferences.enabledModules);
+  const moduleTransitionSeqRef = useRef(0);
+
   const [activeTab, setActiveTabState] = useState<WorkspaceId>(() => {
+    const enabled = preferences.enabledModules;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("file")) return "code";
+    if (params.get("file") && enabled.includes("code")) return "code";
     const tab = params.get("tab") as WorkspaceId | null;
-    if (tab && ["ai", "code", "git", "api", "ops"].includes(tab)) return tab;
-    return "ai";
+    if (tab && ["ai", "code", "git", "api", "ops", "db"].includes(tab) && isTabEnabled(tab, enabled)) {
+      return tab;
+    }
+    return enabled[0] ?? "ai";
   });
 
   const [themePreset, setThemePresetState] = useState<ThemePresetId>(resolveInitialPreset);
@@ -521,13 +648,18 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const [acpOptionsMap, setAcpOptionsMap] = useState<Record<string, AcpAgentOptionsDto>>({});
   const [probingAcpId, setProbingAcpId] = useState<string | null>(null);
   const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+  const [gitRepositories, setGitRepositories] = useState<GitRepoSummary[]>([]);
+  const [gitReposScanning, setGitReposScanning] = useState<boolean>(false);
+  const [activeGitRepoPath, setActiveGitRepoPath] = useState<string>("");
+  const activeGitRepoPathRef = useRef<string>("");
+  activeGitRepoPathRef.current = activeGitRepoPath;
+  const [repoEditsVersion, setRepoEditsVersion] = useState(0);
   const [checkpoints, setCheckpoints] = useState<ShadowCheckpointDto[]>([]);
 
   const [checkpointDrawerOpen, setCheckpointDrawerOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("appearance");
-  const [preferences, setPreferences] = useState<WorkbenchPreferences>(() => loadPreferences());
   const [splashReplayNonce, setSplashReplayNonce] = useState(0);
   const [splashCinematic, setSplashCinematic] = useState(false);
   const [splashFlying, setSplashFlying] = useState(false);
@@ -674,15 +806,141 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     }
   }, [recentWorkspaces]);
 
-  const setActiveTab = useCallback((tab: WorkspaceId) => {
-    runViewTransition(
-      () => {
-        setActiveTabState(tab);
-        setLaunchpadOpen(false);
-      },
-      { kind: "fade" }
-    );
+  const enabledModules = preferences.enabledModules;
+  const isSingleModuleMode = enabledModules.length === 1;
+  const railHidden = settingsOpen
+    ? settingsSessionInitialModules.length <= 1
+    : isSingleModuleMode &&
+      !vanishInProgress &&
+      !(pendingModuleTransition && pendingModuleTransition.removed.length > 0);
+
+  const emitImmediateModuleAdd = useCallback(
+    (addedId: RailModuleId, prevEnabled: readonly RailModuleId[]) => {
+      if (prevEnabled.includes(addedId)) return;
+      const nextId = ++moduleTransitionSeqRef.current;
+      setVanishInProgress(true);
+      setPendingModuleTransition({
+        id: nextId,
+        removed: [],
+        added: [addedId],
+        wasRailHidden: prevEnabled.length <= 1,
+      });
+    },
+    []
+  );
+
+  const setActiveTab = useCallback(
+    (tab: WorkspaceId, opts?: { autoEnable?: boolean }) => {
+      const currentEnabled = preferencesRef.current.enabledModules;
+      if (!isTabEnabled(tab, currentEnabled)) {
+        const railId = workspaceToRailModule(tab);
+        const meta = getRailModuleMeta(railId);
+        if (opts?.autoEnable) {
+          const nextEnabled = normalizeEnabledModules([...currentEnabled, railId]);
+          setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
+          emitImmediateModuleAdd(railId, currentEnabled);
+          runViewTransition(
+            () => {
+              setActiveTabState(tab);
+              setLaunchpadOpen(false);
+            },
+            { kind: "fade" }
+          );
+          notify("info", `已自动开启「${meta.nameZh}」`, "可在设置中心随时调整显示的模块");
+          return;
+        }
+        notify("info", `「${meta.nameZh}」模块当前已隐藏`, "点击右侧按钮立即重新开启并切换。", {
+          action: {
+            label: "立即开启",
+            run: () => {
+              const latest = preferencesRef.current.enabledModules;
+              const nextEnabled = normalizeEnabledModules([...latest, railId]);
+              setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
+              emitImmediateModuleAdd(railId, latest);
+              runViewTransition(
+                () => {
+                  setActiveTabState(tab);
+                  setLaunchpadOpen(false);
+                },
+                { kind: "fade" }
+              );
+            },
+          },
+        });
+        return;
+      }
+      runViewTransition(
+        () => {
+          setActiveTabState(tab);
+          setLaunchpadOpen(false);
+        },
+        { kind: "fade" }
+      );
+    },
+    [emitImmediateModuleAdd, notify]
+  );
+
+  const toggleModuleEnabled = useCallback((id: RailModuleId, nextEnabled?: boolean) => {
+    const current = preferencesRef.current.enabledModules;
+    const isOn = current.includes(id);
+    const shouldEnable = nextEnabled !== undefined ? nextEnabled : !isOn;
+    if (shouldEnable === isOn) return;
+
+    if (shouldEnable) {
+      const next = normalizeEnabledModules([...current, id]);
+      setPreferences((prev) => ({ ...prev, enabledModules: next }));
+      return;
+    }
+
+    if (current.length <= 1) return;
+    const next = normalizeEnabledModules(current.filter((m) => m !== id));
+    setPreferences((prev) => ({ ...prev, enabledModules: next }));
+    setActiveTabState((cur) => (workspaceToRailModule(cur) === id ? next[0] : cur));
   }, []);
+
+  const enableAllModules = useCallback(() => {
+    setPreferences((prev) => ({ ...prev, enabledModules: [...ALL_RAIL_MODULES] }));
+  }, []);
+
+  const completeModuleTransition = useCallback((transitionId: number) => {
+    setPendingModuleTransition((cur) => (cur && cur.id === transitionId ? null : cur));
+    setVanishInProgress(false);
+  }, []);
+
+  // Guarantee activeTab always maps to an enabled module (e.g. after cross-window storage sync)
+  useEffect(() => {
+    if (!isTabEnabled(activeTab, enabledModules)) {
+      setActiveTabState(enabledModules[0] ?? "ai");
+    }
+  }, [activeTab, enabledModules]);
+
+  // Orchestrate module vanish VFX strictly AFTER Settings closes
+  useEffect(() => {
+    const wasOpen = prevSettingsOpenRef.current;
+    prevSettingsOpenRef.current = settingsOpen;
+    if (!wasOpen && settingsOpen) {
+      const snap = [...preferencesRef.current.enabledModules];
+      settingsSessionModulesRef.current = snap;
+      setSettingsSessionInitialModules(snap);
+      setPendingModuleTransition(null);
+      setVanishInProgress(false);
+    } else if (wasOpen && !settingsOpen) {
+      const before = settingsSessionModulesRef.current;
+      const after = preferencesRef.current.enabledModules;
+      const removed = before.filter((id) => !after.includes(id));
+      const added = after.filter((id) => !before.includes(id));
+      if (removed.length > 0 || added.length > 0) {
+        const nextId = ++moduleTransitionSeqRef.current;
+        setVanishInProgress(true);
+        setPendingModuleTransition({
+          id: nextId,
+          removed,
+          added,
+          wasRailHidden: before.length <= 1 && after.length > 1,
+        });
+      }
+    }
+  }, [settingsOpen]);
 
   const setThemePreset = useCallback((preset: ThemePresetId) => {
     runViewTransition(() => setThemePresetState(preset), { kind: "theme" });
@@ -866,6 +1124,12 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         path,
       }));
       setQueuedOpenFiles((prev) => [...prev, ...items]);
+      if (!preferencesRef.current.enabledModules.includes("code")) {
+        const prevEnabled = preferencesRef.current.enabledModules;
+        const nextEnabled = normalizeEnabledModules([...prevEnabled, "code"]);
+        setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
+        emitImmediateModuleAdd("code", prevEnabled);
+      }
       setLaunchpadOpen(false);
       setActiveTabState("code");
 
@@ -894,7 +1158,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     if (!workspacePath || workspacePathRef.current !== workspacePath) return;
     const item = { ...location, workspace: workspacePath, id: ++openFileQueueSeqRef.current };
     setQueuedOpenFiles((prev) => [...prev, item]);
-    setActiveTab("code");
+    setActiveTab("code", { autoEnable: true });
   }, [workspacePath, setActiveTab]);
 
   const ackQueuedOpenFiles = useCallback((ids: number[]) => {
@@ -933,12 +1197,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     setWorkspacePathState("");
     localStorage.removeItem(KEY_WORKSPACE);
     setGitStatus(null);
+    setGitRepositories([]);
+    setGitReposScanning(false);
+    setActiveGitRepoPath("");
+    activeGitRepoPathRef.current = "";
     setCheckpoints([]);
     setLaunchpadOpen(true);
   }, []);
 
   const enterScratchpad = useCallback(() => {
-    setActiveTabState("ai");
+    const enabled = preferencesRef.current.enabledModules;
+    setActiveTabState(enabled.includes("ai") ? "ai" : (enabled[0] ?? "ai"));
     setLaunchpadOpen(false);
   }, []);
 
@@ -1017,42 +1286,286 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   );
 
   const statusRequest = useRef(0);
-  const refreshGitStatus = useCallback(async () => {
-    if (workspacePathRef.current !== workspacePath) return;
-    const request = ++statusRequest.current;
-    if (!workspacePath.trim()) {
-      setGitStatus(null);
-      return;
-    }
-    try {
-      const status = await riffwaveApi.gitStatus(workspacePath);
-      if (request !== statusRequest.current || workspacePathRef.current !== workspacePath) return;
-      setGitStatus(status);
-      if (status?.branch) {
-        setRecentWorkspaces((prev) =>
-          prev.map((w) => (w.path === workspacePath ? { ...w, branch: status.branch } : w))
-        );
-      }
-    } catch {
-      if (request === statusRequest.current && workspacePathRef.current === workspacePath) setGitStatus(null);
-    }
-  }, [workspacePath]);
-
+  const discoverRequest = useRef(0);
   const checkpointRequest = useRef(0);
-  const refreshCheckpoints = useCallback(async () => {
-    if (workspacePathRef.current !== workspacePath) return;
-    const request = ++checkpointRequest.current;
-    if (!workspacePath.trim()) {
+
+  const hiddenGitRepoCount = useMemo(() => {
+    void repoEditsVersion;
+    return getSavedGitRepoEdits(workspacePath).hidden.length;
+  }, [workspacePath, repoEditsVersion]);
+
+  const totalGitChangesCount = useMemo(() => {
+    if (gitRepositories.length > 0) {
+      return gitRepositories.reduce((sum, r) => sum + (r.changeCount || 0), 0);
+    }
+    return gitStatus?.files.length ?? 0;
+  }, [gitRepositories, gitStatus]);
+
+  const totalGitConflictCount = useMemo(() => {
+    if (gitRepositories.length > 0) {
+      return gitRepositories.reduce((sum, r) => sum + (r.conflictCount || 0), 0);
+    }
+    return gitStatus?.conflictCount ?? 0;
+  }, [gitRepositories, gitStatus]);
+
+  const fetchCheckpointsForRepo = useCallback(
+    async (targetRepo: string, wsSnapshot: string) => {
+      if (workspacePathRef.current !== wsSnapshot) return;
+      const request = ++checkpointRequest.current;
+      if (!targetRepo.trim()) {
+        setCheckpoints([]);
+        return;
+      }
+      try {
+        const list = await riffwaveApi.gitListCheckpoints(targetRepo);
+        if (
+          request === checkpointRequest.current &&
+          workspacePathRef.current === wsSnapshot &&
+          (!activeGitRepoPathRef.current ||
+            normalizeRepoKey(activeGitRepoPathRef.current) === normalizeRepoKey(targetRepo))
+        ) {
+          setCheckpoints(list);
+        }
+      } catch {
+        if (request === checkpointRequest.current && workspacePathRef.current === wsSnapshot) {
+          setCheckpoints([]);
+        }
+      }
+    },
+    []
+  );
+
+  const fetchStatusForRepo = useCallback(
+    async (targetRepo: string, wsSnapshot: string) => {
+      if (workspacePathRef.current !== wsSnapshot) return;
+      const request = ++statusRequest.current;
+      if (!targetRepo.trim()) {
+        setGitStatus(null);
+        return;
+      }
+      try {
+        const status = await riffwaveApi.gitStatus(targetRepo);
+        if (
+          request !== statusRequest.current ||
+          workspacePathRef.current !== wsSnapshot ||
+          (activeGitRepoPathRef.current &&
+            normalizeRepoKey(activeGitRepoPathRef.current) !== normalizeRepoKey(targetRepo))
+        ) {
+          return;
+        }
+        setGitStatus(status);
+        if (status) {
+          const targetKey = normalizeRepoKey(targetRepo);
+          setGitRepositories((prev) =>
+            prev.map((r) => {
+              if (normalizeRepoKey(r.repoRoot) !== targetKey) return r;
+              const stagedCount = status.files.filter((f) => Boolean(f.stagedStatus)).length;
+              const unstagedCount = status.files.filter((f) => Boolean(f.unstagedStatus)).length;
+              const untrackedCount = status.files.filter((f) => f.isUntracked).length;
+              return {
+                ...r,
+                branch: status.branch,
+                detached: status.detached,
+                upstream: status.upstream,
+                ahead: status.ahead,
+                behind: status.behind,
+                stagedCount,
+                unstagedCount,
+                untrackedCount,
+                conflictCount: status.conflictCount,
+                changeCount: status.files.length,
+                files: status.files,
+              };
+            })
+          );
+          if (status.branch) {
+            setRecentWorkspaces((prev) =>
+              prev.map((w) => (w.path === wsSnapshot ? { ...w, branch: status.branch } : w))
+            );
+          }
+        }
+      } catch {
+        if (request === statusRequest.current && workspacePathRef.current === wsSnapshot) {
+          setGitStatus(null);
+        }
+      }
+    },
+    []
+  );
+
+  const refreshGitRepositories = useCallback(async (): Promise<GitRepoSummary[]> => {
+    const wsSnapshot = workspacePath;
+    if (workspacePathRef.current !== wsSnapshot) return [];
+    const request = ++discoverRequest.current;
+    if (!wsSnapshot.trim()) {
+      setGitRepositories([]);
+      setGitReposScanning(false);
+      setActiveGitRepoPath("");
+      activeGitRepoPathRef.current = "";
+      setGitStatus(null);
       setCheckpoints([]);
-      return;
+      return [];
     }
+
+    setGitReposScanning(true);
     try {
-      const list = await riffwaveApi.gitListCheckpoints(workspacePath);
-      if (request === checkpointRequest.current && workspacePathRef.current === workspacePath) setCheckpoints(list);
+      const edits = getSavedGitRepoEdits(wsSnapshot);
+      const repos = await riffwaveApi.gitDiscoverRepos(wsSnapshot, {
+        extraPaths: edits.added,
+        ignoredPaths: edits.hidden,
+      });
+      if (request !== discoverRequest.current || workspacePathRef.current !== wsSnapshot) {
+        return [];
+      }
+      setGitRepositories(repos);
+      const preferred = activeGitRepoPathRef.current || getSavedActiveGitRepo(wsSnapshot);
+      const nextActive = pickInitialActiveRepo(repos, preferred);
+      setActiveGitRepoPath(nextActive);
+      activeGitRepoPathRef.current = nextActive;
+      if (nextActive) {
+        setSavedActiveGitRepo(wsSnapshot, nextActive);
+        void fetchStatusForRepo(nextActive, wsSnapshot);
+        void fetchCheckpointsForRepo(nextActive, wsSnapshot);
+      } else {
+        setGitStatus(null);
+        setCheckpoints([]);
+      }
+      return repos;
     } catch {
-      if (request === checkpointRequest.current && workspacePathRef.current === workspacePath) setCheckpoints([]);
+      if (request === discoverRequest.current && workspacePathRef.current === wsSnapshot) {
+        setGitRepositories([]);
+        void fetchStatusForRepo(wsSnapshot, wsSnapshot);
+      }
+      return [];
+    } finally {
+      if (request === discoverRequest.current && workspacePathRef.current === wsSnapshot) {
+        setGitReposScanning(false);
+      }
     }
-  }, [workspacePath]);
+  }, [workspacePath, fetchCheckpointsForRepo, fetchStatusForRepo]);
+
+  const selectGitRepo = useCallback(
+    (repoRoot: string) => {
+      const trimmed = repoRoot.trim();
+      if (!trimmed || !workspacePath.trim()) return;
+      if (normalizeRepoKey(activeGitRepoPathRef.current) === normalizeRepoKey(trimmed)) {
+        void fetchStatusForRepo(trimmed, workspacePath);
+        return;
+      }
+      setActiveGitRepoPath(trimmed);
+      activeGitRepoPathRef.current = trimmed;
+      setSavedActiveGitRepo(workspacePath, trimmed);
+      setGitStatus(null);
+      void fetchStatusForRepo(trimmed, workspacePath);
+      void fetchCheckpointsForRepo(trimmed, workspacePath);
+    },
+    [workspacePath, fetchCheckpointsForRepo, fetchStatusForRepo]
+  );
+
+  const addGitRepository = useCallback(
+    async (inputPath?: string): Promise<boolean> => {
+      if (!workspacePath.trim()) return false;
+      try {
+        const chosen = inputPath?.trim() || (await riffwaveApi.pickGitRepoFolder(workspacePath));
+        if (!chosen) return false;
+        const resolved = await riffwaveApi.gitResolveRepoRoot(chosen);
+        if (!resolved) {
+          notify("warn", "所选目录不是 Git 仓库", "请选择包含 .git 目录或文件的仓库路径。");
+          return false;
+        }
+        const resolvedKey = normalizeRepoKey(resolved);
+        const edits = getSavedGitRepoEdits(workspacePath);
+        const nextHidden = edits.hidden.filter((p) => normalizeRepoKey(p) !== resolvedKey);
+        const nextAdded = edits.added.some((p) => normalizeRepoKey(p) === resolvedKey)
+          ? edits.added
+          : [...edits.added, resolved];
+        setSavedGitRepoEdits(workspacePath, { added: nextAdded, hidden: nextHidden });
+        setRepoEditsVersion((v) => v + 1);
+        setActiveGitRepoPath(resolved);
+        activeGitRepoPathRef.current = resolved;
+        setSavedActiveGitRepo(workspacePath, resolved);
+        await refreshGitRepositories();
+        notify("success", "已添加 Git 仓库", getPathBasename(resolved) || resolved);
+        return true;
+      } catch (err) {
+        notify("error", "添加 Git 仓库失败", err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [workspacePath, notify, refreshGitRepositories]
+  );
+
+  const hideGitRepository = useCallback(
+    (repoRoot: string) => {
+      if (!workspacePath.trim() || !repoRoot.trim()) return;
+      const targetKey = normalizeRepoKey(repoRoot);
+      const edits = getSavedGitRepoEdits(workspacePath);
+      const nextAdded = edits.added.filter((p) => normalizeRepoKey(p) !== targetKey);
+      const nextHidden = edits.hidden.some((p) => normalizeRepoKey(p) === targetKey)
+        ? edits.hidden
+        : [...edits.hidden, repoRoot];
+      setSavedGitRepoEdits(workspacePath, { added: nextAdded, hidden: nextHidden });
+      setRepoEditsVersion((v) => v + 1);
+      if (normalizeRepoKey(activeGitRepoPathRef.current) === targetKey) {
+        setActiveGitRepoPath("");
+        activeGitRepoPathRef.current = "";
+        setSavedActiveGitRepo(workspacePath, "");
+      }
+      void refreshGitRepositories();
+    },
+    [workspacePath, refreshGitRepositories]
+  );
+
+  const restoreHiddenGitRepositories = useCallback(() => {
+    if (!workspacePath.trim()) return;
+    const edits = getSavedGitRepoEdits(workspacePath);
+    if (edits.hidden.length === 0) return;
+    setSavedGitRepoEdits(workspacePath, { added: edits.added, hidden: [] });
+    setRepoEditsVersion((v) => v + 1);
+    void refreshGitRepositories();
+  }, [workspacePath, refreshGitRepositories]);
+
+  const refreshGitStatus = useCallback(
+    async (opts?: { rescanRepos?: boolean }) => {
+      if (workspacePathRef.current !== workspacePath) return;
+      if (!workspacePath.trim()) {
+        setGitStatus(null);
+        setGitRepositories([]);
+        setActiveGitRepoPath("");
+        activeGitRepoPathRef.current = "";
+        return;
+      }
+      if (opts?.rescanRepos || gitRepositories.length === 0) {
+        await refreshGitRepositories();
+        return;
+      }
+      const target = activeGitRepoPathRef.current || gitStatus?.repoRoot || workspacePath;
+      await Promise.all([
+        fetchStatusForRepo(target, workspacePath),
+        (async () => {
+          const request = ++discoverRequest.current;
+          const edits = getSavedGitRepoEdits(workspacePath);
+          try {
+            const repos = await riffwaveApi.gitDiscoverRepos(workspacePath, {
+              extraPaths: edits.added,
+              ignoredPaths: edits.hidden,
+            });
+            if (request === discoverRequest.current && workspacePathRef.current === workspacePath) {
+              setGitRepositories(repos);
+            }
+          } catch {
+            // keep existing list
+          }
+        })(),
+      ]);
+    },
+    [workspacePath, gitRepositories.length, gitStatus?.repoRoot, refreshGitRepositories, fetchStatusForRepo]
+  );
+
+  const refreshCheckpoints = useCallback(async () => {
+    const target = activeGitRepoPathRef.current || gitStatus?.repoRoot || workspacePath;
+    await fetchCheckpointsForRepo(target, workspacePath);
+  }, [workspacePath, gitStatus?.repoRoot, fetchCheckpointsForRepo]);
 
   const refreshExtensions = useCallback(async () => {
     const ws = workspacePath.trim() || undefined;
@@ -1074,10 +1587,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   }, [refreshGatewayStatus, refreshProviders, refreshClis, refreshAcpAgents]);
 
   useEffect(() => {
-    void refreshGitStatus();
-    void refreshCheckpoints();
+    setGitStatus(null);
+    setGitRepositories([]);
+    setActiveGitRepoPath("");
+    activeGitRepoPathRef.current = "";
+    setCheckpoints([]);
+    void refreshGitRepositories();
     void refreshExtensions();
-  }, [refreshGitStatus, refreshCheckpoints, refreshExtensions]);
+  }, [workspacePath, refreshGitRepositories, refreshExtensions]);
 
   useEffect(() => {
     try {
@@ -1096,12 +1613,21 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     }
   }, [preferences]);
 
-  const openSettings = useCallback((tab: SettingsTabId = "appearance") => {
-    setSettingsTab(tab);
-    setSettingsOpen(true);
+  const openSettings = useCallback(
+    (tab: SettingsTabId = "appearance", focusSection: SettingsFocusSection = null) => {
+      setSettingsTab(tab);
+      setSettingsFocusSection(focusSection);
+      setSettingsOpen(true);
+    },
+    []
+  );
+
+  const clearSettingsFocusSection = useCallback(() => {
+    setSettingsFocusSection(null);
   }, []);
 
   const closeSettings = useCallback(() => {
+    setSettingsFocusSection(null);
     setSettingsOpen(false);
   }, []);
 
@@ -1163,6 +1689,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       subscribeAction("workbench.navGit", () => setActiveTab("git")),
       subscribeAction("workbench.navApi", () => setActiveTab("api")),
       subscribeAction("workbench.navOps", () => setActiveTab("ops")),
+      subscribeAction("workbench.navDb", () => setActiveTab("db")),
     ];
     return () => {
       for (const unsub of unsubs) unsub();
@@ -1329,13 +1856,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   const createQuickCheckpoint = useCallback(
     async (label?: string) => {
-      if (!workspacePath.trim()) {
+      const targetRepo = activeGitRepoPathRef.current || gitStatus?.repoRoot || workspacePath;
+      if (!targetRepo.trim()) {
         notify("warn", "当前未打开本地项目", "请先在项目启动台打开本地 Git 项目后再创建安全存档。");
         return;
       }
       try {
         const created = await riffwaveApi.gitCreateCheckpoint(
-          workspacePath,
+          targetRepo,
           label || `安全存档 (${new Date().toLocaleTimeString()})`
         );
         setCheckpoints((prev) => [created, ...prev]);
@@ -1344,18 +1872,24 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         notify("error", "创建安全存档失败", err instanceof Error ? err.message : String(err));
       }
     },
-    [notify, workspacePath]
+    [notify, workspacePath, gitStatus?.repoRoot]
   );
 
   const handoffToAi = useCallback(
     (diagnostic: DiagnosticContext) => {
       setActiveDiagnostic(diagnostic);
       void riffwaveApi.pushDiagnostic(diagnostic).catch(() => undefined);
+      if (!preferencesRef.current.enabledModules.includes("ai")) {
+        const prevEnabled = preferencesRef.current.enabledModules;
+        const nextEnabled = normalizeEnabledModules([...prevEnabled, "ai"]);
+        setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
+        emitImmediateModuleAdd("ai", prevEnabled);
+      }
       setLaunchpadOpen(false);
       setActiveTabState("ai");
       notify("info", "诊断上下文已移交 AI Studio", diagnostic.title);
     },
-    [notify]
+    [emitImmediateModuleAdd, notify]
   );
 
   const clearActiveDiagnostic = useCallback(() => {
@@ -1395,6 +1929,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       enterScratchpad,
       activeTab,
       setActiveTab,
+      enabledModules,
+      isSingleModuleMode,
+      railHidden,
+      toggleModuleEnabled,
+      enableAllModules,
+      settingsSessionInitialModules,
+      pendingModuleTransition,
+      completeModuleTransition,
       themePreset,
       setThemePreset,
       theme,
@@ -1413,6 +1955,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       probeAcpAgent,
       updateAcpOptionsCache,
       gitStatus,
+      gitRepositories,
+      gitReposScanning,
+      activeGitRepoPath,
+      hiddenGitRepoCount,
+      totalGitChangesCount,
+      totalGitConflictCount,
+      refreshGitRepositories,
+      selectGitRepo,
+      addGitRepository,
+      hideGitRepository,
+      restoreHiddenGitRepositories,
       refreshGitStatus,
       checkpoints,
       refreshCheckpoints,
@@ -1423,6 +1976,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       setCommandPaletteOpen,
       settingsOpen,
       settingsTab,
+      settingsFocusSection,
+      clearSettingsFocusSection,
       openSettings,
       closeSettings,
       preferences,
@@ -1504,6 +2059,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       enterScratchpad,
       activeTab,
       setActiveTab,
+      enabledModules,
+      isSingleModuleMode,
+      railHidden,
+      toggleModuleEnabled,
+      enableAllModules,
+      settingsSessionInitialModules,
+      pendingModuleTransition,
+      completeModuleTransition,
       themePreset,
       setThemePreset,
       theme,
@@ -1522,6 +2085,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       probeAcpAgent,
       updateAcpOptionsCache,
       gitStatus,
+      gitRepositories,
+      gitReposScanning,
+      activeGitRepoPath,
+      hiddenGitRepoCount,
+      totalGitChangesCount,
+      totalGitConflictCount,
+      refreshGitRepositories,
+      selectGitRepo,
+      addGitRepository,
+      hideGitRepository,
+      restoreHiddenGitRepositories,
       refreshGitStatus,
       checkpoints,
       refreshCheckpoints,
@@ -1530,6 +2104,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       commandPaletteOpen,
       settingsOpen,
       settingsTab,
+      settingsFocusSection,
+      clearSettingsFocusSection,
       openSettings,
       closeSettings,
       preferences,

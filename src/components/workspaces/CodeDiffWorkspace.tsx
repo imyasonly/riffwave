@@ -24,17 +24,20 @@ import {
 } from "@/lib/file-path";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
+  FileStatusEntry,
   FileTreeNode,
   GraphCommitNode,
   WindowedFileContent,
   WordDiffResult,
 } from "@/types/riffwave";
 import { GitProWorkspace } from "./GitProWorkspace";
+import { normalizeRepoKey } from "./git-pro/multiRepo";
 import {
   DiffWorkbenchPane,
   type DiffWorkbenchPaneHandle,
 } from "./code-diff/DiffWorkbenchPane";
 import { ExplorerSidebar } from "./code-diff/ExplorerSidebar";
+import { capPersistedExpandedDirs } from "./code-diff/explorerTreeModel";
 import { FindInFilesModal } from "./code-diff/FindInFilesModal";
 import { FileTypeIcon } from "./code-diff/fileIcons";
 import { GitBottomDock, type BottomDockPanel } from "./code-diff/GitBottomDock";
@@ -165,13 +168,7 @@ function savePersistedCodeState(
       ? (JSON.parse(raw) as Record<string, PersistedCodeWorkspaceState>)
       : {};
     const key = workspaceStateKey(workspacePath);
-    const cleanedExpanded: Record<string, boolean> = {};
-    for (const [dir, isOpen] of Object.entries(state.expandedDirs)) {
-      if (isOpen) {
-        const norm = dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-        if (norm) cleanedExpanded[norm] = true;
-      }
-    }
+    const cleanedExpanded = capPersistedExpandedDirs(state.expandedDirs, 400);
     all[key] = {
       expandedDirs: cleanedExpanded,
       panes: {
@@ -316,6 +313,17 @@ export function CodeDiffWorkspace() {
     setSidebarOpen,
     handoffToAi,
     gitStatus,
+    gitRepositories,
+    gitReposScanning,
+    activeGitRepoPath,
+    hiddenGitRepoCount,
+    totalGitChangesCount,
+    totalGitConflictCount,
+    selectGitRepo,
+    addGitRepository,
+    hideGitRepository,
+    restoreHiddenGitRepositories,
+    refreshGitRepositories,
     refreshGitStatus,
     checkpoints,
     preferences,
@@ -324,6 +332,7 @@ export function CodeDiffWorkspace() {
     notify,
   } = useWorkbench();
 
+  const gitRepoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
   const [justSavedPaths, setJustSavedPaths] = useState<Record<string, boolean>>({});
   const autoSaveTimersRef = useRef<Map<string, number>>(new Map());
   const loadingDirsRef = useRef<Set<string>>(new Set());
@@ -341,7 +350,7 @@ export function CodeDiffWorkspace() {
   const [rebaseBase, setRebaseBase] = useState<string>();
   const [maximizedGitView, setMaximizedGitView] = useState<GitSubView | null>(null);
   const [reviewFilter, setReviewFilter] = useState("");
-  const treeMode = useGitTreeMode();
+  const treeMode = useGitTreeMode("changes");
   const review = useMemo(
     () => reviewGroups(gitStatus?.files ?? [], reviewFilter, treeMode),
     [gitStatus?.files, reviewFilter, treeMode]
@@ -355,6 +364,7 @@ export function CodeDiffWorkspace() {
     open: boolean;
     filePath: string;
     tab: "history" | "blame";
+    repoRoot?: string;
   }>({ open: false, filePath: "", tab: "history" });
 
   // When a shortcut or command triggers `activeTab === "git"`, smoothly focus the Changes sidebar
@@ -512,21 +522,24 @@ export function CodeDiffWorkspace() {
     hydratedWorkspaceRef.current = workspacePath;
   }, [workspacePath]);
 
-  // Persist explorer & tab layout per workspace
+  // Persist explorer & tab layout per workspace (debounced so "全部展开" never stalls the main thread)
   useEffect(() => {
     if (!workspacePath.trim()) return;
     if (hydratedWorkspaceRef.current !== workspacePath) return;
-    savePersistedCodeState(workspacePath, {
-      expandedDirs,
-      panes: {
-        left: { tabs: panes.left.tabs, activeTabId: panes.left.activeTabId },
-        right: { tabs: panes.right.tabs, activeTabId: panes.right.activeTabId },
-      },
-      splitEnabled,
-      splitRatio,
-      focusedPane,
-      recentPaths,
-    });
+    const timer = window.setTimeout(() => {
+      savePersistedCodeState(workspacePath, {
+        expandedDirs,
+        panes: {
+          left: { tabs: panes.left.tabs, activeTabId: panes.left.activeTabId },
+          right: { tabs: panes.right.tabs, activeTabId: panes.right.activeTabId },
+        },
+        splitEnabled,
+        splitRatio,
+        focusedPane,
+        recentPaths,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [
     workspacePath,
     expandedDirs,
@@ -554,27 +567,52 @@ export function CodeDiffWorkspace() {
     return set;
   }, [buffers]);
 
-  // Build real gitStatusMap from WorkbenchContext.gitStatus
+  // Build real gitStatusMap across ALL discovered repositories so Explorer badges work in multi-repo workspaces
   const gitStatusMap = useMemo(() => {
     const map: Record<string, string> = {};
-    if (!gitStatus?.files) return map;
-    for (const f of gitStatus.files) {
-      const key = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, f.path);
-      if (f.isConflicted) map[key] = "U";
-      else if (f.isUntracked) map[key] = "?";
-      else {
-        const s = (f.unstagedStatus || f.stagedStatus || "").trim();
-        map[key] = s ? s[0].toUpperCase() : "M";
+    const statusFromEntry = (f: { isConflicted: boolean; isUntracked: boolean; unstagedStatus?: string | null; stagedStatus?: string | null }) => {
+      if (f.isConflicted) return "U";
+      if (f.isUntracked) return "?";
+      const s = (f.unstagedStatus || f.stagedStatus || "").trim();
+      return s ? s[0].toUpperCase() : "M";
+    };
+    for (const repo of gitRepositories) {
+      for (const f of repo.files) {
+        const key = resolveRepoFileToTabPath(workspacePath, repo.repoRoot, f.path);
+        if (key) map[key] = statusFromEntry(f);
+      }
+    }
+    if (gitStatus?.files) {
+      for (const f of gitStatus.files) {
+        const key = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, f.path);
+        if (key) map[key] = statusFromEntry(f);
       }
     }
     return map;
-  }, [gitStatus, workspacePath]);
+  }, [gitRepositories, gitStatus, workspacePath]);
 
   const changesByPath = useMemo(() => new Map(
     (gitStatus?.files ?? []).map((file) => [
-      resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, file.path), file
+      resolveRepoFileToTabPath(workspacePath, gitRepoPath, file.path), file
     ])
-  ), [gitStatus, workspacePath]);
+  ), [gitStatus, gitRepoPath, workspacePath]);
+
+  const allRepoChangesByPath = useMemo(() => {
+    const map = new Map<string, { file: FileStatusEntry; repoRoot: string }>();
+    for (const repo of gitRepositories) {
+      for (const file of repo.files) {
+        const key = resolveRepoFileToTabPath(workspacePath, repo.repoRoot, file.path);
+        if (key) map.set(key, { file, repoRoot: repo.repoRoot });
+      }
+    }
+    if (gitStatus?.files) {
+      for (const file of gitStatus.files) {
+        const key = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, file.path);
+        if (key) map.set(key, { file, repoRoot: gitStatus.repoRoot });
+      }
+    }
+    return map;
+  }, [gitRepositories, gitStatus, workspacePath]);
   const dirtyRepoPaths = useMemo(() => {
     const paths = new Set<string>();
     for (const path of dirtyPaths) {
@@ -603,7 +641,7 @@ export function CodeDiffWorkspace() {
       candidate = focusedTab.path;
     } else if (focusedTab.kind === "git_diff") {
       candidate = focusedTab.gitDiff?.filePath
-        ? resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, focusedTab.gitDiff.filePath)
+        ? resolveRepoFileToTabPath(workspacePath, focusedTab.gitDiff.repoRoot || gitRepoPath, focusedTab.gitDiff.filePath)
         : null;
     } else if (focusedTab.kind === "diff") {
       candidate = focusedTab.diff?.right.path || focusedTab.diff?.left.path || null;
@@ -615,7 +653,7 @@ export function CodeDiffWorkspace() {
     }
     const norm = normSlash(candidate);
     return norm || null;
-  }, [focusedTab, gitStatus?.repoRoot, workspacePath]);
+  }, [focusedTab, gitRepoPath, workspacePath]);
 
   const handleLocateActiveFile = useCallback(
     async (targetRelPath: string) => {
@@ -677,12 +715,23 @@ export function CodeDiffWorkspace() {
       const nodes = await riffwaveApi.buildFileTree(workspacePath, true);
       if (reqId === treeReqIdRef.current) {
         setTree(nodes);
-        // Hydrate any persisted expanded lazy directories (e.g. target/, node_modules/)
+        // Hydrate any persisted expanded lazy directories (e.g. target/, node_modules/) in O(N)
+        const dirMap = new Map<string, FileTreeNode>();
+        const indexDirs = (list: FileTreeNode[]) => {
+          for (let i = 0; i < list.length; i++) {
+            const n = list[i];
+            if (!n.isDir) continue;
+            dirMap.set(normSlash(n.path), n);
+            if (n.children && n.children.length > 0) indexDirs(n.children);
+          }
+        };
+        indexDirs(nodes);
+
         const openDirs = Object.entries(expandedDirsRef.current)
           .filter(([, isOpen]) => isOpen)
-          .map(([d]) => d.replace(/\\/g, "/"));
+          .map(([d]) => normSlash(d));
         for (const dir of openDirs) {
-          const node = findTreeNode(nodes, dir);
+          const node = dirMap.get(dir);
           if (
             node?.isDir &&
             (!node.children || node.children.length === 0) &&
@@ -1958,7 +2007,8 @@ export function CodeDiffWorkspace() {
     const isFocused = focusedPane === paneId;
     const vpKey = activeTab ? `${paneId}:${activeTab.id}` : "";
     const vp = (vpKey && viewports[vpKey]) || DEFAULT_VIEWPORT;
-    const change = activeTab && changesByPath.get(activeTab.path);
+    const changeEntry = activeTab ? allRepoChangesByPath.get(activeTab.path) : undefined;
+    const change = changeEntry?.file;
     const activeBuf = activeTab?.kind === "file" ? buffers[activeTab.path] : undefined;
     const activeWin = activeTab?.kind === "file" ? windowDataMap[activeTab.path] : null;
 
@@ -2120,45 +2170,49 @@ export function CodeDiffWorkspace() {
         ) : activeTab.kind === "review" && activeTab.review ? (
           <ReviewStream
             paneId={paneId}
-            key={workspacePath + activeTab.id}
+            key={`${gitRepoPath}:${activeTab.id}`}
             source={activeTab.review}
             review={review}
             nonce={gitDiffNonce}
-            resolvePath={(path) => resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path)}
+            resolvePath={(path) => resolveRepoFileToTabPath(workspacePath, gitRepoPath, path)}
             dirty={dirtyRepoPaths}
             unsaved={dirtyPaths.size > 0 || Object.values(savingPaths).some(Boolean)}
             onOpenDiff={(meta) => openGitDiffTab(meta, paneId)}
             onOpenFile={(path, line) => openFile(
-              resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path), { paneId, line }
+              resolveRepoFileToTabPath(workspacePath, gitRepoPath, path), { paneId, line }
             )}
             onRefresh={handleAfterGitMutation}
           />
         ) : activeTab.kind === "git_diff" && activeTab.gitDiff ? (
           (() => {
             const diffMeta = activeTab.gitDiff;
+            const targetRepoRoot = diffMeta.repoRoot || gitRepoPath;
             const resolvedDiffPath = resolveRepoFileToTabPath(
               workspacePath,
-              gitStatus?.repoRoot,
+              targetRepoRoot,
               diffMeta.filePath
             );
             const position = review.queue.findIndex((entry) =>
               entry.filePath === diffMeta.filePath && entry.staged === Boolean(diffMeta.staged)
             );
+            const resolvedDiffBranch =
+              gitRepositories.find((r) => normalizeRepoKey(r.repoRoot) === normalizeRepoKey(targetRepoRoot))?.branch ||
+              gitStatus?.branch;
             return (
               <GitDiffEditorTab
                 reviewIndex={position}
                 reviewCount={review.queue.length}
                 onNavigate={(index) => {
                   const entry = review.queue[index];
-                  if (entry) openGitDiffTab({ mode: "working", ...entry }, paneId);
+                  if (entry) openGitDiffTab({ mode: "working", ...entry, repoRoot: targetRepoRoot }, paneId);
                 }}
                 savingDraft={Boolean(savingPaths[resolvedDiffPath])}
                 justSaved={Boolean(justSavedPaths[resolvedDiffPath])}
                 onSaveDraft={(silent) => handleSaveFile(resolvedDiffPath, { silent })}
-                deleted={changesByPath.get(resolvedDiffPath)?.unstagedStatus === "D"}
+                deleted={allRepoChangesByPath.get(resolvedDiffPath)?.file.unstagedStatus === "D"}
                 workspacePath={workspacePath}
-                repoRoot={gitStatus?.repoRoot}
-                branchName={gitStatus?.branch}
+                repoRoot={targetRepoRoot}
+                branchName={resolvedDiffBranch}
                 meta={diffMeta}
                 diffNonce={gitDiffNonce}
                 isActive={isWorkspaceVisible && isFocused && !maximizedGitView}
@@ -2186,7 +2240,7 @@ export function CodeDiffWorkspace() {
                   scheduleAutoSave(resolvedDiffPath);
                 }}
                 onOpenSourceFile={(path, opts) =>
-                  openFile(resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path), {
+                  openFile(resolveRepoFileToTabPath(workspacePath, targetRepoRoot, path), {
                     line: opts?.line,
                     splitRight: opts?.splitRight,
                     paneId: opts?.splitRight ? undefined : paneId,
@@ -2196,12 +2250,13 @@ export function CodeDiffWorkspace() {
                   openGitDiffTab({
                     mode: "working",
                     filePath: diffMeta.filePath,
+                    repoRoot: targetRepoRoot,
                     staged: false,
                   })
                 }
-                onAfterWorkingMutation={(path) => handleAfterGitMutation([path])}
+                onAfterWorkingMutation={(path) => handleAfterGitMutation([path], false, targetRepoRoot)}
                 onOpenFileHistory={(fp, tab) =>
-                  setHistoryModal({ open: true, filePath: fp, tab })
+                  setHistoryModal({ open: true, filePath: fp, tab, repoRoot: targetRepoRoot })
                 }
                 onHandoffDiffToAi={(diagnostic) => handoffToAi({ ...diagnostic, filePath: resolvedDiffPath })}
                 onNotify={notify}
@@ -2344,14 +2399,17 @@ export function CodeDiffWorkspace() {
           >
             <LazyMonacoCodeEditor
               paneId={paneId}
-              reviewActions={change && !change.isConflicted ? {
+              reviewActions={change && changeEntry && !change.isConflicted ? {
                 working: !!change.unstagedStatus || change.isUntracked,
                 staged: !!change.stagedStatus,
                 open: (staged) => {
                   setSidebarMode("changes");
                   setReviewFilter("");
                   setSidebarOpen(true);
-                  openGitDiffTab({ mode: "working", filePath: change.path, staged }, paneId);
+                  if (normalizeRepoKey(changeEntry.repoRoot) !== normalizeRepoKey(gitRepoPath)) {
+                    selectGitRepo(changeEntry.repoRoot);
+                  }
+                  openGitDiffTab({ mode: "working", filePath: change.path, staged, repoRoot: changeEntry.repoRoot }, paneId);
                 },
               } : undefined}
               ref={(el) => {
@@ -2478,11 +2536,13 @@ export function CodeDiffWorkspace() {
     (meta: GitDiffTabMeta, targetPane: EditorPaneId = focusedPane) => {
       setMaximizedGitView(null);
       setFocusedPane(targetPane);
-      const tabPath = resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, meta.filePath);
-      const tabId = `gitdiff:${meta.mode}:${meta.commitOid ?? (meta.staged ? "index" : "disk")}:${meta.filePath}`;
+      const targetRepoRoot = meta.repoRoot || gitRepoPath;
+      const stampedMeta: GitDiffTabMeta = { ...meta, repoRoot: targetRepoRoot };
+      const tabPath = resolveRepoFileToTabPath(workspacePath, targetRepoRoot, meta.filePath);
+      const tabId = `gitdiff:${targetRepoRoot}:${meta.mode}:${meta.commitOid ?? (meta.staged ? "index" : "disk")}:${meta.filePath}`;
       setPanes((prev) => {
         const cur = prev[targetPane];
-        const slot = previewSlot(cur.tabs, meta, dirtyPaths);
+        const slot = previewSlot(cur.tabs, stampedMeta, dirtyPaths);
         const existing = cur.tabs[slot];
         const nextTab: PaneTab = {
           id: tabId,
@@ -2490,7 +2550,7 @@ export function CodeDiffWorkspace() {
           path: tabPath,
           name: getFileName(meta.filePath),
           language: inferLanguageTag(meta.filePath),
-          gitDiff: meta,
+          gitDiff: stampedMeta,
           pinned: existing?.pinned,
         };
         const tabs = [...cur.tabs];
@@ -2501,38 +2561,40 @@ export function CodeDiffWorkspace() {
         };
       });
     },
-    [focusedPane, dirtyPaths, gitStatus?.repoRoot, workspacePath]
+    [focusedPane, dirtyPaths, gitRepoPath, workspacePath]
   );
 
   // 整份文件暂存或取消暂存后，预览跟随到另一组，同一文件的固定版本保持不动。
   useEffect(() => {
     if (!isWorkspaceVisible || maximizedGitView || !gitStatus || focusedTab?.pinned || focusedTab?.gitDiff?.mode !== "working") return;
-    const { filePath, staged } = focusedTab.gitDiff;
-    const path = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, filePath);
+    const { filePath, staged, repoRoot } = focusedTab.gitDiff;
+    if (repoRoot && normalizeRepoKey(repoRoot) !== normalizeRepoKey(gitRepoPath)) return;
+    const targetRepoRoot = repoRoot || gitRepoPath;
+    const path = resolveRepoFileToTabPath(workspacePath, targetRepoRoot, filePath);
     if (dirtyPaths.has(path)) return;
     const change = changesByPath.get(path);
     if (!change || change.isConflicted) return;
     const working = !!change.unstagedStatus || change.isUntracked;
     if (staged ? (!change.stagedStatus && working) : (!working && change.stagedStatus)) {
-      openGitDiffTab({ mode: "working", filePath, staged: !staged });
+      openGitDiffTab({ mode: "working", filePath, staged: !staged, repoRoot: targetRepoRoot });
     }
-  }, [changesByPath, dirtyPaths, focusedTab, gitStatus, isWorkspaceVisible, maximizedGitView, openGitDiffTab, workspacePath]);
+  }, [changesByPath, dirtyPaths, focusedTab, gitRepoPath, gitStatus, isWorkspaceVisible, maximizedGitView, openGitDiffTab, workspacePath]);
 
   const handleAfterGitMutation = useCallback(
-    async (changedPaths?: string[], refreshTree = false) => {
+    async (changedPaths?: string[], refreshTree = false, targetRepoRoot?: string) => {
       await refreshGitStatus();
       setGitDiffNonce((n) => n + 1);
       if (changedPaths && changedPaths.length > 0) {
         if (refreshTree || changedPaths.length > 1) void loadTree();
         for (const p of changedPaths) {
-          const tabPath = resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, p);
+          const tabPath = resolveRepoFileToTabPath(workspacePath, targetRepoRoot || gitRepoPath, p);
           if (buffersRef.current[tabPath]) void loadFullBuffer(tabPath, true);
         }
       } else {
         void loadTree();
       }
     },
-    [gitStatus?.repoRoot, workspacePath, loadFullBuffer, loadTree, refreshGitStatus]
+    [gitRepoPath, workspacePath, loadFullBuffer, loadTree, refreshGitStatus]
   );
 
   const activeGitDiffMeta =
@@ -2541,8 +2603,8 @@ export function CodeDiffWorkspace() {
     activeGitDiffMeta?.mode === "commit" && activeGitDiffMeta.commitOid
       ? `${activeGitDiffMeta.commitOid}:${activeGitDiffMeta.filePath}`
       : undefined;
-  const gitChangedCount = gitStatus?.files.length ?? 0;
-  const gitConflictCount = gitStatus?.conflictCount ?? 0;
+  const gitChangedCount = totalGitChangesCount;
+  const gitConflictCount = totalGitConflictCount;
 
   // Flatten file tree once for Winc bottom-left breadcrumb folder sibling picker
   const allFilePaths = useMemo(() => {
@@ -2893,13 +2955,22 @@ export function CodeDiffWorkspace() {
           ) : null}
           <div className={sidebarMode === "changes" ? "flex flex-col flex-1 min-h-0" : "hidden"}>
             <GitChangesSidebar
-              key={JSON.stringify([workspacePath, gitStatus?.repoRoot, gitStatus?.branch])}
+              key={JSON.stringify([workspacePath, gitRepoPath, gitStatus?.branch])}
               review={review}
               onReview={() => openReview({ kind: "working" }, focusedPane)}
               dirtyPaths={dirtyRepoPaths}
               filterText={reviewFilter}
               setFilterText={setReviewFilter}
               workspacePath={workspacePath}
+              activeRepoPath={gitRepoPath}
+              gitRepositories={gitRepositories}
+              gitReposScanning={gitReposScanning}
+              hiddenRepoCount={hiddenGitRepoCount}
+              onSelectRepo={selectGitRepo}
+              onAddRepo={() => void addGitRepository()}
+              onHideRepo={hideGitRepository}
+              onRestoreHiddenRepos={restoreHiddenGitRepositories}
+              onRescanRepos={() => void refreshGitRepositories()}
               gitStatus={gitStatus}
               activeDiffPath={
                 activeGitDiffMeta?.mode === "working" ? activeGitDiffMeta.filePath : undefined
@@ -2907,17 +2978,18 @@ export function CodeDiffWorkspace() {
               activeDiffStaged={
                 activeGitDiffMeta?.mode === "working" ? Boolean(activeGitDiffMeta.staged) : undefined
               }
-              onOpenWorkingDiff={(filePath, staged) =>
-                openGitDiffTab({ mode: "working", filePath, staged })
+              activeDiffRepoRoot={activeGitDiffMeta?.repoRoot}
+              onOpenWorkingDiff={(filePath, staged, repoRoot) =>
+                openGitDiffTab({ mode: "working", filePath, staged, repoRoot: repoRoot || gitRepoPath })
               }
-              onOpenSourceFile={(filePath, opts) =>
+              onOpenSourceFile={(filePath, opts, repoRoot) =>
                 openFile(
-                  resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, filePath),
+                  resolveRepoFileToTabPath(workspacePath, repoRoot || gitRepoPath, filePath),
                   { splitRight: opts?.splitRight }
                 )
               }
-              onOpenFileHistory={(fp, tab) =>
-                setHistoryModal({ open: true, filePath: fp, tab })
+              onOpenFileHistory={(fp, tab, rr) =>
+                setHistoryModal({ open: true, filePath: fp, tab, repoRoot: rr || gitRepoPath })
               }
               onOpenConflicts={() => setBottomDockPanel("conflicts")}
               onAfterGitMutation={handleAfterGitMutation}
@@ -3038,7 +3110,7 @@ export function CodeDiffWorkspace() {
             {/* WINC × IDEA BOTTOM MENU BAR & COMMIT HISTORY DRAWER */}
             {hasWorkspace && (
               <GitBottomDock
-                workspacePath={workspacePath}
+                workspacePath={gitRepoPath}
                 gitStatus={gitStatus}
                 checkpointsCount={checkpoints.length}
                 onReview={(source) => openReview(source, focusedPane)}
@@ -3049,6 +3121,7 @@ export function CodeDiffWorkspace() {
                   openGitDiffTab({
                     mode: "commit",
                     filePath,
+                    repoRoot: gitRepoPath,
                     commitOid: commit.oid,
                     commitShortOid: commit.shortOid,
                     commitSubject: commit.subject,
@@ -3057,7 +3130,7 @@ export function CodeDiffWorkspace() {
                 }
                 onOpenSourceFile={(filePath) =>
                   openFile(
-                    resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, filePath)
+                    resolveRepoFileToTabPath(workspacePath, gitRepoPath, filePath)
                   )
                 }
                 onMaximizeGitView={(view, base) => {
@@ -3076,7 +3149,7 @@ export function CodeDiffWorkspace() {
       {/* File History & Blame Modal (Accessible from any Git Diff Tab!) */}
       <FileHistoryBlameModal
         open={historyModal.open}
-        workspacePath={workspacePath}
+        workspacePath={historyModal.repoRoot || gitRepoPath}
         filePath={historyModal.filePath}
         initialTab={historyModal.tab}
         onClose={() => setHistoryModal((m) => ({ ...m, open: false }))}

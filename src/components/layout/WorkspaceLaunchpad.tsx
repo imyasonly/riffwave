@@ -18,6 +18,7 @@ import {
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { getAppIconPreset } from "@/lib/app-icons";
 import { getThemePresetCopy, useI18n } from "@/lib/i18n";
+import { getRailModuleMeta } from "@/lib/modules";
 import { THEME_PRESETS } from "@/types/riffwave";
 
 function formatRelativeDate(iso: string, en = false): string {
@@ -43,6 +44,7 @@ export function WorkspaceLaunchpad() {
     removeRecentWorkspace,
     setLaunchpadOpen,
     enterScratchpad,
+    enabledModules,
     themePreset,
     setThemePreset,
     preferences,
@@ -59,6 +61,9 @@ export function WorkspaceLaunchpad() {
   const [search, setSearch] = useState("");
   const { lang, isEn, tr } = useI18n();
   const activeAppIcon = getAppIconPreset(preferences.appIcon);
+  const aiEnabled = enabledModules.includes("ai");
+  const fallbackModule = getRailModuleMeta(enabledModules[0] ?? "ai");
+  const FallbackIcon = fallbackModule.icon;
 
   const readyProviders = useMemo(
     () =>
@@ -184,8 +189,17 @@ export function WorkspaceLaunchpad() {
                   onClick={enterScratchpad}
                   className="rw-btn h-9 px-3.5 text-body-sm"
                 >
-                  <MessageSquarePlus className="w-4 h-4 text-[var(--accent-primary)]" />
-                  {tr("无项目快速对话", "Quick Chat")}
+                  {aiEnabled ? (
+                    <>
+                      <MessageSquarePlus className="w-4 h-4 text-[var(--accent-primary)]" />
+                      {tr("无项目快速对话", "Quick Chat")}
+                    </>
+                  ) : (
+                    <>
+                      <FallbackIcon className="w-4 h-4 text-[var(--accent-primary)]" />
+                      {tr(`进入 ${fallbackModule.nameZh}`, `Open ${fallbackModule.nameEn}`)}
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"

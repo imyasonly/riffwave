@@ -1,4 +1,4 @@
-//! One-Click Deploy Recipe validation, execution planning, and runner.
+//! One-Click Deploy Recipe validation, execution planning, and streaming runner.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,7 +15,7 @@ use crate::sftp::{
     is_dangerous_remote_path, mkdir_remote_via_session, open_sftp_session,
     upload_directory_via_session,
 };
-use crate::ssh::SshSession;
+use crate::ssh::{shell_escape_single_quoted, SshConnectOptions, SshSession};
 
 /// Validates a [`DeployRecipe`] against its target [`HostProfile`].
 pub fn validate_recipe(recipe: &DeployRecipe, host: &HostProfile) -> Result<(), OpsError> {
@@ -30,9 +30,13 @@ pub fn validate_recipe(recipe: &DeployRecipe, host: &HostProfile) -> Result<(), 
             recipe.name, recipe.host_id, host.id
         )));
     }
-    if recipe.local_dist_dir.trim().is_empty() {
+    let has_custom = recipe
+        .custom_steps
+        .iter()
+        .any(|s| !s.command.trim().is_empty());
+    if !has_custom && recipe.local_dist_dir.trim().is_empty() {
         return Err(OpsError::InvalidConfig(
-            "local_dist_dir cannot be empty".to_string(),
+            "local_dist_dir cannot be empty when no custom remote steps are defined".to_string(),
         ));
     }
     let remote = recipe.remote_target_dir.trim();
@@ -54,6 +58,35 @@ pub fn build_deploy_plan(
 
     let mut steps = Vec::new();
     let mut order = 1usize;
+
+    let custom_steps: Vec<_> = recipe
+        .custom_steps
+        .iter()
+        .filter(|s| !s.command.trim().is_empty())
+        .collect();
+
+    if !custom_steps.is_empty() {
+        for (idx, step) in custom_steps.iter().enumerate() {
+            steps.push(DeployStepPlan {
+                order,
+                kind: DeployStepKind::CustomRemoteStep,
+                title: if step.name.trim().is_empty() {
+                    format!("Step {}", idx + 1)
+                } else {
+                    step.name.trim().to_string()
+                },
+                detail: step.command.trim().to_string(),
+            });
+            order += 1;
+        }
+        return Ok(DeployPlan {
+            recipe_id: recipe.id.clone(),
+            recipe_name: recipe.name.clone(),
+            host_id: host.id.clone(),
+            host_label: host.label.clone(),
+            steps,
+        });
+    }
 
     if let Some(build_cmd) = recipe
         .local_build_cmd
@@ -195,16 +228,16 @@ fn resolve_local_dist_path(recipe: &DeployRecipe) -> PathBuf {
     }
 }
 
-/// Executes a one-click [`DeployRecipe`] end-to-end against `host`.
-///
-/// Step failures (such as a non-zero local build or remote reload exit status)
-/// are captured cleanly inside [`DeployRunReport`] with `succeeded = false` and
-/// remaining steps marked `Skipped`, so the UI can render step logs and hand off
-/// failures directly to AI via [`crate::deploy_failure_to_diagnostic`].
-pub async fn execute_deploy_recipe(
+/// Executes a [`DeployRecipe`] end-to-end with live per-step progress callbacks.
+pub async fn execute_deploy_recipe_with_progress<F>(
     recipe: &DeployRecipe,
     host: &HostProfile,
-) -> Result<DeployRunReport, OpsError> {
+    connect_opts: &SshConnectOptions,
+    mut on_step: F,
+) -> Result<DeployRunReport, OpsError>
+where
+    F: FnMut(usize, &DeployStepResult),
+{
     let plan = build_deploy_plan(recipe, host)?;
     let started_at = Utc::now();
     let total_timer = Instant::now();
@@ -223,9 +256,9 @@ pub async fn execute_deploy_recipe(
 
     let mut ssh_session: Option<SshSession> = None;
 
-    for step in &plan.steps {
+    for (idx, step) in plan.steps.iter().enumerate() {
         if failed {
-            results.push(DeployStepResult {
+            let skipped = DeployStepResult {
                 order: step.order,
                 kind: step.kind,
                 title: step.title.clone(),
@@ -234,11 +267,25 @@ pub async fn execute_deploy_recipe(
                 stdout: String::new(),
                 stderr: String::new(),
                 message: Some("Skipped due to earlier step failure".to_string()),
-            });
+            };
+            on_step(idx, &skipped);
+            results.push(skipped);
             continue;
         }
 
-        match step.kind {
+        let running = DeployStepResult {
+            order: step.order,
+            kind: step.kind,
+            title: step.title.clone(),
+            status: StepStatus::Running,
+            duration_ms: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+            message: Some(step.detail.clone()),
+        };
+        on_step(idx, &running);
+
+        let result = match step.kind {
             DeployStepKind::LocalBuild => {
                 match run_local_command(&step.detail, workdir.as_ref()).await {
                     Ok((code, stdout, stderr, duration_ms)) => {
@@ -246,7 +293,7 @@ pub async fn execute_deploy_recipe(
                         if !ok {
                             failed = true;
                         }
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -259,11 +306,11 @@ pub async fn execute_deploy_recipe(
                             stdout,
                             stderr,
                             message: Some(format!("Exited with code {code}")),
-                        });
+                        }
                     }
                     Err(err) => {
                         failed = true;
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -272,19 +319,20 @@ pub async fn execute_deploy_recipe(
                             stdout: String::new(),
                             stderr: err.to_string(),
                             message: Some("Failed to spawn local build command".to_string()),
-                        });
+                        }
                     }
                 }
             }
             DeployStepKind::PreDeployHook
             | DeployStepKind::RemoteReload
-            | DeployStepKind::HealthCheck => {
+            | DeployStepKind::HealthCheck
+            | DeployStepKind::CustomRemoteStep => {
                 if ssh_session.is_none() {
-                    match SshSession::connect(host).await {
+                    match SshSession::connect_with_options(host, connect_opts).await {
                         Ok(s) => ssh_session = Some(s),
                         Err(err) => {
                             failed = true;
-                            results.push(DeployStepResult {
+                            let res = DeployStepResult {
                                 order: step.order,
                                 kind: step.kind,
                                 title: step.title.clone(),
@@ -293,7 +341,9 @@ pub async fn execute_deploy_recipe(
                                 stdout: String::new(),
                                 stderr: err.to_string(),
                                 message: Some("SSH connection failed".to_string()),
-                            });
+                            };
+                            on_step(idx, &res);
+                            results.push(res);
                             continue;
                         }
                     }
@@ -301,13 +351,22 @@ pub async fn execute_deploy_recipe(
                 let Some(session) = ssh_session.as_ref() else {
                     continue;
                 };
-                match session.exec(&step.detail, Some(120)).await {
+                let remote_cmd = if step.kind == DeployStepKind::CustomRemoteStep {
+                    format!(
+                        "cd {} && {}",
+                        shell_escape_single_quoted(recipe.remote_target_dir.trim()),
+                        step.detail
+                    )
+                } else {
+                    step.detail.clone()
+                };
+                match session.exec(&remote_cmd, Some(180)).await {
                     Ok(out) => {
                         let ok = out.exit_code == 0;
                         if !ok {
                             failed = true;
                         }
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -320,11 +379,11 @@ pub async fn execute_deploy_recipe(
                             stdout: out.stdout,
                             stderr: out.stderr,
                             message: Some(format!("Remote exit code {}", out.exit_code)),
-                        });
+                        }
                     }
                     Err(err) => {
                         failed = true;
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -333,18 +392,18 @@ pub async fn execute_deploy_recipe(
                             stdout: String::new(),
                             stderr: err.to_string(),
                             message: Some("Remote command failed".to_string()),
-                        });
+                        }
                     }
                 }
             }
             DeployStepKind::PrepareRemoteDir => {
                 let step_timer = Instant::now();
                 if ssh_session.is_none() {
-                    match SshSession::connect(host).await {
+                    match SshSession::connect_with_options(host, connect_opts).await {
                         Ok(s) => ssh_session = Some(s),
                         Err(err) => {
                             failed = true;
-                            results.push(DeployStepResult {
+                            let res = DeployStepResult {
                                 order: step.order,
                                 kind: step.kind,
                                 title: step.title.clone(),
@@ -353,7 +412,9 @@ pub async fn execute_deploy_recipe(
                                 stdout: String::new(),
                                 stderr: err.to_string(),
                                 message: Some("SSH connection failed".to_string()),
-                            });
+                            };
+                            on_step(idx, &res);
+                            results.push(res);
                             continue;
                         }
                     }
@@ -363,14 +424,16 @@ pub async fn execute_deploy_recipe(
                 };
                 let outcome = async {
                     let sftp = open_sftp_session(session).await?;
-                    let res = mkdir_remote_via_session(&sftp, recipe.remote_target_dir.trim(), true).await;
+                    let res =
+                        mkdir_remote_via_session(&sftp, recipe.remote_target_dir.trim(), true)
+                            .await;
                     let _ = sftp.close().await;
                     res
                 }
                 .await;
                 let elapsed = step_timer.elapsed().as_millis() as u64;
                 match outcome {
-                    Ok(()) => results.push(DeployStepResult {
+                    Ok(()) => DeployStepResult {
                         order: step.order,
                         kind: step.kind,
                         title: step.title.clone(),
@@ -379,10 +442,10 @@ pub async fn execute_deploy_recipe(
                         stdout: String::new(),
                         stderr: String::new(),
                         message: Some(format!("Verified {}", recipe.remote_target_dir.trim())),
-                    }),
+                    },
                     Err(err) => {
                         failed = true;
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -391,7 +454,7 @@ pub async fn execute_deploy_recipe(
                             stdout: String::new(),
                             stderr: err.to_string(),
                             message: Some("Failed preparing remote directory".to_string()),
-                        });
+                        }
                     }
                 }
             }
@@ -400,7 +463,7 @@ pub async fn execute_deploy_recipe(
                 let local_dist = resolve_local_dist_path(recipe);
                 if !local_dist.exists() {
                     failed = true;
-                    results.push(DeployStepResult {
+                    let res = DeployStepResult {
                         order: step.order,
                         kind: step.kind,
                         title: step.title.clone(),
@@ -412,16 +475,18 @@ pub async fn execute_deploy_recipe(
                             local_dist.display()
                         ),
                         message: Some("Missing local dist path".to_string()),
-                    });
+                    };
+                    on_step(idx, &res);
+                    results.push(res);
                     continue;
                 }
 
                 if ssh_session.is_none() {
-                    match SshSession::connect(host).await {
+                    match SshSession::connect_with_options(host, connect_opts).await {
                         Ok(s) => ssh_session = Some(s),
                         Err(err) => {
                             failed = true;
-                            results.push(DeployStepResult {
+                            let res = DeployStepResult {
                                 order: step.order,
                                 kind: step.kind,
                                 title: step.title.clone(),
@@ -430,7 +495,9 @@ pub async fn execute_deploy_recipe(
                                 stdout: String::new(),
                                 stderr: err.to_string(),
                                 message: Some("SSH connection failed".to_string()),
-                            });
+                            };
+                            on_step(idx, &res);
+                            results.push(res);
                             continue;
                         }
                     }
@@ -455,7 +522,7 @@ pub async fn execute_deploy_recipe(
                     Ok((count, bytes)) => {
                         files_uploaded = count;
                         bytes_uploaded = bytes;
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -464,11 +531,11 @@ pub async fn execute_deploy_recipe(
                             stdout: format!("Uploaded {count} file(s), {bytes} bytes"),
                             stderr: String::new(),
                             message: Some(format!("{count} file(s) synced")),
-                        });
+                        }
                     }
                     Err(err) => {
                         failed = true;
-                        results.push(DeployStepResult {
+                        DeployStepResult {
                             order: step.order,
                             kind: step.kind,
                             title: step.title.clone(),
@@ -477,11 +544,14 @@ pub async fn execute_deploy_recipe(
                             stdout: String::new(),
                             stderr: err.to_string(),
                             message: Some("SFTP upload failed".to_string()),
-                        });
+                        }
                     }
                 }
             }
-        }
+        };
+
+        on_step(idx, &result);
+        results.push(result);
     }
 
     if let Some(session) = ssh_session {
@@ -500,4 +570,13 @@ pub async fn execute_deploy_recipe(
         started_at,
         finished_at: Utc::now(),
     })
+}
+
+/// Executes a one-click [`DeployRecipe`] end-to-end against `host` using default connect options.
+pub async fn execute_deploy_recipe(
+    recipe: &DeployRecipe,
+    host: &HostProfile,
+) -> Result<DeployRunReport, OpsError> {
+    execute_deploy_recipe_with_progress(recipe, host, &SshConnectOptions::default(), |_, _| {})
+        .await
 }

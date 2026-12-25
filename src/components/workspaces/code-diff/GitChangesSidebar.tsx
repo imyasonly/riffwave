@@ -9,10 +9,15 @@ import {
   ExternalLink,
   EyeOff,
   FileDiff,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
   GitBranch,
   GitCommitHorizontal,
   History,
+  Layers,
   ListTree,
+  Loader2,
   Minus,
   Plus,
   RefreshCw,
@@ -25,10 +30,13 @@ import {
 } from "lucide-react";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import type { FileStatusEntry, GitRepoStatus } from "@/types/riffwave";
+import type { FileStatusEntry, GitRepoStatus, GitRepoSummary } from "@/types/riffwave";
 import { splitFilePath, statusBadgeStyle } from "../git-pro/types";
-import { GitFoldToggle, GitFolderRow, GitTreeToggle, gitIndent, useGitRows } from "../git-pro/GitFileList";
+import { buildGitRows, visibleGitRows } from "../git-pro/gitTreeModel";
+import { GitFoldToggle, GitFolderRow, GitIndentGuides, GitTreeToggle, gitFileIndent, useGitRows } from "../git-pro/GitFileList";
 import { GitPathSurface, PathCopyActions } from "../git-pro/GitPathSurface";
+import { GitRepoPicker } from "../git-pro/GitRepoPicker";
+import { normalizeRepoKey, partitionReposForChangesView } from "../git-pro/multiRepo";
 import { FileTypeIcon } from "./fileIcons";
 import { commitSelection, matchesIndex, toggleSelection } from "./commitSelection";
 import type { ReviewGroups } from "./review";
@@ -56,6 +64,15 @@ function CommitCheckbox({ label, title, checked, mixed, disabled, onChange, text
 
 interface GitChangesSidebarProps {
   workspacePath: string;
+  activeRepoPath?: string;
+  gitRepositories?: GitRepoSummary[];
+  gitReposScanning?: boolean;
+  hiddenRepoCount?: number;
+  onSelectRepo?: (repoRoot: string) => void;
+  onAddRepo?: () => void;
+  onHideRepo?: (repoRoot: string) => void;
+  onRestoreHiddenRepos?: () => void;
+  onRescanRepos?: () => void;
   filterText: string;
   setFilterText: (filter: string) => void;
   review: ReviewGroups;
@@ -64,12 +81,212 @@ interface GitChangesSidebarProps {
   gitStatus: GitRepoStatus | null;
   activeDiffPath?: string;
   activeDiffStaged?: boolean;
-  onOpenWorkingDiff: (filePath: string, staged: boolean) => void;
-  onOpenSourceFile: (filePath: string, opts?: { splitRight?: boolean }) => void;
-  onOpenFileHistory?: (filePath: string, tab: "history" | "blame") => void;
+  activeDiffRepoRoot?: string;
+  onOpenWorkingDiff: (filePath: string, staged: boolean, repoRoot?: string) => void;
+  onOpenSourceFile: (filePath: string, opts?: { splitRight?: boolean }, repoRoot?: string) => void;
+  onOpenFileHistory?: (filePath: string, tab: "history" | "blame", repoRoot?: string) => void;
   onOpenConflicts: () => void;
   onAfterGitMutation: (changedPaths?: string[]) => Promise<void>;
   onNotify: (tone: "info" | "success" | "warn" | "error", title: string, detail?: string) => void;
+}
+
+const KEY_SHOW_ALL_REPOS = "riffwave.git.changesShowAllRepos";
+
+function readShowAllRepos(): boolean {
+  try {
+    const saved = localStorage.getItem(KEY_SHOW_ALL_REPOS);
+    if (saved === "0") return false;
+    if (saved === "1") return true;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function OtherRepoSection({
+  repo,
+  filterQuery,
+  tree,
+  rowHeight,
+  activeDiffPath,
+  activeDiffStaged,
+  activeDiffRepoRoot,
+  onSelectRepo,
+  onOpenFile,
+}: {
+  repo: GitRepoSummary;
+  filterQuery: string;
+  tree: boolean;
+  rowHeight: number;
+  activeDiffPath?: string;
+  activeDiffStaged?: boolean;
+  activeDiffRepoRoot?: string;
+  onSelectRepo?: (repoRoot: string) => void;
+  onOpenFile: (filePath: string, staged: boolean, repoRoot: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+
+  const filteredFiles = useMemo(() => {
+    if (!filterQuery) return repo.files;
+    return repo.files.filter((f) => f.path.toLowerCase().includes(filterQuery));
+  }, [repo.files, filterQuery]);
+
+  const allRows = useMemo(() => buildGitRows(filteredFiles, tree), [filteredFiles, tree]);
+  const rows = useMemo(() => visibleGitRows(allRows, folded), [allRows, folded]);
+
+  if (filterQuery && filteredFiles.length === 0) return null;
+
+  const isRepoActiveInDiff =
+    Boolean(activeDiffRepoRoot) &&
+    normalizeRepoKey(activeDiffRepoRoot || "") === normalizeRepoKey(repo.repoRoot);
+
+  const toggleFolder = (path: string) => {
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  };
+
+  return (
+    <section
+      className="mt-2 rounded-[var(--radius-sm)] border overflow-hidden"
+      style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-panel)" }}
+    >
+      <div className="flex items-center gap-1 h-[30px] px-1.5 hover:bg-[var(--bg-hover)]">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex flex-1 min-w-0 items-center gap-1.5 text-left cursor-pointer"
+        >
+          {expanded ? (
+            <ChevronDown className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+          ) : (
+            <ChevronRight className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+          )}
+          <FolderGit2 className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
+          <span className="truncate text-caption font-semibold text-[var(--text-primary)]">
+            {repo.name}
+          </span>
+          <span className="truncate font-mono-code text-micro text-[var(--text-muted)]">
+            {repo.branch}
+          </span>
+          {(repo.ahead > 0 || repo.behind > 0) && (
+            <span className="shrink-0 font-mono-code text-micro text-[var(--text-muted)] tabular-nums">
+              ↑{repo.ahead}↓{repo.behind}
+            </span>
+          )}
+        </button>
+        {repo.conflictCount > 0 && (
+          <span
+            className="shrink-0 rounded-full px-1.5 text-micro font-semibold leading-[15px] tabular-nums"
+            style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
+          >
+            {repo.conflictCount}
+          </span>
+        )}
+        <span className="shrink-0 rounded-full bg-[var(--bg-elevated)] px-1.5 text-micro font-medium leading-[15px] text-[var(--text-secondary)] tabular-nums">
+          {filteredFiles.length}
+        </span>
+        {onSelectRepo && (
+          <button
+            type="button"
+            onClick={() => onSelectRepo(repo.repoRoot)}
+            title={`切换到 ${repo.name} 进行暂存和提交`}
+            className="shrink-0 rounded px-1.5 py-0.5 text-micro text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] cursor-pointer"
+          >
+            切换
+          </button>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="px-1 pb-1">
+          {rows.map((row) => {
+            if (row.kind === "dir") {
+              return (
+                <GitFolderRow
+                  key={`${repo.repoRoot}:d:${row.path}`}
+                  row={row}
+                  folded={folded.has(row.path)}
+                  toggle={toggleFolder}
+                  leading={<span className="w-[10px] shrink-0" />}
+                />
+              );
+            }
+            const file = row.file;
+            const staged = Boolean(file.stagedStatus) && !file.unstagedStatus && !file.isUntracked;
+            const code = staged
+              ? file.stagedStatus || "M"
+              : file.isUntracked
+                ? "U"
+                : file.unstagedStatus || file.stagedStatus || "M";
+            const badge = statusBadgeStyle(code);
+            const { dir, name } = splitFilePath(file.path);
+            const isSelected =
+              isRepoActiveInDiff &&
+              activeDiffPath === file.path &&
+              Boolean(activeDiffStaged) === staged;
+            return (
+              <div
+                key={`${repo.repoRoot}:f:${file.path}`}
+                data-git-path={file.path}
+                data-git-selected={isSelected ? "true" : undefined}
+                data-git-staged={staged ? "true" : undefined}
+                className="group flex items-center pr-1.5 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  height: rowHeight,
+                  backgroundColor: isSelected ? "var(--bg-selected)" : undefined,
+                  boxShadow: isSelected ? "inset 0 0 0 1px var(--border-default)" : undefined,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenFile(file.path, staged, repo.repoRoot)}
+                  className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden pl-2.5"
+                  style={{ paddingLeft: tree ? gitFileIndent(row.depth, -10) : 10 }}
+                  aria-label={`打开 ${repo.name}/${file.path} 差异`}
+                >
+                  {tree && <GitIndentGuides depth={row.depth} offset={10} />}
+                  <FileTypeIcon path={file.path} />
+                  <span
+                    data-git-label=""
+                    className={`font-mono-code text-footnote truncate ${tree ? "" : "shrink-0 max-w-[66%]"} ${
+                      code === "D" ? "line-through opacity-75" : ""
+                    }`}
+                    style={{
+                      color: "var(--text-primary)",
+                      fontWeight: isSelected ? 600 : 500,
+                    }}
+                  >
+                    {name}
+                  </span>
+                  {!tree && dir && (
+                    <span
+                      data-git-dir=""
+                      className="font-mono-code text-micro text-[var(--text-muted)] truncate flex-1 min-w-0"
+                    >
+                      {dir}
+                    </span>
+                  )}
+                </button>
+                <span
+                  data-git-row-tail=""
+                  className="w-[16px] text-center font-mono-code text-caption font-semibold shrink-0"
+                  style={{ color: badge.fg }}
+                  title={`Git 状态：${badge.label}`}
+                >
+                  {badge.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 }
 
 interface FileContextMenuState {
@@ -81,6 +298,15 @@ interface FileContextMenuState {
 
 export function GitChangesSidebar({
   workspacePath,
+  activeRepoPath,
+  gitRepositories = [],
+  gitReposScanning = false,
+  hiddenRepoCount = 0,
+  onSelectRepo,
+  onAddRepo,
+  onHideRepo,
+  onRestoreHiddenRepos,
+  onRescanRepos,
   review,
   onReview,
   filterText,
@@ -89,6 +315,7 @@ export function GitChangesSidebar({
   gitStatus,
   activeDiffPath,
   activeDiffStaged,
+  activeDiffRepoRoot,
   onOpenWorkingDiff,
   onOpenSourceFile,
   onOpenFileHistory,
@@ -96,6 +323,35 @@ export function GitChangesSidebar({
   onAfterGitMutation,
   onNotify,
 }: GitChangesSidebarProps) {
+  const repoPath = activeRepoPath || gitStatus?.repoRoot || workspacePath;
+  const multiRepoMode = gitRepositories.length >= 2;
+  const [showAllRepos, setShowAllRepos] = useState<boolean>(readShowAllRepos);
+  const [activeRepoCardExpanded, setActiveRepoCardExpanded] = useState(true);
+  const [quietReposExpanded, setQuietReposExpanded] = useState(false);
+
+  const toggleShowAllRepos = () => {
+    setShowAllRepos((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(KEY_SHOW_ALL_REPOS, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const repoPartitions = useMemo(
+    () => partitionReposForChangesView(gitRepositories, repoPath),
+    [gitRepositories, repoPath]
+  );
+
+  useEffect(() => {
+    if (multiRepoMode && !repoPartitions.anyChanged) {
+      setQuietReposExpanded(true);
+    }
+  }, [multiRepoMode, repoPartitions.anyChanged]);
+
   const [collapsed, setCollapsed] = useState({ staged: false, working: false });
   const [scrollTop, setScrollTop] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -113,6 +369,13 @@ export function GitChangesSidebar({
   const [generatingAi, setGeneratingAi] = useState(false);
 
   useEffect(() => {
+    setChecked(new Set());
+    setConfirmDiscardPath(null);
+    setCtxMenu(null);
+    setAmendMode(false);
+  }, [repoPath]);
+
+  useEffect(() => {
     if (!ctxMenu) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setCtxMenu(null);
@@ -128,6 +391,7 @@ export function GitChangesSidebar({
 
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const files = useMemo(() => gitStatus?.files ?? [], [gitStatus?.files]);
+  const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
   const q = filterText.trim().toLowerCase();
 
   const { stagedFiles, unstagedFiles, totalStaged, totalUnstaged, conflicts } = review;
@@ -137,8 +401,8 @@ export function GitChangesSidebar({
     if (selection.selected.length !== checked.size) setChecked(new Set(selection.selected));
   }, [selection, checked]);
   const rowHeight = 28;
-  const stagedView = useGitRows(review.stagedRows, activeDiffStaged ? activeDiffPath : null, q);
-  const workingView = useGitRows(review.workingRows, activeDiffStaged ? null : activeDiffPath, q);
+  const stagedView = useGitRows(review.stagedRows, activeDiffStaged ? activeDiffPath : null, q, "changes");
+  const workingView = useGitRows(review.workingRows, activeDiffStaged ? null : activeDiffPath, q, "changes");
   const { tree } = workingView;
   const virtual = stagedView.rows.length + workingView.rows.length > 120;
   // 定位时读取目录展开后的行号，避免后台刷新或用户折叠目录时抢走滚动位置。
@@ -214,9 +478,9 @@ export function GitChangesSidebar({
     setBusyPath(path);
     try {
       if (currentlyStaged) {
-        await riffwaveApi.gitUnstageFile(workspacePath, path);
+        await riffwaveApi.gitUnstageFile(repoPath, path);
       } else {
-        await riffwaveApi.gitStageFile(workspacePath, path);
+        await riffwaveApi.gitStageFile(repoPath, path);
       }
       await onAfterGitMutation([path]);
     } catch (err) {
@@ -231,7 +495,7 @@ export function GitChangesSidebar({
     setBusyPath(path);
     setConfirmDiscardPath(null);
     try {
-      await riffwaveApi.gitDiscardFile(workspacePath, path);
+      await riffwaveApi.gitDiscardFile(repoPath, path);
       await onAfterGitMutation([path]);
       onNotify("warn", "已还原文件改动", path);
     } catch (err) {
@@ -245,7 +509,7 @@ export function GitChangesSidebar({
     if (!guardWorkingFile(path)) return;
     setBusyPath(path);
     try {
-      await riffwaveApi.gitStashPushPaths(workspacePath, [path], `stash ${path}`, true);
+      await riffwaveApi.gitStashPushPaths(repoPath, [path], `stash ${path}`, true);
       await onAfterGitMutation([path]);
       onNotify("success", "已单独贮藏此文件", path);
     } catch (err) {
@@ -257,7 +521,7 @@ export function GitChangesSidebar({
 
   const handleAddIgnore = async (path: string, localExclude: boolean) => {
     try {
-      const msg = await riffwaveApi.gitAddIgnoreRule(workspacePath, path, localExclude);
+      const msg = await riffwaveApi.gitAddIgnoreRule(repoPath, path, localExclude);
       await onAfterGitMutation();
       onNotify("success", msg);
     } catch (err) {
@@ -268,7 +532,7 @@ export function GitChangesSidebar({
   const handleStageAll = async () => {
     setBatchBusy(true);
     try {
-      await riffwaveApi.gitStageAll(workspacePath);
+      await riffwaveApi.gitStageAll(repoPath);
       await onAfterGitMutation();
     } catch (err) {
       onNotify("error", "全部暂存失败", err instanceof Error ? err.message : String(err));
@@ -280,7 +544,7 @@ export function GitChangesSidebar({
   const handleUnstageAll = async () => {
     setBatchBusy(true);
     try {
-      await riffwaveApi.gitUnstageAll(workspacePath);
+      await riffwaveApi.gitUnstageAll(repoPath);
       await onAfterGitMutation();
     } catch (err) {
       onNotify("error", "全部移出失败", err instanceof Error ? err.message : String(err));
@@ -303,7 +567,7 @@ export function GitChangesSidebar({
     if (generatingAi) return;
     setGeneratingAi(true);
     try {
-      const res = await riffwaveApi.gitGenerateCommitMessage(workspacePath);
+      const res = await riffwaveApi.gitGenerateCommitMessage(repoPath);
       if (res) {
         setSubject(res.subject);
         setDescription(res.body);
@@ -331,7 +595,7 @@ export function GitChangesSidebar({
         ? `${subject.trim()}\n\n${description.trim()}`
         : subject.trim();
       // 防止在其他窗口切换分支或增加暂存文件后，提交超出用户刚才看到的范围。
-      const snapshot = await riffwaveApi.gitStatus(workspacePath);
+      const snapshot = await riffwaveApi.gitStatus(repoPath);
       const matchesRepo = (status: GitRepoStatus) =>
         status.branch === gitStatus?.branch && status.repoRoot === gitStatus?.repoRoot;
       const pending = new Set(snapshot?.files.filter((f) => f.unstagedStatus || f.isUntracked).map((f) => f.path));
@@ -342,7 +606,7 @@ export function GitChangesSidebar({
         return;
       }
       if (selection.selected.length) {
-        const updated = await riffwaveApi.gitStageFiles(workspacePath, selection.selected);
+        const updated = await riffwaveApi.gitStageFiles(repoPath, selection.selected);
         stagedSelection = true;
         setChecked(new Set());
         const expected = new Set([...selection.staged, ...selection.selected]);
@@ -352,7 +616,7 @@ export function GitChangesSidebar({
           return;
         }
       }
-      const summary = await riffwaveApi.gitCommit(workspacePath, fullMessage, amendMode);
+      const summary = await riffwaveApi.gitCommit(repoPath, fullMessage, amendMode);
       oid = summary.split(" ")[0];
       setChecked(new Set());
       setSubject("");
@@ -360,7 +624,7 @@ export function GitChangesSidebar({
       setAmendMode(false);
       await onAfterGitMutation();
       if (andPush) {
-        await riffwaveApi.gitRemoteActionV2(workspacePath, { action: "push" });
+        await riffwaveApi.gitRemoteActionV2(repoPath, { action: "push" });
         await onAfterGitMutation();
       }
       onNotify("success", andPush ? "已提交并推送到远端" : amendMode ? "已修订上次提交" : "提交成功", oid.slice(0, 8));
@@ -375,24 +639,71 @@ export function GitChangesSidebar({
   };
 
   if (!gitStatus) {
+    if (gitReposScanning && gitRepositories.length === 0) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-2.5">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
+          <div className="text-body-sm font-medium text-[var(--text-secondary)]">
+            正在扫描 Git 仓库...
+          </div>
+          <div className="text-caption text-[var(--text-muted)]">
+            正在自动识别当前目录及子目录中的全部仓库
+          </div>
+        </div>
+      );
+    }
+
+    if (gitRepositories.length > 0) {
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-2.5">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
+          <div className="text-body-sm font-medium text-[var(--text-secondary)]">
+            正在加载仓库状态...
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-3">
-        <GitBranch className="w-7 h-7 text-[var(--text-muted)]" />
+        <FolderGit2 className="w-7 h-7 text-[var(--text-muted)]" />
         <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-          当前目录还不是 Git 仓库
+          当前目录及子目录未发现 Git 仓库
         </div>
         <div className="text-caption text-[var(--text-muted)] leading-relaxed">
-          初始化后即可查看文件差异、按块还原、一键 AI 生成提交信息与管理历史版本。
+          你可以初始化当前目录、手动添加外部或深层子目录中的 Git 仓库，或重新扫描。
         </div>
-        <button
-          type="button"
-          disabled={initializing}
-          onClick={() => void handleInitRepo()}
-          className="rw-btn rw-btn-primary text-footnote"
-        >
-          <GitBranch className="w-3.5 h-3.5" />
-          <span>{initializing ? "初始化中..." : "初始化 Git 仓库"}</span>
-        </button>
+        <div className="flex flex-col items-stretch gap-1.5 w-full max-w-[200px]">
+          <button
+            type="button"
+            disabled={initializing}
+            onClick={() => void handleInitRepo()}
+            className="rw-btn rw-btn-primary justify-center text-footnote"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>{initializing ? "初始化中..." : "初始化 Git 仓库"}</span>
+          </button>
+          {onAddRepo && (
+            <button
+              type="button"
+              onClick={onAddRepo}
+              className="rw-btn justify-center text-footnote"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              <span>添加已有仓库</span>
+            </button>
+          )}
+          {onRescanRepos && (
+            <button
+              type="button"
+              onClick={onRescanRepos}
+              className="rw-btn rw-btn-ghost justify-center text-footnote"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>重新扫描</span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -419,7 +730,10 @@ export function GitChangesSidebar({
   };
 
   const renderFileRow = (file: FileStatusEntry, isStagedRow: boolean, depth: number) => {
-    const isSelected = activeDiffPath === file.path && activeDiffStaged === isStagedRow;
+    const isDiffRepoActive =
+      !activeDiffRepoRoot ||
+      normalizeRepoKey(activeDiffRepoRoot) === normalizeRepoKey(repoPath);
+    const isSelected = isDiffRepoActive && activeDiffPath === file.path && activeDiffStaged === isStagedRow;
     const code = isStagedRow
       ? file.stagedStatus || "M"
       : file.isUntracked
@@ -434,16 +748,19 @@ export function GitChangesSidebar({
       <div
         key={`${isStagedRow ? "s" : "u"}-${file.path}`}
         data-git-path={file.path}
+        data-git-selected={isSelected ? "true" : undefined}
+        data-git-staged={isStagedRow ? "true" : undefined}
+        data-git-no-expand={confirmingDiscard ? "" : undefined}
         onContextMenu={(e) => openFileContextMenu(e, file, isStagedRow)}
         className="group flex items-center pr-1.5 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]"
         style={{
           height: rowHeight,
-          backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
+          backgroundColor: isSelected ? "var(--bg-selected)" : undefined,
           boxShadow: isSelected ? "inset 0 0 0 1px var(--border-default)" : undefined,
         }}
       >
         {isStagedRow ? (
-          <button type="button" disabled={isBusy} title="取消暂存" aria-label={`移出待提交 ${file.path}`}
+          <button type="button" data-git-action="" disabled={isBusy} title="取消暂存" aria-label={`移出待提交 ${file.path}`}
             className="w-[34px] h-[28px] grid place-items-center shrink-0 text-[var(--status-ok)] cursor-pointer hover:bg-[var(--bg-selected)]"
             onClick={() => void handleToggleStage(file.path, true)}>
             <Minus className="w-3.5 h-3.5" />
@@ -460,7 +777,7 @@ export function GitChangesSidebar({
           type="button"
           data-review-file=""
           aria-current={isSelected}
-          onClick={() => onOpenWorkingDiff(file.path, isStagedRow)}
+          onClick={() => onOpenWorkingDiff(file.path, isStagedRow, repoPath)}
           onKeyDown={(event) => {
             if (event.key === "Escape") return filterRef.current?.focus();
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -470,25 +787,29 @@ export function GitChangesSidebar({
             row?.focus();
             row?.click();
           }}
-          className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden"
+          className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden"
           aria-label={`对比 ${file.path}`}
-          style={{ paddingLeft: tree ? gitIndent(depth) + 4 : 0 }}
+          style={{ paddingLeft: tree ? gitFileIndent(depth, 0) : 2 }}
         >
+          {tree && <GitIndentGuides depth={depth} />}
           <FileTypeIcon path={file.path} />
           {dirtyPaths.has(file.path) && !isStagedRow && (
             <span className="self-center text-[var(--status-warn)]" title="有未保存的编辑">●</span>
           )}
           <span
-            className={`font-mono-code text-footnote truncate ${tree ? "" : "shrink-0 max-w-[66%]"}`}
+            data-git-label=""
+            className={`font-mono-code text-footnote truncate ${tree ? "" : "shrink-0 max-w-[66%]"} ${
+              code === "D" ? "line-through opacity-75" : ""
+            }`}
             style={{
-              color: isSelected ? "var(--text-primary)" : "var(--text-secondary)",
+              color: "var(--text-primary)",
               fontWeight: isSelected ? 600 : 500,
             }}
           >
             {name}
           </span>
           {!tree && dir && (
-            <span className="font-mono-code text-micro text-[var(--text-muted)] truncate flex-1 min-w-0">
+            <span data-git-dir="" className="font-mono-code text-micro text-[var(--text-muted)] truncate flex-1 min-w-0">
               {dir}
             </span>
           )}
@@ -515,11 +836,12 @@ export function GitChangesSidebar({
             </button>
           </div>
         ) : (
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div data-git-row-tail="" className="flex items-center gap-0.5 shrink-0">
             <div className="hidden group-hover:flex items-center gap-0.5">
               {!isStagedRow && (
                 <button
                   type="button"
+                  data-git-action=""
                   disabled={isBusy}
                   onClick={() => setConfirmDiscardPath(file.path)}
                   className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-elevated)] cursor-pointer"
@@ -530,7 +852,8 @@ export function GitChangesSidebar({
               )}
               <button
                 type="button"
-                onClick={() => onOpenSourceFile(file.path)}
+                data-git-action=""
+                onClick={() => onOpenSourceFile(file.path, undefined, repoPath)}
                 className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                 title="打开源文件编辑"
               >
@@ -550,20 +873,63 @@ export function GitChangesSidebar({
     );
   };
 
+  const activeRepo = repoPartitions.activeRepo;
+  const activeRepoLabel = activeRepo?.name || gitStatus.repoRoot.split(/[\\/]/).filter(Boolean).pop() || "repo";
+  const otherChangedRepos = repoPartitions.changedRepos;
+  const quietRepos = repoPartitions.quietRepos;
+
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      <div className="flex items-center gap-2 px-3 h-9 shrink-0 border-b border-[var(--border-subtle)] text-footnote">
-        <GitBranch className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
-        <span className="truncate font-mono-code font-semibold" title={gitStatus.repoRoot}>{gitStatus.branch || "HEAD"}</span>
-        {gitStatus.upstream && (
-          <span className="font-mono-code text-caption text-[var(--text-muted)] shrink-0" title={gitStatus.upstream}>
-            ↑{gitStatus.ahead} ↓{gitStatus.behind}
-          </span>
+      <div className="flex items-center gap-1.5 px-2.5 h-9 shrink-0 border-b border-[var(--border-subtle)] text-footnote">
+        {multiRepoMode && onSelectRepo ? (
+          <>
+            <div className="min-w-0 flex-1 flex items-center gap-1">
+              <GitRepoPicker
+                repos={gitRepositories}
+                activeRepoRoot={repoPath}
+                scanning={gitReposScanning}
+                hiddenCount={hiddenRepoCount}
+                onSelect={onSelectRepo}
+                onAddRepo={onAddRepo}
+                onHideRepo={onHideRepo}
+                onRestoreHidden={onRestoreHiddenRepos}
+                onRescan={onRescanRepos}
+              />
+              <button
+                type="button"
+                onClick={toggleShowAllRepos}
+                title={showAllRepos ? "当前：显示全部仓库变更（点击切换为仅当前仓库）" : "当前：仅显示当前仓库（点击切换为全部仓库）"}
+                className={`rw-btn rw-btn-ghost p-1 shrink-0 ${
+                  showAllRepos ? "text-[var(--accent-primary)] bg-[var(--accent-primary-soft)]" : ""
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <button
+              className="rw-btn shrink-0 text-caption px-2 py-1"
+              disabled={!review.queue.length}
+              onClick={onReview}
+              title="连续滚动审阅当前仓库筛选范围内的差异"
+            >
+              <FileDiff className="w-3 h-3" />{review.queue.length}
+            </button>
+          </>
+        ) : (
+          <>
+            <GitBranch className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
+            <span className="truncate font-mono-code font-semibold" title={gitStatus.repoRoot}>{gitStatus.branch || "HEAD"}</span>
+            {gitStatus.upstream && (
+              <span className="font-mono-code text-caption text-[var(--text-muted)] shrink-0" title={gitStatus.upstream}>
+                ↑{gitStatus.ahead} ↓{gitStatus.behind}
+              </span>
+            )}
+            <button className="rw-btn ml-auto shrink-0 text-caption px-2 py-1" disabled={!review.queue.length}
+              onClick={onReview} title="连续滚动审阅筛选范围内的差异">
+              <FileDiff className="w-3 h-3" />连续审阅 · {review.queue.length}
+            </button>
+          </>
         )}
-        <button className="rw-btn ml-auto shrink-0 text-caption px-2 py-1" disabled={!review.queue.length}
-          onClick={onReview} title="连续滚动审阅筛选范围内的差异">
-          <FileDiff className="w-3 h-3" />连续审阅 · {review.queue.length}
-        </button>
       </div>
       <div
         className="px-2 py-1.5 border-b flex items-center gap-1 shrink-0"
@@ -603,7 +969,7 @@ export function GitChangesSidebar({
           <GitFoldToggle folded={!!(stagedView.folded.size || workingView.folded.size)}
             onChange={(collapse) => { stagedView.foldAll(collapse); workingView.foldAll(collapse); }} />
         )}
-        <GitTreeToggle />
+        <GitTreeToggle scope="changes" />
         <button
           type="button"
           disabled={busy || !!q || !!conflicts || dirtyWorking || totalUnstaged === 0}
@@ -653,17 +1019,224 @@ export function GitChangesSidebar({
       )}
 
       {/* Scrollable File Lists */}
-      <div ref={listRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="flex-1 min-h-0 overflow-y-auto rw-scroll px-1.5 py-[4px]">
-        <GitPathSurface>
-          {files.length === 0 ? (
-            <div className="py-10 px-3 text-center space-y-1.5">
+      <div ref={listRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="flex-1 min-h-0 overflow-y-auto rw-scroll rw-tree-surface px-1.5 py-[4px]">
+        <GitPathSurface
+          renderActions={({ path, isFolder, isStaged, close }) => {
+            if (isFolder) return null;
+            const file = fileByPath.get(path);
+            if (!file) return null;
+            const isBusy = busy || (!isStaged && dirtyPaths.has(file.path));
+            return (
+              <>
+                {!isStaged && (
+                  <button
+                    type="button"
+                    data-git-action=""
+                    disabled={isBusy}
+                    onClick={() => {
+                      close();
+                      setConfirmDiscardPath(file.path);
+                    }}
+                    className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-elevated)] cursor-pointer disabled:opacity-40"
+                    title={file.isUntracked ? "永久删除未跟踪的文件" : "还原此文件的本地修改"}
+                  >
+                    <Undo2 className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-git-action=""
+                  onClick={() => {
+                    close();
+                    onOpenSourceFile(file.path, undefined, repoPath);
+                  }}
+                  className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                  title="打开源文件编辑"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              </>
+            );
+          }}
+        >
+          {multiRepoMode && showAllRepos ? (
+            <>
+              <section
+                className="rounded-[var(--radius-sm)] border overflow-hidden"
+                style={{
+                  borderColor: "color-mix(in srgb, var(--accent-primary) 28%, var(--border-subtle))",
+                  backgroundColor: "color-mix(in srgb, var(--accent-primary) 4%, var(--bg-panel))",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveRepoCardExpanded((v) => !v)}
+                  aria-expanded={activeRepoCardExpanded}
+                  className="flex items-center w-full h-[30px] gap-1.5 px-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]"
+                >
+                  {activeRepoCardExpanded ? (
+                    <ChevronDown className="w-3 h-3 shrink-0 text-[var(--accent-primary)]" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3 shrink-0 text-[var(--accent-primary)]" />
+                  )}
+                  <FolderGit2 className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
+                  <span className="truncate text-caption font-semibold text-[var(--text-primary)]">
+                    {activeRepoLabel}
+                  </span>
+                  <span className="truncate font-mono-code text-micro text-[var(--text-muted)]">
+                    {gitStatus.branch || "HEAD"}
+                  </span>
+                  {gitStatus.upstream && (
+                    <span className="shrink-0 font-mono-code text-micro text-[var(--text-muted)] tabular-nums">
+                      ↑{gitStatus.ahead}↓{gitStatus.behind}
+                    </span>
+                  )}
+                  <span className="ml-auto shrink-0 rounded-full bg-[var(--accent-primary-soft)] px-1.5 text-micro font-semibold leading-[15px] text-[var(--accent-primary)] tabular-nums">
+                    {files.length}
+                  </span>
+                </button>
+                {activeRepoCardExpanded && (
+                  <div className="px-1 pb-1">
+                    {files.length === 0 ? (
+                      <div className="py-4 px-2 text-center text-caption text-[var(--text-muted)]">
+                        当前仓库干净，暂无未提交改动
+                      </div>
+                    ) : (
+                      <>
+                        {q && !review.queue.length && (
+                          <div className="text-center text-caption text-[var(--text-muted)] py-3">
+                            当前仓库无匹配变更
+                          </div>
+                        )}
+                        {(["staged", "working"] as const).map((group) => {
+                          const staged = group === "staged";
+                          const view = staged ? stagedView : workingView;
+                          const rows = view.rows;
+                          const count = staged ? stagedFiles.length : unstagedFiles.length;
+                          const total = staged ? totalStaged : totalUnstaged;
+                          if (!rows.length) return null;
+                          const before = staged || !stagedFiles.length ? 0 : rowHeight * (1 + (collapsed.staged ? 0 : stagedView.rows.length)) + 4;
+                          const start = virtual ? Math.min(rows.length, Math.max(0, Math.floor((scrollTop - before) / rowHeight) - 9)) : 0;
+                          const end = virtual ? Math.min(rows.length, start + Math.ceil(listHeight / rowHeight) + 18) : rows.length;
+                          const Chevron = collapsed[group] ? ChevronRight : ChevronDown;
+                          return (
+                            <div key={group} className="mb-[2px]">
+                              <div className="sticky top-0 z-[1] flex items-center h-[28px] bg-[var(--bg-panel)] rounded-[var(--radius-sm)]">
+                                {!staged && (
+                                  <CommitCheckbox label={q ? "全选匹配项" : "全选"} text={q ? "全选匹配项" : "全选"}
+                                    checked={selection.all} mixed={selection.mixed} disabled={busy || !selection.available.length}
+                                    onChange={(include) => setChecked(prev => toggleSelection(prev, selection.available, include))} />
+                                )}
+                                <button
+                                  type="button"
+                                  className="flex items-center flex-1 h-[28px] gap-1.5 px-1 text-caption font-semibold cursor-pointer hover:bg-[var(--bg-hover)] rounded-[var(--radius-sm)]"
+                                  aria-expanded={!collapsed[group]}
+                                  onClick={() => setCollapsed((prev) => ({ ...prev, [group]: !prev[group] }))}
+                                >
+                                  <Chevron className="w-3 h-3" />
+                                  <span className={staged ? "text-[var(--status-ok)]" : "text-[var(--text-secondary)]"}>{staged ? "已暂存" : "工作区"}</span>
+                                  <span className="font-mono-code text-[var(--text-muted)] ml-auto pr-1">{count}{count !== total && ` / ${total}`}</span>
+                                </button>
+                              </div>
+                              {!collapsed[group] && (
+                                <div style={{ paddingTop: start * rowHeight, paddingBottom: (rows.length - end) * rowHeight }}>
+                                  {rows.slice(start, end).map((row) => row.kind === "file"
+                                    ? renderFileRow(row.file, staged, row.depth)
+                                    : <GitFolderRow key={row.path} row={row} folded={view.folded.has(row.path)}
+                                        toggle={view.toggle}
+                                        leading={staged ? <span className="w-[34px] shrink-0" /> : renderFolderCheckbox(row.path, row.files)} />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </>
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {otherChangedRepos.map((repo) => (
+                <OtherRepoSection
+                  key={repo.repoRoot}
+                  repo={repo}
+                  filterQuery={q}
+                  tree={tree}
+                  rowHeight={rowHeight}
+                  activeDiffPath={activeDiffPath}
+                  activeDiffStaged={activeDiffStaged}
+                  activeDiffRepoRoot={activeDiffRepoRoot}
+                  onSelectRepo={onSelectRepo}
+                  onOpenFile={(filePath, staged, targetRepo) => {
+                    onSelectRepo?.(targetRepo);
+                    onOpenWorkingDiff(filePath, staged, targetRepo);
+                  }}
+                />
+              ))}
+
+              {quietRepos.length > 0 && (
+                <section className="mt-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuietReposExpanded((v) => !v)}
+                    aria-expanded={quietReposExpanded}
+                    className="flex items-center w-full h-[26px] gap-1.5 px-1.5 rounded-[var(--radius-sm)] text-caption text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    {quietReposExpanded ? (
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3 h-3 shrink-0" />
+                    )}
+                    <span>无变更的仓库 ({quietRepos.length})</span>
+                  </button>
+                  {quietReposExpanded && (
+                    <div className="mt-0.5 space-y-0.5 pl-1">
+                      {quietRepos.map((repo) => (
+                        <button
+                          key={repo.repoRoot}
+                          type="button"
+                          onClick={() => onSelectRepo?.(repo.repoRoot)}
+                          className="flex items-center w-full h-[26px] gap-1.5 px-2 rounded-[var(--radius-sm)] text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                          title={`${repo.repoRoot}\n点击切换到此仓库`}
+                        >
+                          <FolderGit2 className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                          <span className="truncate text-caption text-[var(--text-secondary)]">{repo.name}</span>
+                          <span className="ml-auto shrink-0 font-mono-code text-micro text-[var(--text-muted)] truncate max-w-[90px]">
+                            {repo.branch}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+            </>
+          ) : files.length === 0 ? (
+            <div className="py-10 px-3 text-center space-y-2">
               <GitCommitHorizontal className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
               <div className="text-footnote font-medium text-[var(--text-secondary)]">
                 工作区干净，暂无未提交改动
               </div>
-              <div className="text-caption text-[var(--text-muted)]">
-                编辑保存代码后，修改的文件会自动出现在这里；右键任意文件可查看历史、Blame、贮藏或复制路径。
-              </div>
+              {multiRepoMode && !showAllRepos && otherChangedRepos.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="text-caption text-[var(--text-muted)]">
+                    其他 {otherChangedRepos.length} 个仓库有待提交变更
+                  </div>
+                  <button
+                    type="button"
+                    onClick={toggleShowAllRepos}
+                    className="rw-btn text-caption mx-auto"
+                  >
+                    <Layers className="w-3 h-3" />
+                    显示全部仓库
+                  </button>
+                </div>
+              ) : (
+                <div className="text-caption text-[var(--text-muted)]">
+                  编辑保存代码后，修改的文件会自动出现在这里；右键任意文件可查看历史、Blame、贮藏或复制路径。
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -727,6 +1300,14 @@ export function GitChangesSidebar({
         className="p-2.5 border-t space-y-2 shrink-0"
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
       >
+        {multiRepoMode && (
+          <div className="flex items-center gap-1.5 text-micro text-[var(--text-muted)]">
+            <FolderGit2 className="w-3 h-3 shrink-0 text-[var(--accent-primary)]" />
+            <span className="truncate">
+              提交到：<span className="font-medium text-[var(--text-secondary)]">{activeRepoLabel}</span> · <span className="font-mono-code">{gitStatus.branch || "HEAD"}</span>
+            </span>
+          </div>
+        )}
         {hiddenStaged || selection.hidden ? (
           <button type="button" className="text-caption text-[var(--status-warn)] cursor-pointer" onClick={() => setFilterText("")}>
             筛选隐藏了 {hiddenStaged} 个已暂存、{selection.hidden} 个已勾选文件，清除筛选后提交
@@ -837,7 +1418,7 @@ export function GitChangesSidebar({
             onClick={() => {
               const { file, isStaged } = ctxMenu;
               setCtxMenu(null);
-              onOpenWorkingDiff(file.path, isStaged);
+              onOpenWorkingDiff(file.path, isStaged, repoPath);
             }}
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
@@ -850,7 +1431,7 @@ export function GitChangesSidebar({
             onClick={() => {
               const p = ctxMenu.file.path;
               setCtxMenu(null);
-              onOpenSourceFile(p);
+              onOpenSourceFile(p, undefined, repoPath);
             }}
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
@@ -863,12 +1444,31 @@ export function GitChangesSidebar({
             onClick={() => {
               const p = ctxMenu.file.path;
               setCtxMenu(null);
-              onOpenSourceFile(p, { splitRight: true });
+              onOpenSourceFile(p, { splitRight: true }, repoPath);
             }}
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <SplitSquareHorizontal className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span>在右侧分栏打开源文件</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const p = ctxMenu.file.path;
+              setCtxMenu(null);
+              void riffwaveApi.revealInExplorer(repoPath, p).catch((err) => {
+                onNotify(
+                  "error",
+                  "无法打开资源管理器",
+                  err instanceof Error ? err.message : String(err)
+                );
+              });
+            }}
+            className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            <span>在资源管理器中显示</span>
           </button>
 
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
@@ -926,7 +1526,7 @@ export function GitChangesSidebar({
                 onClick={() => {
                   const p = ctxMenu.file.path;
                   setCtxMenu(null);
-                  onOpenFileHistory(p, "history");
+                  onOpenFileHistory(p, "history", repoPath);
                 }}
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
@@ -938,7 +1538,7 @@ export function GitChangesSidebar({
                 onClick={() => {
                   const p = ctxMenu.file.path;
                   setCtxMenu(null);
-                  onOpenFileHistory(p, "blame");
+                  onOpenFileHistory(p, "blame", repoPath);
                 }}
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >

@@ -72,6 +72,7 @@ pub enum DiagnosticSource {
     Http,
     Ops,
     Code,
+    Db,
 }
 
 /// Structured payload representing an actionable error or code context to hand off to an AI agent.
@@ -82,6 +83,7 @@ pub enum DiagnosticContext {
     HttpFailure(HttpFailureContext),
     OpsLogError(OpsLogErrorContext),
     CodeSnippet(CodeSnippetContext),
+    DbQueryError(DbQueryErrorContext),
 }
 
 /// Details of a 3-way Git merge conflict in a single file.
@@ -121,6 +123,17 @@ pub struct CodeSnippetContext {
     pub note: Option<String>,
 }
 
+/// Details of a failed or slow database query / command captured from DB Studio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DbQueryErrorContext {
+    pub connection_name: String,
+    pub engine: String,
+    pub database: Option<String>,
+    pub query: String,
+    pub error_message: String,
+    pub schema_hint: Option<String>,
+}
+
 /// Timestamped, trackable diagnostic record stored in [`DiagnosticHub`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticEntry {
@@ -152,6 +165,7 @@ impl DiagnosticContext {
             Self::HttpFailure(_) => DiagnosticSource::Http,
             Self::OpsLogError(_) => DiagnosticSource::Ops,
             Self::CodeSnippet(_) => DiagnosticSource::Code,
+            Self::DbQueryError(_) => DiagnosticSource::Db,
         }
     }
 
@@ -179,6 +193,19 @@ impl DiagnosticContext {
                 }
             }
             Self::CodeSnippet(_) => DiagnosticSeverity::Info,
+            Self::DbQueryError(ctx) => {
+                let lower = ctx.error_message.to_ascii_lowercase();
+                if lower.contains("connection refused")
+                    || lower.contains("deadlock")
+                    || lower.contains("out of memory")
+                    || lower.contains("oom")
+                    || lower.contains("corrupt")
+                {
+                    DiagnosticSeverity::Critical
+                } else {
+                    DiagnosticSeverity::Error
+                }
+            }
         }
     }
 
@@ -221,6 +248,20 @@ impl DiagnosticContext {
                 (Some(s), None) => format!("代码片段：{}:{}", ctx.file_path, s),
                 _ => format!("代码片段：{}", ctx.file_path),
             },
+            (Self::DbQueryError(ctx), PromptLocale::EnUs) => {
+                if let Some(db) = ctx.database.as_deref().filter(|s| !s.trim().is_empty()) {
+                    format!("DB query error on {} ({}/{})", ctx.connection_name, ctx.engine, db)
+                } else {
+                    format!("DB query error on {} ({})", ctx.connection_name, ctx.engine)
+                }
+            }
+            (Self::DbQueryError(ctx), PromptLocale::ZhCn) => {
+                if let Some(db) = ctx.database.as_deref().filter(|s| !s.trim().is_empty()) {
+                    format!("数据库查询异常：{} ({}/{})", ctx.connection_name, ctx.engine, db)
+                } else {
+                    format!("数据库查询异常：{} ({})", ctx.connection_name, ctx.engine)
+                }
+            }
         }
     }
 
@@ -320,6 +361,48 @@ impl DiagnosticContext {
                     }
                 }
                 out.push_str(&format!("\n\n### 代码内容\n```{lang}\n{}\n```", ctx.snippet));
+                out
+            }
+            (Self::DbQueryError(ctx), PromptLocale::EnUs) => {
+                let fence = match ctx.engine.to_ascii_lowercase().as_str() {
+                    "mongodb" => "json",
+                    "redis" => "bash",
+                    _ => "sql",
+                };
+                let db_part = ctx
+                    .database
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|d| format!(", database `{d}`"))
+                    .unwrap_or_default();
+                let mut out = format!(
+                    "Diagnose and fix the failed database query on connection `{}` (engine `{}`{}).\n\n### Query / Command\n```{fence}\n{}\n```\n\n### Error Message\n```\n{}\n```",
+                    ctx.connection_name, ctx.engine, db_part, ctx.query, ctx.error_message
+                );
+                if let Some(hint) = ctx.schema_hint.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!("\n\n### Schema / EXPLAIN Context\n```\n{hint}\n```"));
+                }
+                out
+            }
+            (Self::DbQueryError(ctx), PromptLocale::ZhCn) => {
+                let fence = match ctx.engine.to_ascii_lowercase().as_str() {
+                    "mongodb" => "json",
+                    "redis" => "bash",
+                    _ => "sql",
+                };
+                let db_part = ctx
+                    .database
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|d| format!("，数据库 `{d}`"))
+                    .unwrap_or_default();
+                let mut out = format!(
+                    "请诊断并修复连接 `{}`（引擎 `{}`{}）上执行失败的查询。\n\n### 查询 / 命令\n```{fence}\n{}\n```\n\n### 错误信息\n```\n{}\n```",
+                    ctx.connection_name, ctx.engine, db_part, ctx.query, ctx.error_message
+                );
+                if let Some(hint) = ctx.schema_hint.as_deref().filter(|s| !s.trim().is_empty()) {
+                    out.push_str(&format!("\n\n### 表结构 / EXPLAIN 参考信息\n```\n{hint}\n```"));
+                }
                 out
             }
         }
@@ -877,5 +960,32 @@ mod tests {
         assert_eq!(clone.unresolved_count(), 0);
         assert_eq!(clone.clear_resolved(), 1);
         assert!(shared.latest().is_none());
+    }
+
+    #[test]
+    fn formats_db_query_error_and_serde_roundtrip() {
+        let ctx = DiagnosticContext::DbQueryError(DbQueryErrorContext {
+            connection_name: "prod-pg".into(),
+            engine: "postgres".into(),
+            database: Some("orders".into()),
+            query: "SELECT missing_col FROM invoices".into(),
+            error_message: "ERROR: deadlock detected".into(),
+            schema_hint: Some("invoices(id, amount, status)".into()),
+        });
+        assert_eq!(ctx.source(), DiagnosticSource::Db);
+        assert_eq!(ctx.default_severity(), DiagnosticSeverity::Critical);
+        let zh = ctx.to_agent_prompt_localized(PromptLocale::ZhCn);
+        assert!(zh.contains("prod-pg"));
+        assert!(zh.contains("orders"));
+        assert!(zh.contains("```sql"));
+        assert!(zh.contains("invoices(id, amount, status)"));
+        let en = ctx.to_agent_prompt_localized(PromptLocale::EnUs);
+        assert!(en.contains("database `orders`"));
+        assert!(en.contains("deadlock detected"));
+        let entry = ctx.into_entry_localized(PromptLocale::ZhCn);
+        let json = serde_json::to_string(&entry).expect("serialize db entry");
+        assert!(json.contains("\"kind\":\"db_query_error\""));
+        let back: DiagnosticEntry = serde_json::from_str(&json).expect("deserialize db entry");
+        assert_eq!(back, entry);
     }
 }

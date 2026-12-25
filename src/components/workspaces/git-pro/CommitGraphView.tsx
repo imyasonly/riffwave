@@ -624,7 +624,7 @@ export function CommitGraphView({
     return changedFiles.filter((f) => f.path.toLowerCase().includes(q));
   }, [changedFiles, fileSearch]);
 
-  const navigableFiles = useGitFileOrder(visibleChangedFiles);
+  const navigableFiles = useGitFileOrder(visibleChangedFiles, "commit");
   const currentFileIdx = navigableFiles.findIndex((f) => f.path === selectedDiffFile);
   const stepSelectedFile = (delta: -1 | 1) => {
     const count = navigableFiles.length;
@@ -1701,7 +1701,7 @@ export function CommitGraphView({
                     )}
                     <span>本次修改的文件 ({changedFiles.length})</span>
                   </button>
-                  {filesDrawerOpen && <GitTreeToggle />}
+                  {filesDrawerOpen && <GitTreeToggle scope="commit" />}
                   {filesDrawerOpen && changedFiles.length > 5 && (
                     <input
                       type="text"
@@ -1724,7 +1724,7 @@ export function CommitGraphView({
                         {fileSearch ? "无匹配文件" : "无变更文件"}
                       </div>
                     ) : (
-                      <GitFileList files={visibleChangedFiles} controls={false} filter={fileSearch} activePath={selectedDiffFile}>
+                      <GitFileList files={visibleChangedFiles} scope="commit" controls={false} filter={fileSearch} activePath={selectedDiffFile}>
                         {(cf, tree) => {
                           const active = selectedDiffFile === cf.path;
                           const badge = statusBadgeStyle(cf.status);
@@ -1733,6 +1733,7 @@ export function CommitGraphView({
                             <button
                               key={cf.path}
                               type="button"
+                              data-git-selected={active ? "true" : undefined}
                               onClick={() => setSelectedDiffFile(cf.path)}
                               onDoubleClick={() => {
                                 setSelectedDiffFile(cf.path);
@@ -1740,7 +1741,7 @@ export function CommitGraphView({
                               }}
                               className="w-full text-left px-2 py-1 rounded-[var(--radius-sm)] border flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]"
                               style={{
-                                backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                                backgroundColor: active ? "var(--bg-selected)" : undefined,
                                 borderColor: active ? "var(--border-default)" : "transparent",
                               }}
                               aria-label={cf.path}
@@ -1754,22 +1755,23 @@ export function CommitGraphView({
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <div
+                                    data-git-label=""
                                     className="font-mono-code text-footnote truncate leading-tight"
                                     style={{
-                                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                                      fontWeight: active ? 600 : 400,
+                                      color: "var(--text-primary)",
+                                      fontWeight: active ? 600 : 500,
                                     }}
                                   >
                                     {name}
                                   </div>
                                   {!tree && dir && (
-                                    <div className="font-mono-code text-micro text-[var(--text-muted)] truncate leading-tight">
+                                    <div data-git-dir="" className="font-mono-code text-micro text-[var(--text-muted)] truncate leading-tight">
                                       {dir}
                                     </div>
                                   )}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
+                              <div data-git-row-tail="" className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
                                 {cf.isBinary ? (
                                   <span className="text-[var(--text-muted)]">BIN</span>
                                 ) : (
@@ -2265,7 +2267,7 @@ export function CommitGraphView({
                 变更文件 ({changedFiles.length})
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
-                <GitFileList files={changedFiles} activePath={selectedDiffFile}>
+                <GitFileList files={changedFiles} scope="commit" activePath={selectedDiffFile}>
                   {(cf, tree) => {
                     const active = selectedDiffFile === cf.path;
                     const badge = statusBadgeStyle(cf.status);
@@ -2274,10 +2276,11 @@ export function CommitGraphView({
                       <button
                         key={cf.path}
                         type="button"
+                        data-git-selected={active ? "true" : undefined}
                         onClick={() => setSelectedDiffFile(cf.path)}
                         className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
                         style={{
-                          backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                          backgroundColor: active ? "var(--bg-selected)" : undefined,
                           borderColor: active ? "var(--border-default)" : "transparent",
                         }}
                       >
@@ -2289,17 +2292,21 @@ export function CommitGraphView({
                             {badge.label}
                           </span>
                           <div className="min-w-0">
-                            <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                            <div
+                              data-git-label=""
+                              className="font-mono-code text-footnote text-[var(--text-primary)] truncate"
+                              style={{ fontWeight: active ? 600 : 500 }}
+                            >
                               {name}
                             </div>
                             {!tree && dir && (
-                              <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                              <div data-git-dir="" className="font-mono-code text-micro text-[var(--text-muted)] truncate">
                                 {dir}
                               </div>
                             )}
                           </div>
                         </div>
-                        <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
+                        <span data-git-row-tail="" className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
                           +{cf.additions}/-{cf.deletions}
                         </span>
                       </button>

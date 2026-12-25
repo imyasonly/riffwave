@@ -53,8 +53,11 @@ export function editableTabPath(tab: PaneTab) {
 // 同一文件的索引与工作区是两个版本，固定或正在编辑的标签不能被后续预览替换。
 export function previewSlot(tabs: PaneTab[], meta: GitDiffTabMeta, dirtyPaths: Set<string>) {
   const exact = tabs.findIndex(({ gitDiff: d }) =>
-    d?.mode === meta.mode && d.filePath === meta.filePath &&
-    d.commitOid === meta.commitOid && Boolean(d.staged) === Boolean(meta.staged)
+    d?.mode === meta.mode &&
+    d.filePath === meta.filePath &&
+    (d.repoRoot ?? "") === (meta.repoRoot ?? "") &&
+    d.commitOid === meta.commitOid &&
+    Boolean(d.staged) === Boolean(meta.staged)
   );
   if (exact >= 0) return exact;
   return tabs.findIndex((tab) =>

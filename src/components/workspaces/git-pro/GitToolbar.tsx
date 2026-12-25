@@ -24,7 +24,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
-import type { GitRepoStatus } from "@/types/riffwave";
+import type { GitRepoStatus, GitRepoSummary } from "@/types/riffwave";
+import { GitRepoPicker } from "./GitRepoPicker";
 import type { GitSubView } from "./types";
 
 interface TabDef {
@@ -44,6 +45,15 @@ export interface RemoteActionOptions {
 
 interface GitToolbarProps {
   gitStatus: GitRepoStatus | null;
+  gitRepositories?: GitRepoSummary[];
+  gitReposScanning?: boolean;
+  activeRepoRoot?: string;
+  hiddenRepoCount?: number;
+  onSelectRepo?: (repoRoot: string) => void;
+  onAddRepo?: () => void;
+  onHideRepo?: (repoRoot: string) => void;
+  onRestoreHiddenRepos?: () => void;
+  onRescanRepos?: () => void;
   checkpointsCount: number;
   worktreesCount: number;
   subView: GitSubView;
@@ -75,6 +85,15 @@ const OP_LABELS: Record<string, string> = {
 
 export function GitToolbar({
   gitStatus,
+  gitRepositories = [],
+  gitReposScanning = false,
+  activeRepoRoot,
+  hiddenRepoCount = 0,
+  onSelectRepo,
+  onAddRepo,
+  onHideRepo,
+  onRestoreHiddenRepos,
+  onRescanRepos,
   checkpointsCount,
   worktreesCount,
   subView,
@@ -335,6 +354,22 @@ export function GitToolbar({
           </button>
 
           <div ref={branchPopoverRef} className="relative">
+            {gitRepositories.length >= 2 && onSelectRepo && (
+              <div className="mr-1 inline-flex align-middle">
+                <GitRepoPicker
+                  repos={gitRepositories}
+                  activeRepoRoot={activeRepoRoot || gitStatus?.repoRoot || ""}
+                  scanning={gitReposScanning}
+                  hiddenCount={hiddenRepoCount}
+                  compact
+                  onSelect={onSelectRepo}
+                  onAddRepo={onAddRepo}
+                  onHideRepo={onHideRepo}
+                  onRestoreHidden={onRestoreHiddenRepos}
+                  onRescan={onRescanRepos}
+                />
+              </div>
+            )}
             <button
               type="button"
               disabled={!hasRepo}

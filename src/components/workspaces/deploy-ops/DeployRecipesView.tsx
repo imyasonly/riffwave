@@ -10,11 +10,12 @@ import {
   Rocket,
   Server,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
   XCircle,
 } from "lucide-react";
-import type { DeployRecipeDto, HostProfileDto } from "@/types/riffwave";
+import type { DeployRecipeDto, DiagnosticContext, HostProfileDto } from "@/types/riffwave";
 
 interface DeployRecipesViewProps {
   isTauri: boolean;
@@ -26,6 +27,7 @@ interface DeployRecipesViewProps {
   onEditRecipe: (recipe: DeployRecipeDto) => void;
   onDeleteRecipe: (recipeId: string) => Promise<void>;
   onRunRecipe: (recipe: DeployRecipeDto) => Promise<void>;
+  onSendFailureToAi: (diagnostic: DiagnosticContext) => void;
   onAddHost: () => void;
 }
 
@@ -39,6 +41,7 @@ export function DeployRecipesView({
   onEditRecipe,
   onDeleteRecipe,
   onRunRecipe,
+  onSendFailureToAi,
   onAddHost,
 }: DeployRecipesViewProps) {
   const [hostScope, setHostScope] = useState<"all" | "selected">("all");
@@ -383,6 +386,31 @@ export function DeployRecipesView({
                     </div>
                   </div>
 
+                  {/* Failure Diagnostic Callout */}
+                  {recipe.failureDiagnostic && (
+                    <div
+                      className="mx-3.5 mt-3.5 rounded-[var(--radius-sm)] border px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+                      style={{ backgroundColor: "var(--status-err-soft)", borderColor: "var(--status-err)" }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-footnote font-semibold text-[var(--status-err)]">
+                          上次发布失败 — 可将失败日志直接移交 AI Studio 诊断修复
+                        </div>
+                        <div className="text-caption text-[var(--text-secondary)] truncate">
+                          {recipe.failureDiagnostic.summary}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onSendFailureToAi(recipe.failureDiagnostic!)}
+                        className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote shrink-0"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        交给 AI 诊断修复
+                      </button>
+                    </div>
+                  )}
+
                   {/* Step-by-Step Pipeline Visualization */}
                   <div className="p-3.5 space-y-2">
                     {recipe.steps.map((step, idx) => {
@@ -446,6 +474,11 @@ export function DeployRecipesView({
                           </div>
 
                           <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
+                            {typeof step.durationMs === "number" && step.durationMs > 0 && (
+                              <span className="font-mono-code tabular-nums text-micro text-[var(--text-muted)]">
+                                {step.durationMs} ms
+                              </span>
+                            )}
                             {status === "success" && (
                               <span
                                 className="rw-badge text-caption"

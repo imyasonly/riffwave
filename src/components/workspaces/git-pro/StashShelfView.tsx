@@ -432,10 +432,11 @@ export function StashShelfView({
                       <button
                         key={f.path}
                         type="button"
+                        data-git-selected={active ? "true" : undefined}
                         onClick={() => setSelectedFilePath(f.path)}
                         className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
                         style={{
-                          backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                          backgroundColor: active ? "var(--bg-selected)" : undefined,
                           borderColor: active ? "var(--border-default)" : "transparent",
                         }}
                         aria-label={f.path}
@@ -447,16 +448,16 @@ export function StashShelfView({
                           {badge.label}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                          <div data-git-label="" className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
                             {name}
                           </div>
                           {!tree && dir && (
-                            <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                            <div data-git-dir="" className="font-mono-code text-micro text-[var(--text-muted)] truncate">
                               {dir}
                             </div>
                           )}
                         </div>
-                        <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
+                        <span data-git-row-tail="" className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
                           +{f.additions}/-{f.deletions}
                         </span>
                       </button>

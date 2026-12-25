@@ -1,9 +1,10 @@
 //! Fast `.gitignore`-aware workspace file tree builder and lazy directory lister.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{Match, WalkBuilder};
@@ -192,133 +193,13 @@ pub fn build_file_tree(workspace_root: &Path, options: &TreeOptions) -> Result<F
         });
     }
 
-    // Fast path when showing all ignored entries (target/, node_modules/, dist/, etc.)
-    // without crawling tens of thousands of build/dependency files on initial load.
-    // Compiles each `.gitignore`/`.ignore` ONCE per directory using an inherited matcher stack.
-    if options.include_ignored && options.lazy_ignored_dirs {
-        let mut total_entries = 0usize;
-        let mut truncated = false;
-        let mut matchers = build_root_matchers(&canon_root);
-        let nodes = walk_tree_dir_lazy_ignored(
-            &canon_root,
-            &canon_root,
-            1,
-            options,
-            &mut matchers,
-            &mut total_entries,
-            &mut truncated,
-        );
-        return Ok(FileTreeResult {
-            root_name,
-            root_path,
-            total_entries,
-            truncated,
-            nodes,
-        });
-    }
-
-    let include_git_dir = options.include_git_dir;
-    let include_hidden = options.include_hidden;
-    let include_ignored = options.include_ignored;
-    let max_depth = options.max_depth;
-    let max_entries = options.max_entries;
-
-    let mut builder = WalkBuilder::new(&canon_root);
-    builder
-        .standard_filters(false)
-        .hidden(!include_hidden)
-        .git_ignore(!include_ignored)
-        .git_exclude(!include_ignored)
-        .ignore(!include_ignored)
-        .parents(false)
-        .require_git(false)
-        .follow_links(false)
-        .max_depth(max_depth)
-        .sort_by_file_name(|a, b| {
-            let a_lower = a.to_string_lossy().to_ascii_lowercase();
-            let b_lower = b.to_string_lossy().to_ascii_lowercase();
-            a_lower.cmp(&b_lower).then_with(|| a.cmp(b))
-        })
-        .filter_entry(move |entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let name = entry.file_name().to_string_lossy();
-            include_git_dir || name != ".git"
-        });
-
-    let mut ignore_cache: HashMap<PathBuf, IgnoreChain> = HashMap::new();
-    let mut children_by_parent: HashMap<PathBuf, Vec<FlatNode>> = HashMap::new();
+    // Fair level-by-level BFS crawler ensures ALL root folders and root files
+    // (like README.md / DESIGN.md / riffwave_blueprint.md) are always loaded
+    // even when an early subfolder (e.g. other/intellij-community) exceeds max_entries.
+    // Un-crawled subdirectories keep `has_children: true` so expanding them lazy-loads.
     let mut total_entries = 0usize;
     let mut truncated = false;
-
-    for result in builder.build() {
-        let entry = match result {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-
-        if entry.depth() == 0 {
-            continue;
-        }
-
-        if let Some(limit) = max_entries {
-            if total_entries >= limit {
-                truncated = true;
-                break;
-            }
-        }
-
-        let path = entry.path().to_path_buf();
-        let parent = match path.parent() {
-            Some(p) => p.to_path_buf(),
-            None => continue,
-        };
-
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_hidden = name.starts_with('.');
-        let file_type = entry.file_type();
-        let is_dir = file_type.map(|ft| ft.is_dir()).unwrap_or(false);
-        let size_bytes = if is_dir {
-            0
-        } else {
-            entry.metadata().map(|m| m.len()).unwrap_or(0)
-        };
-
-        let is_ignored = if include_ignored {
-            let chain = ignore_cache
-                .entry(parent.clone())
-                .or_insert_with(|| IgnoreChain::for_directory(&canon_root, &parent));
-            chain.is_ignored(&path, is_dir)
-        } else {
-            false
-        };
-
-        let rel_path = to_relative_slash_path(&canon_root, &path);
-        let language = if is_dir {
-            None
-        } else {
-            Some(detect_language(&path))
-        };
-
-        let at_depth_limit = max_depth.is_some_and(|d| entry.depth() >= d);
-
-        children_by_parent.entry(parent).or_default().push(FlatNode {
-            abs_path: path,
-            name,
-            rel_path,
-            is_dir,
-            size_bytes,
-            language,
-            is_ignored,
-            is_hidden,
-            at_depth_limit,
-        });
-        total_entries += 1;
-    }
-
-    let nodes = assemble_nodes(&canon_root, &mut children_by_parent, options);
-
+    let nodes = walk_tree_bfs(&canon_root, options, &mut total_entries, &mut truncated);
     Ok(FileTreeResult {
         root_name,
         root_path,
@@ -455,140 +336,150 @@ fn is_ignored_by_stack(matchers: &[Gitignore], path: &Path, is_dir: bool) -> boo
     false
 }
 
-fn walk_tree_dir_lazy_ignored(
+fn walk_tree_bfs(
     canon_root: &Path,
-    dir: &Path,
-    depth: usize,
     options: &TreeOptions,
-    matchers: &mut Vec<Gitignore>,
     total_entries: &mut usize,
     truncated: &mut bool,
 ) -> Vec<FileTreeNode> {
-    let Ok(read_dir) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
+    let skip_ignored = !options.include_ignored;
+    let lazy_ignored = options.include_ignored && options.lazy_ignored_dirs;
 
-    // Compile `.gitignore`/`.ignore` for this directory ONCE and pop when returning.
-    let pushed_dir_matcher = if let Some(gi) = compile_dir_ignore(dir) {
-        matchers.push(gi);
-        true
-    } else {
-        false
-    };
+    let mut children_by_parent: HashMap<PathBuf, Vec<FlatNode>> = HashMap::new();
+    let mut crawled_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut queue: VecDeque<(PathBuf, usize, Arc<Vec<Gitignore>>)> = VecDeque::new();
 
-    let mut raw: Vec<(PathBuf, String, bool, u64, bool, bool)> = Vec::new();
-    for item in read_dir.flatten() {
-        let name = item.file_name().to_string_lossy().into_owned();
-        if name == ".git" && !options.include_git_dir {
-            continue;
-        }
-        let is_hidden = name.starts_with('.');
-        if is_hidden && !options.include_hidden {
-            continue;
-        }
-        // Use DirEntry::file_type() directly — zero extra kernel syscall on Windows!
-        let Ok(ft) = item.file_type() else {
-            continue;
-        };
-        let is_dir = ft.is_dir();
-        let entry_path = item.path();
-        let size_bytes = if is_dir {
-            0
-        } else {
-            item.metadata().map(|m| m.len()).unwrap_or(0)
-        };
-        let is_ignored = is_ignored_by_stack(matchers, &entry_path, is_dir);
-        raw.push((entry_path, name, is_dir, size_bytes, is_ignored, is_hidden));
-    }
+    queue.push_back((
+        canon_root.to_path_buf(),
+        1,
+        Arc::new(build_root_matchers(canon_root)),
+    ));
 
-    raw.sort_by(|a, b| compare_entries(a.2, &a.1, b.2, &b.1));
-
-    let at_depth_limit = options.max_depth.is_some_and(|d| depth >= d);
-    let mut nodes = Vec::with_capacity(raw.len());
-
-    for (entry_path, name, is_dir, size_bytes, is_ignored, is_hidden) in raw {
-        if let Some(limit) = options.max_entries {
-            if *total_entries >= limit {
-                *truncated = true;
-                break;
+    while let Some((dir, depth, parent_matchers)) = queue.pop_front() {
+        // Respect entry budget for subdirectories (depth > 1), never truncate workspace root.
+        if depth > 1 {
+            if let Some(limit) = options.max_entries {
+                if *total_entries >= limit {
+                    *truncated = true;
+                    break;
+                }
             }
         }
-        *total_entries += 1;
 
-        let rel_path = to_relative_slash_path(canon_root, &entry_path);
-        let language = if is_dir {
-            None
+        let Ok(read_dir) = fs::read_dir(&dir) else {
+            continue;
+        };
+        crawled_dirs.insert(dir.clone());
+
+        let matchers = if let Some(gi) = compile_dir_ignore(&dir) {
+            let mut next = (*parent_matchers).clone();
+            next.push(gi);
+            Arc::new(next)
         } else {
-            Some(detect_language(&entry_path))
+            Arc::clone(&parent_matchers)
         };
 
-        let (children, has_children) = if !is_dir {
-            (Vec::new(), false)
-        } else if is_ignored || at_depth_limit {
-            // Surface ignored dirs (e.g. target/, node_modules/) immediately without eager crawl.
-            (Vec::new(), dir_has_any_entry(&entry_path, options))
-        } else {
-            let sub = walk_tree_dir_lazy_ignored(
-                canon_root,
-                &entry_path,
-                depth + 1,
-                options,
-                matchers,
-                total_entries,
-                truncated,
-            );
-            let has = !sub.is_empty();
-            (sub, has)
-        };
+        let mut raw: Vec<(PathBuf, String, bool, u64, bool, bool)> = Vec::new();
+        for item in read_dir.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            if name == ".git" && !options.include_git_dir {
+                continue;
+            }
+            let is_hidden = name.starts_with('.');
+            if is_hidden && !options.include_hidden {
+                continue;
+            }
+            let Ok(ft) = item.file_type() else {
+                continue;
+            };
+            let is_dir = ft.is_dir();
+            let entry_path = item.path();
+            let is_ignored = is_ignored_by_stack(&matchers, &entry_path, is_dir);
+            if skip_ignored && is_ignored {
+                continue;
+            }
+            let size_bytes = if is_dir {
+                0
+            } else {
+                item.metadata().map(|m| m.len()).unwrap_or(0)
+            };
+            raw.push((entry_path, name, is_dir, size_bytes, is_ignored, is_hidden));
+        }
 
-        nodes.push(FileTreeNode {
-            name,
-            path: rel_path,
-            is_dir,
-            size_bytes,
-            language,
-            is_ignored,
-            is_hidden,
-            has_children,
-            children,
-        });
+        raw.sort_by(|a, b| compare_entries(a.2, &a.1, b.2, &b.1));
+
+        let at_depth_limit = options.max_depth.is_some_and(|d| depth >= d);
+        let mut flat_children = Vec::with_capacity(raw.len());
+
+        for (entry_path, name, is_dir, size_bytes, is_ignored, is_hidden) in raw {
+            if depth > 1 {
+                if let Some(limit) = options.max_entries {
+                    if *total_entries >= limit {
+                        *truncated = true;
+                        break;
+                    }
+                }
+            }
+            *total_entries += 1;
+
+            let rel_path = to_relative_slash_path(canon_root, &entry_path);
+            let language = if is_dir {
+                None
+            } else {
+                Some(detect_language(&entry_path))
+            };
+            let defer_dir = is_dir && (at_depth_limit || (lazy_ignored && is_ignored));
+
+            if is_dir && !defer_dir {
+                queue.push_back((entry_path.clone(), depth + 1, Arc::clone(&matchers)));
+            }
+
+            flat_children.push(FlatNode {
+                abs_path: entry_path,
+                name,
+                rel_path,
+                is_dir,
+                size_bytes,
+                language,
+                is_ignored,
+                is_hidden,
+                at_depth_limit: defer_dir,
+            });
+        }
+
+        children_by_parent.insert(dir, flat_children);
     }
 
-    if pushed_dir_matcher {
-        matchers.pop();
-    }
-
-    nodes
+    assemble_bfs_nodes(canon_root, &mut children_by_parent, &crawled_dirs, options)
 }
 
-fn assemble_nodes(
+fn assemble_bfs_nodes(
     parent_abs: &Path,
     children_by_parent: &mut HashMap<PathBuf, Vec<FlatNode>>,
+    crawled_dirs: &HashSet<PathBuf>,
     options: &TreeOptions,
 ) -> Vec<FileTreeNode> {
-    let mut flat = match children_by_parent.remove(parent_abs) {
+    let flat = match children_by_parent.remove(parent_abs) {
         Some(list) => list,
         None => return Vec::new(),
     };
 
-    flat.sort_by(|a, b| compare_entries(a.is_dir, &a.name, b.is_dir, &b.name));
-
     flat.into_iter()
         .map(|node| {
-            let children = if node.is_dir && !node.at_depth_limit {
-                assemble_nodes(&node.abs_path, children_by_parent, options)
+            let (children, has_children) = if !node.is_dir {
+                (Vec::new(), false)
+            } else if !node.at_depth_limit && crawled_dirs.contains(&node.abs_path) {
+                let sub = assemble_bfs_nodes(
+                    &node.abs_path,
+                    children_by_parent,
+                    crawled_dirs,
+                    options,
+                );
+                let has = !sub.is_empty();
+                (sub, has)
             } else {
-                Vec::new()
-            };
-
-            let has_children = if !node.is_dir {
-                false
-            } else if !children.is_empty() {
-                true
-            } else if node.at_depth_limit {
-                dir_has_any_entry(&node.abs_path, options)
-            } else {
-                false
+                // Either ignored (lazy), at depth limit, or budget-truncated before BFS reached it.
+                (Vec::new(), dir_has_any_entry(&node.abs_path, options))
             };
 
             FileTreeNode {
@@ -797,6 +688,45 @@ mod tests {
         assert!(drop.is_ignored);
         let tmp = sub.children.iter().find(|n| n.name == "cache.tmp").expect("cache.tmp");
         assert!(tmp.is_ignored);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bfs_preserves_all_root_files_when_giant_subdir_exceeds_max_entries() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("riffwave-tree-bfs-{nanos}"));
+        let nested = root.join("aaa_huge").join("sub");
+        fs::create_dir_all(&nested).unwrap();
+        for i in 0..40 {
+            fs::write(nested.join(format!("file_{i:02}.rs")), "fn main() {}").unwrap();
+        }
+        fs::write(root.join("DESIGN.md"), "design").unwrap();
+        fs::write(root.join("zzz_blueprint.md"), "blueprint").unwrap();
+
+        let tree = build_file_tree(
+            &root,
+            &TreeOptions {
+                include_ignored: true,
+                lazy_ignored_dirs: true,
+                max_entries: Some(15),
+                ..TreeOptions::default()
+            },
+        )
+        .expect("bfs tree");
+
+        assert!(tree.truncated);
+        let root_names: Vec<&str> = tree.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(root_names.contains(&"aaa_huge"));
+        assert!(root_names.contains(&"DESIGN.md"));
+        assert!(root_names.contains(&"zzz_blueprint.md"));
+
+        let huge = tree.nodes.iter().find(|n| n.name == "aaa_huge").unwrap();
+        let sub = huge.children.iter().find(|n| n.name == "sub").unwrap();
+        assert!(sub.has_children);
 
         let _ = fs::remove_dir_all(&root);
     }
