@@ -4,11 +4,13 @@ use std::path::Path;
 use std::time::Instant;
 
 use core_code::{
-    build_file_tree, compute_text_diff, compute_text_diff_with_options, detect_language,
-    list_directory, read_file_text, read_line_window, search_workspace, to_side_by_side_hunks,
-    write_file_atomic, CodeError, DiffGranularity, DiffLineKind, DiffOptions, FileEntry,
-    FileTreeNode, FileTreeResult, LineIndex, LineIndexCache, LineWindow, SearchOptions,
-    SearchResult, TextDiffResult, TreeOptions,
+    build_file_tree, compute_text_diff, compute_text_diff_with_options, create_dir, create_file,
+    delete_path, detect_language, extract_file_symbols, find_symbol_definitions,
+    find_symbol_usages, format_code, git_file_head, list_directory, list_workspace_files,
+    read_file_text, read_line_window, rename_path, replace_in_workspace, search_workspace,
+    to_side_by_side_hunks, write_file_atomic, CodeError, DiffGranularity, DiffLineKind,
+    DiffOptions, FileEntry, FileTreeNode, FileTreeResult, LineIndex, LineIndexCache, LineWindow,
+    ReplaceOptions, SearchOptions, SearchResult, SymbolKind, TextDiffResult, TreeOptions,
 };
 use tempfile::TempDir;
 
@@ -829,6 +831,7 @@ fn greet(name: &str) -> String {
             context_lines: 3,
             granularity: DiffGranularity::Char,
             ignore_line_endings: true,
+            ignore_whitespace: false,
         },
     );
     assert_eq!(char_diff.hunks.len(), 1);
@@ -877,6 +880,7 @@ fn greet(name: &str) -> String {
             context_lines: 2,
             granularity: DiffGranularity::Char,
             ignore_line_endings: true,
+            ignore_whitespace: false,
         },
     );
     assert_eq!(multi.hunks.len(), 2);
@@ -977,4 +981,639 @@ fn language_detection_and_ipc_serde_roundtrip() {
     let search_back: SearchResult =
         serde_json::from_str(&serde_json::to_string(&search).unwrap()).unwrap();
     assert_eq!(search, search_back);
+}
+
+#[test]
+fn fs_ops_crud_and_safety_guards() {
+    let outer = TempDir::new().expect("outer tempdir");
+    let root = outer.path().join("ws");
+    fs::create_dir_all(&root).expect("mkdir ws");
+
+    // 1. Create file (auto-creates parents) & reject duplicate
+    let created = create_file(&root, Path::new("src/hello.rs"), "fn hi() {}\n").expect("create");
+    assert_eq!(created.path, "src/hello.rs");
+    assert!(!created.is_dir);
+    assert!(matches!(
+        create_file(&root, Path::new("src/hello.rs"), "overwrite"),
+        Err(CodeError::AlreadyExists { .. })
+    ));
+
+    // 2. Create dir & reject duplicate
+    let dir = create_dir(&root, Path::new("src/nested/sub")).expect("mkdir");
+    assert_eq!(dir.path, "src/nested/sub");
+    assert!(dir.is_dir);
+    assert!(matches!(
+        create_dir(&root, Path::new("src/nested/sub")),
+        Err(CodeError::AlreadyExists { .. })
+    ));
+
+    // 3. Rename file and dir; block moving dir into its own descendant
+    let renamed = rename_path(&root, Path::new("src/hello.rs"), Path::new("src/nested/greet.rs"))
+        .expect("rename file");
+    assert_eq!(renamed.old_path, "src/hello.rs");
+    assert_eq!(renamed.new_path, "src/nested/greet.rs");
+    assert!(!renamed.is_dir);
+    assert!(matches!(
+        rename_path(&root, Path::new("src/nested"), Path::new("src/nested/sub/self")),
+        Err(CodeError::InvalidPath { .. })
+    ));
+
+    // 4. Reject escaping workspace root & deleting root itself
+    assert!(matches!(
+        create_file(&root, Path::new("../escape.txt"), "bad"),
+        Err(CodeError::PathOutsideWorkspace { .. })
+    ));
+    assert!(matches!(
+        delete_path(&root, Path::new("")),
+        Err(CodeError::CannotDeleteRoot { .. })
+    ));
+    assert!(matches!(
+        delete_path(&root, Path::new(".")),
+        Err(CodeError::CannotDeleteRoot { .. })
+    ));
+    assert!(matches!(
+        delete_path(&root, Path::new("..")),
+        Err(CodeError::PathOutsideWorkspace { .. })
+    ));
+
+    // 5. Delete file & directory cleanly
+    let del_file = delete_path(&root, Path::new("src/nested/greet.rs")).expect("delete file");
+    assert_eq!(del_file.path, "src/nested/greet.rs");
+    assert!(!del_file.is_dir);
+    let del_dir = delete_path(&root, Path::new("src")).expect("delete dir");
+    assert_eq!(del_dir.path, "src");
+    assert!(del_dir.is_dir);
+    assert!(!root.join("src").exists());
+}
+
+#[test]
+fn list_workspace_files_respects_gitignore_sorting_and_cap() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_raw(root, ".gitignore", b"target/\n*.tmp\n");
+    write_raw(root, "target/debug/app.exe", b"bin");
+    write_raw(root, "scratch.tmp", b"ignored");
+    write_raw(root, ".git/HEAD", b"ref: refs/heads/main\n");
+    write_raw(root, "z.rs", b"fn z() {}");
+    write_raw(root, "a/b.ts", b"export const b = 1;");
+    write_raw(root, ".env", b"A=1");
+
+    let files = list_workspace_files(root, None, false).expect("list flat files");
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths, vec![".env", ".gitignore", "a/b.ts", "z.rs"]);
+    assert_eq!(files[2].name, "b.ts");
+    assert_eq!(files[2].language, "typescript");
+
+    let capped = list_workspace_files(root, Some(2), false).expect("capped list");
+    assert_eq!(capped.len(), 2);
+
+    let with_ignored = list_workspace_files(root, None, true).expect("list with ignored");
+    assert!(with_ignored.iter().any(|f| f.path == "scratch.tmp"));
+    assert!(!with_ignored.iter().any(|f| f.path.starts_with(".git/")));
+}
+
+#[test]
+fn replace_in_workspace_supports_dry_run_regex_literal_crlf_and_skips() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_raw(root, ".gitignore", b"ignored/\n");
+    write_raw(root, "a.rs", b"let old_val = 1;\r\nlet keep = old_val + 2;\r\n");
+    write_raw(root, "b.txt", b"old_val stays in dry run\n");
+    write_raw(root, "ignored/c.rs", b"old_val ignored\n");
+    write_raw(root, "bad_utf8.txt", b"old_val \xff\xfe bad\n");
+
+    // 1. Dry run previews without mutating disk
+    let dry = replace_in_workspace(
+        root,
+        &ReplaceOptions {
+            search: SearchOptions {
+                query: "old_val".to_string(),
+                whole_word: true,
+                case_sensitive: true,
+                ..SearchOptions::default()
+            },
+            replacement: "new_$val".to_string(),
+            dry_run: true,
+            target_files: None,
+        },
+    )
+    .expect("dry run");
+    assert!(dry.dry_run);
+    assert_eq!(dry.files_changed, 2);
+    assert_eq!(dry.replacements, 3);
+    assert_eq!(dry.changed_paths, vec!["a.rs", "b.txt"]);
+    assert!(dry.skipped_files.iter().any(|s| s.path == "bad_utf8.txt"));
+    assert!(fs::read_to_string(root.join("a.rs")).unwrap().contains("old_val"));
+
+    // 2. Real literal replace preserves CRLF and treats `$` literally
+    let applied = replace_in_workspace(
+        root,
+        &ReplaceOptions {
+            search: SearchOptions {
+                query: "old_val".to_string(),
+                whole_word: true,
+                case_sensitive: true,
+                ..SearchOptions::default()
+            },
+            replacement: "new_$val".to_string(),
+            dry_run: false,
+            target_files: Some(vec!["a.rs".to_string()]),
+        },
+    )
+    .expect("apply literal");
+    assert_eq!(applied.files_changed, 1);
+    assert_eq!(applied.replacements, 2);
+    assert_eq!(
+        fs::read_to_string(root.join("a.rs")).unwrap(),
+        "let new_$val = 1;\r\nlet keep = new_$val + 2;\r\n"
+    );
+    assert!(fs::read_to_string(root.join("b.txt")).unwrap().contains("old_val"));
+
+    // 3. Regex replace expands capture groups
+    let rx = replace_in_workspace(
+        root,
+        &ReplaceOptions {
+            search: SearchOptions {
+                query: r"(\w+) stays".to_string(),
+                is_regex: true,
+                ..SearchOptions::default()
+            },
+            replacement: "$1 moved".to_string(),
+            dry_run: false,
+            target_files: Some(vec!["b.txt".to_string()]),
+        },
+    )
+    .expect("apply regex");
+    assert_eq!(rx.replacements, 1);
+    assert_eq!(
+        fs::read_to_string(root.join("b.txt")).unwrap(),
+        "old_val moved in dry run\n"
+    );
+}
+
+#[test]
+fn symbols_extract_definitions_and_usages() {
+    let rs = "\
+pub const MAX_ITEMS: usize = 10;
+pub struct Engine {
+    count: usize,
+}
+impl Engine {
+    pub fn run(&self) -> usize {
+        self.count
+    }
+}
+pub fn helper_fn() -> Engine {
+    Engine { count: MAX_ITEMS }
+}
+";
+    let rs_syms = extract_file_symbols(rs, "rust");
+    let names: Vec<(&str, SymbolKind)> = rs_syms
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind))
+        .collect();
+    assert!(names.contains(&("MAX_ITEMS", SymbolKind::Constant)));
+    assert!(names.contains(&("Engine", SymbolKind::Struct)));
+    assert!(names.contains(&("run", SymbolKind::Method)));
+    assert!(names.contains(&("helper_fn", SymbolKind::Function)));
+
+    let ts = "\
+export interface Config { host: string; }
+export const DEFAULT_PORT = 3000;
+export class Client {
+    async connect() {
+        return true;
+    }
+}
+export const formatHost = (h: string) => h.trim();
+";
+    let ts_syms = extract_file_symbols(ts, "typescript");
+    assert!(ts_syms.iter().any(|s| s.name == "Config" && s.kind == SymbolKind::Interface));
+    assert!(ts_syms.iter().any(|s| s.name == "Client" && s.kind == SymbolKind::Class));
+    assert!(ts_syms.iter().any(|s| s.name == "connect" && s.kind == SymbolKind::Method));
+    assert!(ts_syms.iter().any(|s| s.name == "formatHost" && s.kind == SymbolKind::Function));
+
+    let py = "class Worker:\n    def execute(self):\n        pass\n\ndef top():\n    pass\n";
+    let py_syms = extract_file_symbols(py, "python");
+    assert!(py_syms.iter().any(|s| s.name == "Worker" && s.kind == SymbolKind::Class));
+    assert!(py_syms.iter().any(|s| s.name == "execute" && s.kind == SymbolKind::Method));
+    assert!(py_syms.iter().any(|s| s.name == "top" && s.kind == SymbolKind::Function));
+
+    let go = "type Server struct{}\nfunc (s *Server) Start() {}\nfunc NewServer() *Server { return nil }\n";
+    let go_syms = extract_file_symbols(go, "go");
+    assert!(go_syms.iter().any(|s| s.name == "Server" && s.kind == SymbolKind::Struct));
+    assert!(go_syms.iter().any(|s| s.name == "Start" && s.kind == SymbolKind::Method));
+    assert!(go_syms.iter().any(|s| s.name == "NewServer" && s.kind == SymbolKind::Function));
+
+    let json = "{\n  \"name\": \"riffwave\",\n  \"scripts\": {}\n}\n";
+    let json_syms = extract_file_symbols(json, "json");
+    assert!(json_syms.iter().any(|s| s.name == "name"));
+    assert!(json_syms.iter().any(|s| s.name == "scripts"));
+
+    let toml = "edition = \"2021\"\n[package]\nname = \"demo\"\n";
+    let toml_syms = extract_file_symbols(toml, "toml");
+    assert!(toml_syms.iter().any(|s| s.name == "package" && s.kind == SymbolKind::Section));
+
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+    write_raw(root, "src/lib.rs", rs.as_bytes());
+    write_raw(root, "src/main.rs", b"fn main() { let _ = helper_fn(); }\n");
+
+    let defs = find_symbol_definitions(root, "helper_fn", Some(Path::new("src/main.rs")))
+        .expect("find defs");
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0].path, "src/lib.rs");
+    assert_eq!(defs[0].kind, Some(SymbolKind::Function));
+
+    let usages = find_symbol_usages(root, "helper_fn", None).expect("find usages");
+    assert_eq!(usages.len(), 2);
+}
+
+#[test]
+fn format_builtin_json_and_ignore_whitespace_diff() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    let formatted = format_code(root, Path::new("data.json"), "{\"a\":1,\"b\":[2,3]}\n", "json")
+        .expect("format json");
+    assert_eq!(formatted.formatter, "builtin-json");
+    assert!(formatted.changed);
+    assert_eq!(formatted.formatted, "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}\n");
+
+    let bad = format_code(root, Path::new("bad.json"), "{not json", "json");
+    assert!(matches!(bad, Err(CodeError::FormatterFailed { .. })));
+
+    let unsupported = format_code(root, Path::new("notes.unknown"), "hi", "unknownlang");
+    assert!(matches!(
+        unsupported,
+        Err(CodeError::FormatterUnavailable { .. })
+    ));
+
+    // Ignore whitespace diff
+    let ws_diff = compute_text_diff_with_options(
+        "fn  main() {\n    let x = 1;\n}\n",
+        "fn main() {\n  let x = 1;\n}\n",
+        &DiffOptions {
+            ignore_whitespace: true,
+            ..DiffOptions::default()
+        },
+    );
+    assert!(ws_diff.is_identical);
+    assert_eq!(ws_diff.added_lines, 0);
+    assert_eq!(ws_diff.removed_lines, 0);
+
+    let real_diff = compute_text_diff_with_options(
+        "fn main() {\n    let x = 1;\n}\n",
+        "fn main() {\n  let x = 2;\n}\n",
+        &DiffOptions {
+            ignore_whitespace: true,
+            ..DiffOptions::default()
+        },
+    );
+    assert!(!real_diff.is_identical);
+    assert_eq!(real_diff.removed_lines, 1);
+    assert_eq!(real_diff.added_lines, 1);
+}
+
+#[test]
+fn git_file_head_returns_committed_content_and_honest_errors() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+    write_raw(root, "file.txt", b"v1 committed\n");
+
+    // Non-git dir fails honestly
+    assert!(matches!(
+        git_file_head(root, Path::new("file.txt")),
+        Err(CodeError::GitError { .. })
+    ));
+
+    // Path traversal blocked
+    assert!(matches!(
+        git_file_head(root, Path::new("../secret.txt")),
+        Err(CodeError::PathOutsideWorkspace { .. })
+    ));
+
+    // Initialize repo and commit
+    let run_git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .expect("run git")
+    };
+    let init = run_git(&["init"]);
+    if !init.status.success() {
+        return; // skip if git unavailable in environment
+    }
+    let _ = run_git(&["config", "user.email", "test@riffwave.local"]);
+    let _ = run_git(&["config", "user.name", "RiffWave Test"]);
+    let _ = run_git(&["add", "file.txt"]);
+    let commit = run_git(&["commit", "-m", "initial"]);
+    assert!(commit.status.success());
+
+    // Modify working tree and verify HEAD still returns v1
+    write_raw(root, "file.txt", b"v2 modified\n");
+    let head = git_file_head(root, Path::new("file.txt")).expect("git show head");
+    assert_eq!(head, "v1 committed\n");
+
+    // Untracked file fails honestly
+    write_raw(root, "untracked.txt", b"hello\n");
+    assert!(matches!(
+        git_file_head(root, Path::new("untracked.txt")),
+        Err(CodeError::GitError { .. })
+    ));
+}
+
+#[test]
+fn builtin_formatters_sql_xml_toml_css_and_jsonl() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path();
+
+    // 1. SQL formatter (DDL + SELECT/JOIN/WHERE/comments/strings)
+    let raw_sql = "create table users(id bigint primary key not null,email varchar(255) unique not null,bio text default 'select from where');select u.id,u.email,o.total from users u left join orders o on u.id=o.user_id where u.active=true and o.total>=100 order by o.total desc limit 10;";
+    let sql_res = format_code(root, Path::new("schema.sql"), raw_sql, "sql").expect("sql format");
+    assert_eq!(sql_res.formatter, "builtin-sql");
+    assert!(sql_res.changed);
+    assert!(sql_res.formatted.contains("CREATE TABLE users ("));
+    assert!(sql_res.formatted.contains("SELECT u.id,"));
+    assert!(sql_res.formatted.contains("\nFROM users u"));
+    assert!(sql_res.formatted.contains("\nLEFT JOIN orders o"));
+    assert!(sql_res.formatted.contains("'select from where'"), "string literal must be preserved");
+    assert!(sql_res.formatted.contains("\nWHERE u.active = TRUE"));
+
+    // 2. XML formatter
+    let raw_xml = "<?xml version=\"1.0\"?><root><item id=\"1\">hello</item><empty/></root>";
+    let xml_res = format_code(root, Path::new("a.xml"), raw_xml, "xml").expect("xml format");
+    assert_eq!(xml_res.formatter, "builtin-xml");
+    assert!(xml_res.formatted.contains("  <item id=\"1\">hello</item>"));
+    assert!(xml_res.formatted.contains("  <empty/>"));
+
+    // 3. TOML formatter (valid + invalid error)
+    let raw_toml = "[package]\nname=\"demo\"\nversion  =  \"0.1.0\"\n# keep comment\n";
+    let toml_res = format_code(root, Path::new("Cargo.toml"), raw_toml, "toml").expect("toml format");
+    assert!(toml_res.formatted.contains("name = \"demo\""));
+    assert!(toml_res.formatted.contains("# keep comment"));
+    let bad_toml = format_code(root, Path::new("bad.toml"), "[broken\nfoo =", "toml");
+    assert!(bad_toml.is_err());
+
+    // 4. CSS formatter
+    let raw_css = ".btn{color:#fff;padding:4px 8px;}";
+    let css_res = format_code(root, Path::new("a.css"), raw_css, "css").expect("css format");
+    assert!(css_res.formatted.contains(".btn {"));
+    assert!(css_res.formatted.contains("  color:#fff;") || css_res.formatted.contains("color: #fff;"));
+
+    // 5. JSONL formatter
+    let raw_jsonl = "{ \"a\" : 1 }\n\n{ \"b\" : 2 }\n";
+    let jsonl_res = format_code(root, Path::new("a.jsonl"), raw_jsonl, "jsonl").expect("jsonl format");
+    assert_eq!(jsonl_res.formatter, "builtin-jsonl");
+    assert_eq!(jsonl_res.formatted, "{\"a\":1}\n{\"b\":2}\n");
+}
+
+#[test]
+fn inspect_document_sql_schema_toml_jsonc_csv_and_markup() {
+    use core_code::{inspect_document, InspectionPayload};
+
+    // 1. SQL DDL schema + FK + statements
+    let sql = r#"
+CREATE TABLE users (
+  id BIGINT PRIMARY KEY NOT NULL,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  role VARCHAR(32) DEFAULT 'member'
+);
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY NOT NULL,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  amount DECIMAL(10, 2) NOT NULL
+);
+CREATE VIEW active_orders AS SELECT * FROM orders;
+CREATE INDEX idx_orders_user ON orders(user_id);
+CREATE TRIGGER trg_orders AFTER INSERT ON orders BEGIN SELECT 1; END;
+WITH recent AS (SELECT id FROM orders) SELECT * FROM recent;
+"#;
+    let ins = inspect_document(sql, "sql");
+    assert!(ins.valid, "unexpected sql diagnostics: {:?}", ins.diagnostics);
+    match ins.payload {
+        InspectionPayload::Sql {
+            statements,
+            tables,
+            views,
+            indexes,
+            triggers,
+            ctes,
+            ..
+        } => {
+            assert_eq!(tables.len(), 2);
+            assert_eq!(tables[0].name, "users");
+            assert_eq!(tables[0].columns.len(), 3);
+            assert!(tables[0].columns[0].primary_key);
+            assert!(tables[0].columns[1].unique);
+            assert_eq!(tables[1].columns[1].references.as_ref().unwrap().table, "users");
+            assert_eq!(views.len(), 1);
+            assert_eq!(indexes.len(), 1);
+            assert_eq!(triggers.len(), 1);
+            assert_eq!(ctes.len(), 1);
+            assert!(statements.ddl >= 5);
+        }
+        other => panic!("expected sql payload, got {other:?}"),
+    }
+
+    // SQL unclosed string diagnostic
+    let bad_sql = inspect_document("SELECT 'oops", "sql");
+    assert!(!bad_sql.valid);
+    assert!(!bad_sql.diagnostics.is_empty());
+
+    // 2. JSONC comments + trailing comma
+    let jsonc = "{\n  // comment\n  \"a\": 1,\n  \"b\": [1, 2,],\n}\n";
+    let jc = inspect_document(jsonc, "jsonc");
+    assert!(jc.valid);
+
+    // 3. TOML valid + invalid line diagnostic
+    let tv = inspect_document("[server]\nport = 8080\n", "toml");
+    assert!(tv.valid);
+    let tb = inspect_document("a = 1\nb = [unclosed\n", "toml");
+    assert!(!tb.valid);
+    assert_eq!(tb.diagnostics[0].line, 2);
+
+    // 4. CSV RFC-4180 + column type inference
+    let csv = "id,name,active,created\n1,\"Alice, Jr.\",true,2026-01-02\n2,Bob,false,2026-02-03\n";
+    let ci = inspect_document(csv, "csv");
+    assert!(ci.valid);
+    match ci.payload {
+        InspectionPayload::Table {
+            headers,
+            column_types,
+            total_rows,
+            rows,
+            ..
+        } => {
+            assert_eq!(headers, vec!["id", "name", "active", "created"]);
+            assert_eq!(column_types, vec!["number", "string", "boolean", "date"]);
+            assert_eq!(total_rows, 2);
+            assert_eq!(rows[0][1], "Alice, Jr.");
+        }
+        other => panic!("expected table payload, got {other:?}"),
+    }
+
+    // 5. XML mismatch detection
+    let xml_bad = inspect_document("<root>\n  <a><b></a>\n</root>", "xml");
+    assert!(!xml_bad.valid);
+    assert!(!xml_bad.diagnostics.is_empty());
+
+    // 6. SQL symbol extraction
+    let syms = extract_file_symbols(sql, "sql");
+    assert!(syms.iter().any(|s| s.kind == SymbolKind::Table && s.name == "users"));
+    assert!(syms.iter().any(|s| s.kind == SymbolKind::View && s.name == "active_orders"));
+    assert!(syms.iter().any(|s| s.kind == SymbolKind::Index && s.name == "idx_orders_user"));
+    assert!(syms.iter().any(|s| s.kind == SymbolKind::Trigger && s.name == "trg_orders"));
+}
+
+fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for (name, data) in entries {
+        let lfh_offset = out.len() as u32;
+        let nb = name.as_bytes();
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(nb);
+        out.extend_from_slice(data);
+        // Central directory header
+        cd.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&lfh_offset.to_le_bytes());
+        cd.extend_from_slice(nb);
+    }
+    let cd_offset = out.len() as u32;
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn inspect_binary_png_zip_xlsx_docx_and_hex_window() {
+    use core_code::{inspect_binary_file, read_hex_window, BinaryInspection};
+
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path();
+
+    // 1. PNG header dimension sniff
+    let mut png = Vec::new();
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    png.extend_from_slice(&13u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&640u32.to_be_bytes());
+    png.extend_from_slice(&480u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0]);
+    write_raw(root, "pic.png", &png);
+
+    match inspect_binary_file(root, Path::new("pic.png")).expect("inspect png") {
+        BinaryInspection::Image {
+            mime,
+            width,
+            height,
+            ..
+        } => {
+            assert_eq!(mime, "image/png");
+            assert_eq!(width, Some(640));
+            assert_eq!(height, Some(480));
+        }
+        other => panic!("expected image, got {other:?}"),
+    }
+
+    // 2. Windowed Hex reader
+    let hw = read_hex_window(root, Path::new("pic.png"), 0, Some(16)).expect("hex window");
+    assert_eq!(hw.bytes.len(), 16);
+    assert_eq!(&hw.bytes[..8], b"\x89PNG\r\n\x1a\n");
+
+    // 3. Synthetic XLSX
+    let xlsx = build_stored_zip(&[
+        (
+            "xl/workbook.xml",
+            br#"<workbook><sheets><sheet name="Users" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/sharedStrings.xml",
+            br#"<sst><si><t>Name</t></si><si><t>Score</t></si><si><t>Alice</t></si></sst>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            br#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row><c r="A2" t="s"><v>2</v></c><c r="B2"><v>99</v></c></row></sheetData></worksheet>"#,
+        ),
+    ]);
+    write_raw(root, "data.xlsx", &xlsx);
+    match inspect_binary_file(root, Path::new("data.xlsx")).expect("inspect xlsx") {
+        BinaryInspection::Xlsx { sheets, .. } => {
+            assert_eq!(sheets.len(), 1);
+            assert_eq!(sheets[0].name, "Users");
+            assert_eq!(sheets[0].headers, vec!["Name", "Score"]);
+            assert_eq!(sheets[0].rows[0], vec!["Alice", "99"]);
+        }
+        other => panic!("expected xlsx, got {other:?}"),
+    }
+
+    // 4. Synthetic DOCX
+    let docx = build_stored_zip(&[(
+        "word/document.xml",
+        br#"<w:document><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Hello Doc</w:t></w:r></w:p><w:p><w:r><w:t>Body text</w:t></w:r></w:p></w:body></w:document>"#,
+    )]);
+    write_raw(root, "note.docx", &docx);
+    match inspect_binary_file(root, Path::new("note.docx")).expect("inspect docx") {
+        BinaryInspection::Docx { blocks, .. } => {
+            assert_eq!(blocks.len(), 2);
+            assert_eq!(blocks[0].block_type, "heading");
+            assert_eq!(blocks[0].level, Some(1));
+            assert_eq!(blocks[0].text.as_deref(), Some("Hello Doc"));
+            assert_eq!(blocks[1].text.as_deref(), Some("Body text"));
+        }
+        other => panic!("expected docx, got {other:?}"),
+    }
+
+    // 5. Generic ZIP archive listing
+    let zip = build_stored_zip(&[("src/main.rs", b"fn main() {}")]);
+    write_raw(root, "bundle.zip", &zip);
+    match inspect_binary_file(root, Path::new("bundle.zip")).expect("inspect zip") {
+        BinaryInspection::Archive { total_entries, entries, .. } => {
+            assert_eq!(total_entries, 1);
+            assert_eq!(entries[0].name, "src/main.rs");
+        }
+        other => panic!("expected archive, got {other:?}"),
+    }
 }

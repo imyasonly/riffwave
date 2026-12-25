@@ -6,6 +6,7 @@ import type {
   AcpAgentStatusDto,
   AgentTodoItem,
   AiChatTurnInput,
+  ApplyAppIconResult,
   BackgroundJobDto,
   BinaryInspectionDto,
   BlameLine,
@@ -334,6 +335,31 @@ export const riffwaveApi = {
 
   async takePendingLaunchTargets(): Promise<IncomingOpenTarget[]> {
     return callBackend("app_take_pending_launch_targets", {}, () => []);
+  },
+
+  async applyAppIcon(iconId: string): Promise<ApplyAppIconResult | null> {
+    return callBackend("app_set_icon", { iconId }, () => null);
+  },
+
+  async setTrayLanguage(language: string): Promise<void> {
+    return callBackend("app_set_tray_language", { language }, () => undefined);
+  },
+
+  async setStartupSplash(enabled: boolean): Promise<void> {
+    return callBackend("app_set_startup_splash", { enabled }, () => undefined);
+  },
+
+  async notifySplashReady(): Promise<void> {
+    return callBackend("app_splash_ready", {}, () => undefined);
+  },
+
+  async finishSplash(payload: {
+    localCenterX: number;
+    localCenterY: number;
+    size: number;
+    skipHandoff?: boolean;
+  }): Promise<void> {
+    return callBackend("app_finish_splash", payload, () => undefined);
   },
 
   async openWorkspaceWindow(workspacePath: string, initialFile?: string): Promise<string> {
@@ -1424,6 +1450,14 @@ export const riffwaveApi = {
     return callBackend("code_file_symbols", { content, language }, () => []);
   },
 
+  async workspaceSymbols(workspacePath: string, query: string, requestId: string) {
+    return invoke<[string, SymbolItem][]>("code_workspace_symbols", { workspacePath, query, requestId });
+  },
+
+  async cancelSymbols(requestId: string) {
+    await invoke("code_cancel_symbols", { requestId });
+  },
+
   async findSymbolDefinitions(
     workspacePath: string,
     symbol: string,
@@ -1685,6 +1719,12 @@ export const riffwaveApi = {
     return callBackend("terminal_kill", { id }, () => undefined);
   },
 
+  async gitStageFiles(workspacePath: string, filePaths: string[]): Promise<GitRepoStatus> {
+    return callBackend("git_stage_files", { workspacePath, filePaths }, () => {
+      throw new Error("批量暂存需要桌面端 Git 支持");
+    });
+  },
+
   async gitStageFile(workspacePath: string, filePath: string): Promise<GitRepoStatus> {
     return callBackend("git_stage_file", { workspacePath, filePath }, () => {
       throw new Error("浏览器预览模式无法暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
@@ -1754,8 +1794,8 @@ export const riffwaveApi = {
     }));
   },
 
-  async gitResolveConflict(workspacePath: string, filePath: string, resolvedContent: string): Promise<GitRepoStatus> {
-    return callBackend("git_resolve_conflict", { workspacePath, filePath, resolvedContent }, () => {
+  async gitResolveConflict(workspacePath: string, filePath: string, resolvedContent: string, expectedText: string): Promise<GitRepoStatus> {
+    return callBackend("git_resolve_conflict", { workspacePath, filePath, resolvedContent, expectedText }, () => {
       throw new Error("浏览器预览模式无法写入并解决本地合并冲突，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
     });
   },
@@ -1798,6 +1838,23 @@ export const riffwaveApi = {
     }
     return callBackend("git_create_checkpoint", { workspacePath, label }, () => {
       throw new Error("浏览器预览模式无法写入本地 Git Refs，请在 Tauri 桌面端中创建真实 Shadow Checkpoint。");
+    });
+  },
+
+  async gitReviewCheckpoint(workspacePath: string, refName: string) {
+    return invoke<{ version: string; files: GitFileDiff[]; reversible: string[] }>(
+      "git_review_checkpoint", { workspacePath, refName }
+    );
+  },
+
+  async gitUndoCheckpointReview(
+    workspacePath: string, refName: string, version: string,
+    target: { filePath: string; hunkIndex: number } | "all"
+  ) {
+    return invoke<string>("git_undo_checkpoint_review", {
+      workspacePath, refName, version, restoreAll: target === "all",
+      filePath: target === "all" ? null : target.filePath,
+      hunkIndex: target === "all" ? null : target.hunkIndex,
     });
   },
 

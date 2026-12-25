@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod bridge;
 pub mod code;
 pub mod git;
@@ -5,5 +6,6 @@ pub mod harness;
 pub mod http;
 pub mod ops;
 pub mod shell_assoc;
+pub mod splash;
 pub mod terminal;
 pub mod window;

@@ -889,6 +889,7 @@ fn tool_list_dir(args: &Value, summary: String, ctx: &ToolExecContext<'_>) -> To
             include_ignored,
             include_hidden: false,
             include_git_dir: false,
+            lazy_ignored_dirs: false,
             max_entries: Some(600),
         },
     ) {

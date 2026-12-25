@@ -1,6 +1,9 @@
+import { PathCopyActions } from "./GitPathSurface";
+import { GitFileList, GitTreeToggle, useGitFileOrder } from "./GitFileList";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SegmentedControl, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { MonacoDiffViewHandle } from "../code-diff/MonacoDiffView";
@@ -15,7 +18,6 @@ import {
   ArrowUp,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CloudUpload,
@@ -23,13 +25,10 @@ import {
   EyeOff,
   FileCode2,
   FileDiff,
-  Folder,
   FolderKanban,
-  FolderTree,
   GitCommitHorizontal,
   GitMerge,
   History,
-  List,
   ListTree,
   Maximize2,
   Minus,
@@ -52,7 +51,7 @@ import type {
   GitFileDiff,
   GitRepoStatus,
 } from "@/types/riffwave";
-import { DiffViewerCanvas, type DiffBlockNavInfo, type DiffViewerHandle } from "./DiffViewerCanvas";
+import { type DiffBlockNavInfo } from "./DiffViewerCanvas";
 import {
   splitFilePath,
   statusBadgeStyle,
@@ -103,25 +102,6 @@ interface WorkingChangesViewProps {
   isVisible?: boolean;
 }
 
-interface DirGroup {
-  dir: string;
-  files: FileStatusEntry[];
-}
-
-function groupFilesByDirectory(files: FileStatusEntry[]): DirGroup[] {
-  const map = new Map<string, FileStatusEntry[]>();
-  for (const f of files) {
-    const { dir } = splitFilePath(f.path);
-    const key = dir || "(根目录)";
-    const list = map.get(key) ?? [];
-    list.push(f);
-    map.set(key, list);
-  }
-  return Array.from(map.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([dir, list]) => ({ dir, files: list }));
-}
-
 export function WorkingChangesView({
   workspacePath,
   gitStatus,
@@ -130,7 +110,7 @@ export function WorkingChangesView({
   selectedStaged,
   onSelectFile,
   fileDiff,
-  loadingDiff,
+  loadingDiff: _loadingDiff,
   diffOptions,
   onDiffOptionsChange,
   draftPrefill,
@@ -146,8 +126,8 @@ export function WorkingChangesView({
   onExportWorkingPatch,
   onStageHunk,
   onStageLines,
-  onDiscardHunk,
-  onDiscardBlock,
+  onDiscardHunk: _onDiscardHunk,
+  onDiscardBlock: _onDiscardBlock,
   onCommit,
   onCommitChangelist,
   onCreateChangelist,
@@ -160,10 +140,10 @@ export function WorkingChangesView({
   isVisible = true,
 }: WorkingChangesViewProps) {
   const { preferences, notify } = useWorkbench();
+  const { tr } = useI18n();
   const [paneWidth, setPaneWidth] = useState(312);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
-  const diffViewerRef = useRef<DiffViewerHandle>(null);
   const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
@@ -171,7 +151,6 @@ export function WorkingChangesView({
     activeLine: null,
   });
 
-  const [diffEngine, setDiffEngine] = useState<"edit" | "hunks">("edit");
   const [origContent, setOrigContent] = useState("");
   const [savedDiskContent, setSavedDiskContent] = useState("");
   const [draftContent, setDraftContent] = useState("");
@@ -194,8 +173,6 @@ export function WorkingChangesView({
   const handleSelectFileSafeRef = useRef<(path: string, staged: boolean) => void>(onSelectFile);
 
   const [listMode, setListMode] = useState<"staging" | "changelists">("staging");
-  const [treeView, setTreeView] = useState(false);
-  const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
   const [diffMode, setDiffMode] = useState<DiffViewMode>("split");
   const [softWrap, setSoftWrap] = useState(true);
   const [fullscreenDiffOpen, setFullscreenDiffOpen] = useState(false);
@@ -470,8 +447,8 @@ export function WorkingChangesView({
           setFileCtxMenu({
             file,
             isStaged: isStagedRow,
-            x: Math.min(e.clientX, window.innerWidth - 220),
-            y: Math.min(e.clientY, window.innerHeight - 240),
+            x: Math.min(e.clientX, Math.max(6, window.innerWidth - 222)),
+            y: Math.min(e.clientY, Math.max(6, window.innerHeight - 356)),
           });
         }}
         className="group rounded-[var(--radius-sm)] border transition-colors"
@@ -488,7 +465,7 @@ export function WorkingChangesView({
               handleSelectFileSafeRef.current(file.path, isStagedRow);
             }}
             className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
-            title={`${file.path}（右键更多操作：贮藏单文件 / 添加至 .gitignore / 历史 / Blame）`}
+            aria-label={file.path}
           >
             <span
               className="w-[18px] h-[18px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
@@ -586,62 +563,25 @@ export function WorkingChangesView({
     );
   };
 
-  const renderFileCollection = (files: FileStatusEntry[], isStagedRow: boolean) => {
-    if (!treeView) {
-      return <div className="space-y-0.5">{files.map((f) => renderFileRow(f, isStagedRow))}</div>;
-    }
-    const groups = groupFilesByDirectory(files);
-    return (
-      <div className="space-y-1">
-        {groups.map((grp) => {
-          const key = `${isStagedRow ? "s" : "u"}:${grp.dir}`;
-          const collapsed = Boolean(collapsedDirs[key]);
-          return (
-            <div key={key} className="space-y-0.5">
-              <div className="group flex items-center justify-between gap-1 px-1.5 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)]">
-                <button
-                  type="button"
-                  onClick={() => setCollapsedDirs((prev) => ({ ...prev, [key]: !prev[key] }))}
-                  className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-caption font-mono-code text-[var(--text-secondary)] cursor-pointer"
-                >
-                  {collapsed ? (
-                    <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                  )}
-                  <Folder className="w-3 h-3 text-[var(--accent-cyan)] shrink-0" />
-                  <span className="truncate">{grp.dir}</span>
-                  <span className="text-micro text-[var(--text-muted)] shrink-0 tabular-nums">
-                    ({grp.files.length})
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleFolderStageToggle(grp.files, isStagedRow)}
-                  className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 cursor-pointer"
-                  title={isStagedRow ? "取消暂存整个目录" : "暂存整个目录"}
-                >
-                  {isStagedRow ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3 text-[var(--status-ok)]" />}
-                </button>
-              </div>
-              {!collapsed && (
-                <div className="pl-3 space-y-0.5">
-                  {grp.files.map((f) => renderFileRow(f, isStagedRow, false, true))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
+  const renderFileCollection = (files: FileStatusEntry[], isStagedRow: boolean) => (
+    <GitFileList files={files} controls={false} filter={filterQuery}
+      activePath={selectedStaged === isStagedRow ? selectedFile : null}
+      folderAction={(items) => (
+        <button type="button" onClick={() => void handleFolderStageToggle(items, isStagedRow)}
+          className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+          title={isStagedRow ? "取消暂存目录中可见的文件" : "暂存目录中可见的文件"}>
+          {isStagedRow ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3 text-[var(--status-ok)]" />}
+        </button>
+      )}>
+      {(file, tree) => renderFileRow(file, isStagedRow, false, tree)}
+    </GitFileList>
+  );
 
   const activeFilePathParts = fileDiff ? splitFilePath(fileDiff.path) : null;
 
   const repoRoot = gitStatus.repoRoot || workspacePath;
   const targetKey = `${repoRoot}::${selectedFile}::${selectedStaged ? "staged" : "working"}`;
   const canEdit =
-    diffEngine === "edit" &&
     !selectedStaged &&
     Boolean(selectedFile) &&
     !fileDiff?.isBinary &&
@@ -770,6 +710,55 @@ export function WorkingChangesView({
     };
   }, [fileDiff?.additions, fileDiff?.deletions, fileDiff?.isBinary, repoRoot, selectedFile, selectedStaged, targetKey]);
 
+  // Real-time external disk sync (Code tabs, AI agent, external editors)
+  useEffect(() => {
+    if (!isVisible || selectedStaged || !selectedFile || !repoRoot || fileDiff?.isBinary) return;
+    let cancelled = false;
+    let checking = false;
+
+    const syncFromDisk = async () => {
+      if (checking || cancelled || draftStateRef.current.saving) return;
+      if (draftStateRef.current.content !== draftStateRef.current.saved) return;
+      checking = true;
+      try {
+        const [origRes, diskRes] = await Promise.allSettled([
+          riffwaveApi.gitShowFile(repoRoot, "", selectedFile),
+          riffwaveApi.readFullFileText(repoRoot, selectedFile),
+        ]);
+        if (cancelled) return;
+        const nextOrig = origRes.status === "fulfilled" && origRes.value !== null ? origRes.value : "";
+        if (diskRes.status === "fulfilled") {
+          const nextDisk = diskRes.value.content ?? "";
+          if (nextOrig !== origContent) setOrigContent(nextOrig);
+          if (nextDisk !== draftStateRef.current.saved) {
+            setSavedDiskContent(nextDisk);
+            setDraftContent(nextDisk);
+            setFileDeletedOnDisk(false);
+          }
+        }
+      } finally {
+        checking = false;
+      }
+    };
+
+    const onFocus = () => void syncFromDisk();
+    const onVis = () => {
+      if (!document.hidden) void syncFromDisk();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) void syncFromDisk();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+      window.clearInterval(interval);
+    };
+  }, [fileDiff?.isBinary, isVisible, origContent, repoRoot, selectedFile, selectedStaged]);
+
   // Winc auto-save: afterDelay
   useEffect(() => {
     if (!isDirty || preferences.autoSave !== "afterDelay") return;
@@ -816,21 +805,44 @@ export function WorkingChangesView({
   );
   handleSelectFileSafeRef.current = handleSelectFileSafe;
 
-  const handleSwitchDiffEngine = useCallback(
-    async (next: "edit" | "hunks") => {
-      if (next === "hunks" && isDirty) {
-        await handleSaveDraft({ silent: true });
-      }
-      setDiffEngine(next);
-    },
-    [handleSaveDraft, isDirty]
+  const unifiedHunkActions = useMemo(
+    () =>
+      fileDiff && !fileDiff.isBinary && fileDiff.hunks.length > 0
+        ? {
+            hunks: fileDiff.hunks,
+            staged: selectedStaged,
+            onStageHunk: (hunkIdx: number) => onStageHunk(fileDiff.path, hunkIdx, selectedStaged),
+            onStageSelectedLines: (hunkIdx: number, lineIndices: number[]) =>
+              onStageLines(fileDiff.path, hunkIdx, lineIndices, selectedStaged),
+          }
+        : undefined,
+    [fileDiff, onStageHunk, onStageLines, selectedStaged]
   );
 
-  const activeScopeList = selectedStaged ? stagedFiles : unstagedFiles;
+  // Keyboard shortcuts: Alt+Up / Alt+Down or F7 / Shift+F7
+  useEffect(() => {
+    if (!isVisible || fullscreenDiffOpen || diffBlockNav.total === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+      if ((e.altKey && e.key === "ArrowDown") || (e.key === "F7" && !e.shiftKey)) {
+        e.preventDefault();
+        monacoDiffRef.current?.jumpNext();
+      } else if ((e.altKey && e.key === "ArrowUp") || (e.key === "F7" && e.shiftKey)) {
+        e.preventDefault();
+        monacoDiffRef.current?.jumpPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [diffBlockNav.total, fullscreenDiffOpen, isVisible]);
+
+  const activeScopeList = useGitFileOrder(selectedStaged ? visibleStaged : visibleUnstaged);
   const activeScopeIdx = activeScopeList.findIndex((f) => f.path === selectedFile);
   const stepScopeFile = (delta: -1 | 1) => {
     if (activeScopeList.length === 0) return;
-    const next = (activeScopeIdx + delta + activeScopeList.length) % activeScopeList.length;
+    const start = activeScopeIdx < 0 && delta < 0 ? 0 : activeScopeIdx;
+    const next = (start + delta + activeScopeList.length) % activeScopeList.length;
     handleSelectFileSafe(activeScopeList[next].path, selectedStaged);
   };
 
@@ -885,19 +897,8 @@ export function WorkingChangesView({
               </button>
             </div>
 
-            {listMode === "staging" ? (
-              <button
-                type="button"
-                onClick={() => setTreeView((v) => !v)}
-                className="rw-btn p-1"
-                style={
-                  treeView ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" } : undefined
-                }
-                title={treeView ? "切换为扁平列表" : "按目录树分组展示"}
-              >
-                {treeView ? <List className="w-3.5 h-3.5" /> : <FolderTree className="w-3.5 h-3.5" />}
-              </button>
-            ) : (
+            <GitTreeToggle />
+            {listMode === "changelists" && (
               <button
                 type="button"
                 onClick={() => setAddingCl((v) => !v)}
@@ -985,7 +986,8 @@ export function WorkingChangesView({
                   </button>
                 </div>
                 <div className="space-y-1">
-                  {conflictedFiles.map((cf) => (
+                  <GitFileList files={conflictedFiles} controls={false}>
+                  {(cf, tree) => (
                     <div
                       key={cf.path}
                       className="rounded-[var(--radius-xs)] px-1.5 py-1 flex items-center justify-between gap-1 hover:bg-[var(--bg-hover)]"
@@ -994,9 +996,9 @@ export function WorkingChangesView({
                         type="button"
                         onClick={() => onOpenConflicts(cf.path)}
                         className="flex-1 min-w-0 text-left font-mono-code text-caption text-[var(--text-primary)] truncate cursor-pointer"
-                        title={cf.path}
+                        aria-label={cf.path}
                       >
-                        {cf.path}
+                        {tree ? splitFilePath(cf.path).name : cf.path}
                       </button>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -1019,7 +1021,8 @@ export function WorkingChangesView({
                         </button>
                       </div>
                     </div>
-                  ))}
+                  )}
+                  </GitFileList>
                 </div>
               </div>
             )}
@@ -1165,9 +1168,9 @@ export function WorkingChangesView({
                         <div className="px-2 py-1 text-caption text-[var(--text-muted)]">暂无文件</div>
                       ) : (
                         <div className="space-y-0.5">
-                          {entries.map((f) =>
-                            renderFileRow(f, Boolean(f.stagedStatus && !f.unstagedStatus), true)
-                          )}
+                          <GitFileList files={entries} activePath={selectedFile} controls={false}>
+                            {(f, tree) => renderFileRow(f, Boolean(f.stagedStatus && !f.unstagedStatus), true, tree)}
+                          </GitFileList>
                         </div>
                       )}
                     </section>
@@ -1371,7 +1374,7 @@ export function WorkingChangesView({
                   <span className="text-[var(--status-err)]">-{fileDiff.deletions}</span>
                 </div>
 
-                {diffEngine === "edit" && !fileDiff.isBinary && (
+                {!fileDiff.isBinary && (
                   selectedStaged ? (
                     <span
                       className="rw-badge text-micro shrink-0"
@@ -1426,32 +1429,18 @@ export function WorkingChangesView({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <SegmentedControl<"edit" | "hunks">
-                  ariaLabel="Diff 视图模式"
-                  value={diffEngine}
-                  onChange={(v) => void handleSwitchDiffEngine(v)}
-                  options={[
-                    { id: "edit", label: "编辑 Diff" },
-                    { id: "hunks", label: "块级暂存" },
-                  ]}
-                />
-
                 {/* Winc / Rebased ↑ ↓ Jump to Previous / Next Diff Change Block */}
                 {diffBlockNav.total > 0 && (
                   <div
                     className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
                     style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-elevated)" }}
-                    title="跳转上一处/下一处差异 (Alt+↑ / Alt+↓ 或 F7)"
+                    title={tr("跳转上一处/下一处差异 (Alt+↑ / Alt+↓ 或 F7)", "Previous/Next diff (Alt+↑ / Alt+↓ or F7)")}
                   >
                     <button
                       type="button"
-                      onClick={() =>
-                        diffEngine === "edit"
-                          ? monacoDiffRef.current?.jumpPrev()
-                          : diffViewerRef.current?.jumpPrev()
-                      }
+                      onClick={() => monacoDiffRef.current?.jumpPrev()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                      title="跳到上一处不同 (Alt+↑ / Shift+F7)"
+                      title={tr("跳到上一处不同 (Alt+↑ / Shift+F7)", "Previous diff (Alt+↑ / Shift+F7)")}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -1463,13 +1452,9 @@ export function WorkingChangesView({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        diffEngine === "edit"
-                          ? monacoDiffRef.current?.jumpNext()
-                          : diffViewerRef.current?.jumpNext()
-                      }
+                      onClick={() => monacoDiffRef.current?.jumpNext()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                      title="跳到下一处不同 (Alt+↓ / F7)"
+                      title={tr("跳到下一处不同 (Alt+↓ / F7)", "Next diff (Alt+↓ / F7)")}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -1626,7 +1611,7 @@ export function WorkingChangesView({
               </div>
             </div>
 
-            {diffEngine === "edit" && !fileDiff.isBinary ? (
+            {!fileDiff.isBinary ? (
               <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
                 {loadingTexts && loadedTargetKeyRef.current !== targetKey ? (
                   <div className="flex-1 p-5 space-y-2.5">
@@ -1656,6 +1641,9 @@ export function WorkingChangesView({
                       ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
                       contextLines={diffOptions.contextLines}
                       readOnly={!canEdit}
+                      leftTitle={selectedStaged ? tr("HEAD（上次提交）", "HEAD (Last commit)") : tr("暂存区 / HEAD（旧）", "Index / HEAD (Before)")}
+                      rightTitle={selectedStaged ? tr("待提交（暂存区）", "Staged (Index)") : tr("工作区（当前修改）", "Working Tree (After)")}
+                      hunkActions={unifiedHunkActions}
                       onChangeModified={(next) => {
                         setDraftContent(next);
                         setJustSaved(false);
@@ -1672,35 +1660,19 @@ export function WorkingChangesView({
                 )}
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-auto rw-scroll p-4">
-                <DiffViewerCanvas
-                  ref={diffViewerRef}
-                  diff={fileDiff}
-                  loading={loadingDiff}
-                  interactive
-                  selectedStaged={selectedStaged}
-                  viewMode={diffMode}
-                  onViewModeChange={setDiffMode}
-                  softWrap={softWrap}
-                  onSoftWrapChange={setSoftWrap}
-                  leftTitle={selectedStaged ? "HEAD（上次提交）" : "暂存区 / HEAD（旧）"}
-                  rightTitle={selectedStaged ? "待提交（暂存区）" : "工作区（当前修改）"}
-                  onStageHunk={(hunkIdx) => onStageHunk(fileDiff.path, hunkIdx, selectedStaged)}
-                  onStageLines={(hunkIdx, lineIndices) =>
-                    onStageLines(fileDiff.path, hunkIdx, lineIndices, selectedStaged)
-                  }
-                  onDiscardHunk={
-                    !selectedStaged ? (hunkIdx) => onDiscardHunk(fileDiff.path, hunkIdx) : undefined
-                  }
-                  onDiscardBlock={
-                    !selectedStaged && onDiscardBlock
-                      ? (hunkIdx, lineIndices) => onDiscardBlock(fileDiff.path, hunkIdx, lineIndices)
-                      : undefined
-                  }
-                  onDiffBlocksChange={setDiffBlockNav}
-                  enableHotkeys={isVisible && !fullscreenDiffOpen}
-                  emptyHint="若为新建未追踪文件或仅空白改动（开启 -w 时），可调整选项或暂存文件后查看。"
-                />
+              <div className="flex-1 flex items-center justify-center p-6">
+                <div
+                  className="rounded-[var(--radius-md)] border p-6 text-center space-y-1.5 max-w-[420px]"
+                  style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                    {tr("二进制文件变更", "Binary file changed")}
+                  </div>
+                  <div className="text-footnote text-[var(--text-muted)]">
+                    <code className="font-mono-code">{fileDiff.path}</code>{" "}
+                    {tr("为二进制文件，无法进行文本行级对比。", "is a binary file and cannot be diffed as text.")}
+                  </div>
+                </div>
               </div>
             )}
           </>
@@ -1764,7 +1736,7 @@ export function WorkingChangesView({
               <span>关闭全屏 (Esc)</span>
             </button>
           </div>
-          {diffEngine === "edit" && fileDiff && !fileDiff.isBinary ? (
+          {fileDiff && !fileDiff.isBinary ? (
             <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
               <Suspense
                 fallback={
@@ -1784,6 +1756,9 @@ export function WorkingChangesView({
                   ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
                   contextLines={diffOptions.contextLines}
                   readOnly={!canEdit}
+                  leftTitle={selectedStaged ? tr("HEAD（上次提交）", "HEAD (Last commit)") : tr("暂存区 / HEAD（旧）", "Index / HEAD (Before)")}
+                  rightTitle={selectedStaged ? tr("待提交（暂存区）", "Staged (Index)") : tr("工作区（当前修改）", "Working Tree (After)")}
+                  hunkActions={unifiedHunkActions}
                   onChangeModified={(next) => {
                     setDraftContent(next);
                     setJustSaved(false);
@@ -1798,33 +1773,8 @@ export function WorkingChangesView({
               </Suspense>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-auto rw-scroll p-4" style={{ backgroundColor: "var(--bg-canvas)" }}>
-              {fileDiff && (
-                <DiffViewerCanvas
-                  diff={fileDiff}
-                  loading={loadingDiff}
-                  interactive
-                  selectedStaged={selectedStaged}
-                  viewMode={diffMode}
-                  onViewModeChange={setDiffMode}
-                  softWrap={softWrap}
-                  onSoftWrapChange={setSoftWrap}
-                  leftTitle={selectedStaged ? "HEAD（上次提交）" : "暂存区 / HEAD（旧）"}
-                  rightTitle={selectedStaged ? "待提交（暂存区）" : "工作区（当前修改）"}
-                  onStageHunk={(hunkIdx) => onStageHunk(fileDiff.path, hunkIdx, selectedStaged)}
-                  onStageLines={(hunkIdx, lineIndices) =>
-                    onStageLines(fileDiff.path, hunkIdx, lineIndices, selectedStaged)
-                  }
-                  onDiscardHunk={
-                    !selectedStaged ? (hunkIdx) => onDiscardHunk(fileDiff.path, hunkIdx) : undefined
-                  }
-                  onDiscardBlock={
-                    !selectedStaged && onDiscardBlock
-                      ? (hunkIdx, lineIndices) => onDiscardBlock(fileDiff.path, hunkIdx, lineIndices)
-                      : undefined
-                  }
-                />
-              )}
+            <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]">
+              {tr("二进制文件或暂无可对比差异。", "Binary file or no text diff available.")}
             </div>
           )}
         </div>
@@ -1834,7 +1784,7 @@ export function WorkingChangesView({
       {fileCtxMenu && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-50 w-[216px] rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
+          className="fixed z-50 w-[216px] max-h-[min(350px,90vh)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
           style={{
             left: fileCtxMenu.x,
             top: fileCtxMenu.y,
@@ -1846,6 +1796,8 @@ export function WorkingChangesView({
           <div className="px-2 py-1 text-caption font-mono-code text-[var(--text-muted)] truncate border-b mb-1" style={{ borderColor: "var(--border-subtle)" }}>
             {fileCtxMenu.file.path}
           </div>
+          <PathCopyActions path={fileCtxMenu.file.path} close={() => setFileCtxMenu(null)} />
+          <div className="border-t border-[var(--border-subtle)]" />
           <button
             type="button"
             onClick={() => {

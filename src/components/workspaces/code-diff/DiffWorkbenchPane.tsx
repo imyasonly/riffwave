@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { SegmentedControl, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
+import { useI18n } from "@/lib/i18n";
+import type { MonacoDiffViewHandle } from "./MonacoDiffView";
 
 const LazyMonacoDiffView = lazy(() =>
   import("./MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
@@ -28,23 +30,17 @@ import {
   Save,
   Search,
   Sparkles,
-  UnfoldVertical,
   WrapText,
 } from "lucide-react";
 import { splitFileForFs } from "@/lib/file-path";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import { tokenizeCodeLine } from "@/lib/syntax";
 import type {
-  WordDiffHunk,
-  WordDiffLine,
   WordDiffResult,
   WorkspaceFileEntry,
 } from "@/types/riffwave";
 import {
-  alignSplitRows,
   getFileName,
   inferLanguageTag,
-  sanitizeTokenClass,
   type DiffSourceKind,
   type DiffSourceSpec,
   type EditorBufferState,
@@ -103,158 +99,6 @@ function formatSourceCaption(spec: DiffSourceSpec): string {
     case "paste":
       return "粘贴文本";
   }
-}
-
-function renderDiffLineContent(
-  line: WordDiffLine,
-  language: string,
-  emphasizeBgVar: string
-) {
-  const fullText = line.spans.map((s) => s.text).join("");
-  if (fullText.length === 0) return "\u00A0";
-
-  // Context lines get clean syntax highlighting (no italics)
-  if (line.kind === "context") {
-    return tokenizeCodeLine(fullText, language).map((tok, ti) => (
-      <span
-        key={ti}
-        className={sanitizeTokenClass(tok.cls)}
-        style={{ fontStyle: "normal" }}
-      >
-        {tok.text}
-      </span>
-    ));
-  }
-
-  // Changed lines preserve syntax coloring while layering word-level emphasis spans
-  const tokens = tokenizeCodeLine(fullText, language);
-  const emphasizedRanges: Array<{ start: number; end: number }> = [];
-  let cursor = 0;
-  for (const sp of line.spans) {
-    if (sp.emphasized && sp.text.length > 0) {
-      emphasizedRanges.push({ start: cursor, end: cursor + sp.text.length });
-    }
-    cursor += sp.text.length;
-  }
-
-  const out: React.ReactNode[] = [];
-  let pos = 0;
-  let rIdx = 0;
-  let k = 0;
-
-  for (const tok of tokens) {
-    const tStart = pos;
-    const tEnd = pos + tok.text.length;
-    const cls = sanitizeTokenClass(tok.cls);
-
-    while (rIdx < emphasizedRanges.length && emphasizedRanges[rIdx].end <= tStart) {
-      rIdx += 1;
-    }
-
-    let c = tStart;
-    let scan = rIdx;
-    while (scan < emphasizedRanges.length && emphasizedRanges[scan].start < tEnd) {
-      const r = emphasizedRanges[scan];
-      const hs = Math.max(c, r.start);
-      const he = Math.min(tEnd, r.end);
-      if (hs > c) {
-        out.push(
-          <span key={k++} className={cls} style={{ fontStyle: "normal" }}>
-            {fullText.slice(c, hs)}
-          </span>
-        );
-      }
-      if (he > hs) {
-        out.push(
-          <span
-            key={k++}
-            className={`${cls ?? ""} rounded-[2px]`}
-            style={{
-              fontStyle: "normal",
-              backgroundColor: emphasizeBgVar,
-            }}
-          >
-            {fullText.slice(hs, he)}
-          </span>
-        );
-        c = he;
-      }
-      if (r.end <= tEnd) scan += 1;
-      else break;
-    }
-    if (c < tEnd) {
-      out.push(
-        <span key={k++} className={cls} style={{ fontStyle: "normal" }}>
-          {fullText.slice(c, tEnd)}
-        </span>
-      );
-    }
-    pos = tEnd;
-  }
-
-  return out;
-}
-
-function applyHunkLeftToRight(rightText: string, hunk: WordDiffHunk): string {
-  const rightLines = rightText.replace(/\r\n/g, "\n").split("\n");
-  const removedLines: string[] = [];
-  const addedLines: string[] = [];
-  let minNewLine = Infinity;
-  let maxNewLine = 0;
-
-  for (const line of hunk.lines) {
-    const text = line.spans.map((s) => s.text).join("");
-    if (line.kind === "removed") {
-      removedLines.push(text);
-    } else if (line.kind === "added") {
-      addedLines.push(text);
-      if (typeof line.newLine === "number") {
-        minNewLine = Math.min(minNewLine, line.newLine);
-        maxNewLine = Math.max(maxNewLine, line.newLine);
-      }
-    }
-  }
-
-  // Build full hunk replacement anchored accurately by new-side context lines when possible
-  const hunkNewFull: string[] = [];
-  const hunkOldFull: string[] = [];
-  let anchorNewLine: number | null = null;
-  for (const line of hunk.lines) {
-    const text = line.spans.map((s) => s.text).join("");
-    if (line.kind === "context") {
-      if (anchorNewLine === null && typeof line.newLine === "number") {
-        anchorNewLine = line.newLine;
-      }
-      hunkNewFull.push(text);
-      hunkOldFull.push(text);
-    } else if (line.kind === "added") {
-      if (anchorNewLine === null && typeof line.newLine === "number") {
-        anchorNewLine = line.newLine;
-      }
-      hunkNewFull.push(text);
-    } else {
-      hunkOldFull.push(text);
-    }
-  }
-
-  if (anchorNewLine !== null) {
-    const startIdx = Math.max(0, anchorNewLine - 1);
-    const deleteCount = hunkNewFull.length;
-    rightLines.splice(startIdx, deleteCount, ...hunkOldFull);
-    return rightLines.join("\n");
-  }
-
-  // Pure deletion hunk (insert removed lines at hunk.newStart)
-  if (removedLines.length > 0 && addedLines.length === 0) {
-    const insertAt = Math.max(0, Math.min(rightLines.length, hunk.newStart - 1));
-    rightLines.splice(insertAt, 0, ...removedLines);
-    return rightLines.join("\n");
-  }
-
-  if (maxNewLine >= minNewLine && Number.isFinite(minNewLine)) {
-    rightLines.splice(minNewLine - 1, maxNewLine - minNewLine + 1, ...removedLines);
-  }
-  return rightLines.join("\n");
 }
 
 function FileSourcePicker({
@@ -439,13 +283,13 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     },
     ref
   ) {
+    const { tr } = useI18n();
     const [diffLayout, setDiffLayout] = useState<"split" | "inline">("split");
-    const [diffRenderer, setDiffRenderer] = useState<"monaco" | "hunks">("monaco");
     const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
     const [collapseContext, setCollapseContext] = useState(true);
     const [wordWrap, setWordWrap] = useState(false);
-    const [expandedGaps, setExpandedGaps] = useState<Record<number, boolean>>({});
     const [activeHunkIdx, setActiveHunkIdx] = useState(0);
+    const [monacoDiffCount, setMonacoDiffCount] = useState(0);
 
     const [leftText, setLeftText] = useState(leftSource.text ?? "");
     const [rightText, setRightText] = useState(rightSource.text ?? "");
@@ -462,10 +306,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     const [stagedRightText, setStagedRightText] = useState<string | null>(null);
     const [savingMerge, setSavingMerge] = useState(false);
 
-    const leftScrollRef = useRef<HTMLDivElement | null>(null);
-    const rightScrollRef = useRef<HTMLDivElement | null>(null);
-    const syncingScrollRef = useRef<"left" | "right" | null>(null);
-    const hunkRefs = useRef<Array<HTMLDivElement | null>>([]);
+    const monacoDiffRef = useRef<MonacoDiffViewHandle | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
 
     const pasteMode = leftSource.kind === "paste" || rightSource.kind === "paste";
@@ -516,7 +357,6 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     useEffect(() => {
       let cancelled = false;
       setStagedRightText(null);
-      setExpandedGaps({});
       setActiveHunkIdx(0);
 
       const load = async () => {
@@ -558,10 +398,101 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
       rightSource.path,
       rightSource.kind === "paste" ? rightSource.text : null,
       reloadTick,
-      // Keep live buffer reactive when comparing buffer
-      leftSource.kind === "buffer" && leftSource.path ? buffers[leftSource.path]?.draftContent : null,
-      rightSource.kind === "buffer" && rightSource.path ? buffers[rightSource.path]?.draftContent : null,
+      // Keep live buffer reactive when comparing any workspace file or buffer
+      leftSource.path && (leftSource.kind === "buffer" || leftSource.kind === "file")
+        ? buffers[leftSource.path]?.draftContent
+        : null,
+      rightSource.path && (rightSource.kind === "buffer" || rightSource.kind === "file")
+        ? buffers[rightSource.path]?.draftContent
+        : null,
+      leftSource.path && leftSource.kind === "disk" ? buffers[leftSource.path]?.savedContent : null,
+      rightSource.path && rightSource.kind === "disk" ? buffers[rightSource.path]?.savedContent : null,
     ]);
+
+    // Real-time external disk polling when comparing files and right side has no unsaved local merge edits
+    useEffect(() => {
+      if (pasteMode) return;
+      let cancelled = false;
+      let checking = false;
+
+      const pollDisk = async () => {
+        if (checking || cancelled || stagedRightText !== null) return;
+        checking = true;
+        try {
+          if (leftSource.kind !== "paste" && leftSource.path) {
+            const leftBuf = buffers[leftSource.path];
+            if (!leftBuf || leftBuf.draftContent === leftBuf.savedContent || leftSource.kind === "disk" || leftSource.kind === "git_head") {
+              const nextLeft = await resolveSource(leftSource).catch(() => null);
+              if (!cancelled && nextLeft !== null && nextLeft !== leftText) {
+                setLeftText(nextLeft);
+              }
+            }
+          }
+          if (rightSource.kind !== "paste" && rightSource.path) {
+            const rightBuf = buffers[rightSource.path];
+            if (!rightBuf || rightBuf.draftContent === rightBuf.savedContent || rightSource.kind === "disk" || rightSource.kind === "git_head") {
+              const nextRight = await resolveSource(rightSource).catch(() => null);
+              if (!cancelled && nextRight !== null && nextRight !== rightText) {
+                setRightText(nextRight);
+              }
+            }
+          }
+        } finally {
+          checking = false;
+        }
+      };
+
+      const onFocus = () => void pollDisk();
+      const onVis = () => {
+        if (!document.hidden) void pollDisk();
+      };
+      window.addEventListener("focus", onFocus);
+      document.addEventListener("visibilitychange", onVis);
+      const timer = window.setInterval(() => {
+        if (!document.hidden) void pollDisk();
+      }, 1500);
+      return () => {
+        cancelled = true;
+        window.removeEventListener("focus", onFocus);
+        document.removeEventListener("visibilitychange", onVis);
+        window.clearInterval(timer);
+      };
+    }, [buffers, leftSource, leftText, pasteMode, resolveSource, rightSource, rightText, stagedRightText]);
+
+    // Mirror live buffer edits made in another tab / split pane immediately
+    const liveLeftDraft =
+      leftSource.path && (leftSource.kind === "buffer" || leftSource.kind === "file")
+        ? buffers[leftSource.path]?.loaded
+          ? buffers[leftSource.path].draftContent
+          : undefined
+        : leftSource.path && leftSource.kind === "disk"
+          ? buffers[leftSource.path]?.loaded
+            ? buffers[leftSource.path].savedContent
+            : undefined
+          : undefined;
+    const liveRightDraft =
+      rightSource.path && (rightSource.kind === "buffer" || rightSource.kind === "file")
+        ? buffers[rightSource.path]?.loaded
+          ? buffers[rightSource.path].draftContent
+          : undefined
+        : rightSource.path && rightSource.kind === "disk"
+          ? buffers[rightSource.path]?.loaded
+            ? buffers[rightSource.path].savedContent
+            : undefined
+          : undefined;
+
+    useEffect(() => {
+      if (liveLeftDraft !== undefined && liveLeftDraft !== leftText) {
+        setLeftText(liveLeftDraft);
+      }
+    }, [liveLeftDraft, leftText]);
+
+    useEffect(() => {
+      if (liveRightDraft !== undefined && liveRightDraft !== effectiveRightText) {
+        setRightText(liveRightDraft);
+        setStagedRightText(null);
+      }
+    }, [liveRightDraft, effectiveRightText]);
 
     // Compute real word-level diff via core-code (similar) or honest browser fallback
     useEffect(() => {
@@ -606,52 +537,17 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
       };
     }, [leftText, effectiveRightText, ignoreWhitespace, collapseContext, leftError, rightError]);
 
-    const hunkCount = diffResult?.hunks.length ?? 0;
-
-    const jumpToHunk = useCallback(
-      (idx: number) => {
-        if (hunkCount === 0) return;
-        const wrapped = ((idx % hunkCount) + hunkCount) % hunkCount;
-        setActiveHunkIdx(wrapped);
-        const node = hunkRefs.current[wrapped];
-        node?.scrollIntoView({ block: "center", behavior: "smooth" });
-      },
-      [hunkCount]
-    );
+    const hunkCount = monacoDiffCount || (diffResult?.hunks.length ?? 0);
 
     useImperativeHandle(
       ref,
       () => ({
-        nextDiff: () => jumpToHunk(activeHunkIdx + 1),
-        prevDiff: () => jumpToHunk(activeHunkIdx - 1),
+        nextDiff: () => monacoDiffRef.current?.jumpNext(),
+        prevDiff: () => monacoDiffRef.current?.jumpPrev(),
         refresh: () => setReloadTick((t) => t + 1),
         focus: () => containerRef.current?.focus(),
       }),
-      [jumpToHunk, activeHunkIdx]
-    );
-
-    const handleSyncScroll = (side: "left" | "right") => {
-      if (syncingScrollRef.current && syncingScrollRef.current !== side) return;
-      const source = side === "left" ? leftScrollRef.current : rightScrollRef.current;
-      const target = side === "left" ? rightScrollRef.current : leftScrollRef.current;
-      if (!source || !target) return;
-      syncingScrollRef.current = side;
-      target.scrollTop = source.scrollTop;
-      target.scrollLeft = source.scrollLeft;
-      window.requestAnimationFrame(() => {
-        if (syncingScrollRef.current === side) syncingScrollRef.current = null;
-      });
-    };
-
-    const handleApplyHunk = useCallback(
-      (hunk: WordDiffHunk) => {
-        if (!rightEditablePath) return;
-        const next = applyHunkLeftToRight(effectiveRightText, hunk);
-        setStagedRightText(next);
-        onApplyRightContent(rightEditablePath, next, false);
-        onNotify("info", "已将左侧差异块应用到右侧", "点击「保存合并结果」原子写入磁盘");
-      },
-      [rightEditablePath, effectiveRightText, onApplyRightContent, onNotify]
+      []
     );
 
     const handleSaveMerged = useCallback(async () => {
@@ -671,122 +567,6 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         setSavingMerge(false);
       }
     }, [rightEditablePath, stagedRightText, workspacePath, onApplyRightContent, onNotify]);
-
-    const leftLinesAll = useMemo(() => leftText.replace(/\r\n/g, "\n").split("\n"), [leftText]);
-    const rightLinesAll = useMemo(
-      () => effectiveRightText.replace(/\r\n/g, "\n").split("\n"),
-      [effectiveRightText]
-    );
-
-    const renderGapSeparator = (gapKey: number, oldFrom: number, oldTo: number, newFrom: number) => {
-      const hiddenCount = oldTo - oldFrom;
-      if (hiddenCount <= 0) return null;
-      if (expandedGaps[gapKey]) {
-        const gapRows = [];
-        for (let i = 0; i < hiddenCount; i += 1) {
-          const text = leftLinesAll[oldFrom + i] ?? "";
-          gapRows.push(
-            <div
-              key={`gap-ln-${gapKey}-${i}`}
-              className="flex px-2 font-mono-code text-footnote leading-[1.6]"
-              style={{ color: "var(--code-text)" }}
-            >
-              <span className="w-10 shrink-0 text-right pr-2 select-none tabular-nums text-[var(--syn-comment)]">
-                {oldFrom + i + 1}
-              </span>
-              <span className="w-10 shrink-0 text-right pr-2 select-none tabular-nums text-[var(--syn-comment)]">
-                {newFrom + i + 1}
-              </span>
-              <span className="w-4 shrink-0" />
-              <span className={wordWrap ? "whitespace-pre-wrap break-all flex-1" : "whitespace-pre flex-1"}>
-                {text.length === 0
-                  ? "\u00A0"
-                  : tokenizeCodeLine(text, language).map((tok, ti) => (
-                      <span
-                        key={ti}
-                        className={sanitizeTokenClass(tok.cls)}
-                        style={{ fontStyle: "normal" }}
-                      >
-                        {tok.text}
-                      </span>
-                    ))}
-              </span>
-            </div>
-          );
-        }
-        return <div key={`gap-exp-${gapKey}`}>{gapRows}</div>;
-      }
-
-      return (
-        <button
-          key={`gap-btn-${gapKey}`}
-          type="button"
-          onClick={() => setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }))}
-          className="w-full py-1 px-3 flex items-center justify-center gap-1.5 text-caption font-mono-code border-y cursor-pointer hover:bg-[var(--bg-hover)] transition-colors"
-          style={{
-            backgroundColor: "var(--bg-inset)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
-          }}
-        >
-          <UnfoldVertical className="w-3 h-3" />
-          <span>… 折叠 {hiddenCount} 行未变更 …</span>
-        </button>
-      );
-    };
-
-    const splitFlatRows = useMemo(() => {
-      if (!diffResult) return [];
-      const items: Array<
-        | { kind: "hunkHeader"; hunkIdx: number; hunk: WordDiffHunk }
-        | { kind: "line"; hunkIdx: number; left: WordDiffLine | null; right: WordDiffLine | null }
-        | { kind: "gap"; gapKey: number; oldFrom: number; oldTo: number; newFrom: number; newTo: number }
-      > = [];
-
-      let prevOldEnd = 0;
-      let prevNewEnd = 0;
-
-      diffResult.hunks.forEach((hunk, hi) => {
-        const oldStart0 = Math.max(0, hunk.oldStart - 1);
-        const newStart0 = Math.max(0, hunk.newStart - 1);
-        if (collapseContext && oldStart0 > prevOldEnd) {
-          items.push({
-            kind: "gap",
-            gapKey: hi,
-            oldFrom: prevOldEnd,
-            oldTo: oldStart0,
-            newFrom: prevNewEnd,
-            newTo: newStart0,
-          });
-        }
-        items.push({ kind: "hunkHeader", hunkIdx: hi, hunk });
-        const rows = alignSplitRows(hunk.lines);
-        for (const r of rows) {
-          items.push({ kind: "line", hunkIdx: hi, left: r.left, right: r.right });
-        }
-        let maxOld = hunk.oldStart;
-        let maxNew = hunk.newStart;
-        for (const l of hunk.lines) {
-          if (typeof l.oldLine === "number") maxOld = Math.max(maxOld, l.oldLine);
-          if (typeof l.newLine === "number") maxNew = Math.max(maxNew, l.newLine);
-        }
-        prevOldEnd = maxOld;
-        prevNewEnd = maxNew;
-      });
-
-      if (collapseContext && diffResult.hunks.length > 0 && leftLinesAll.length > prevOldEnd) {
-        items.push({
-          kind: "gap",
-          gapKey: diffResult.hunks.length,
-          oldFrom: prevOldEnd,
-          oldTo: leftLinesAll.length,
-          newFrom: prevNewEnd,
-          newTo: rightLinesAll.length,
-        });
-      }
-
-      return items;
-    }, [diffResult, collapseContext, leftLinesAll.length, rightLinesAll.length]);
 
     return (
       <div
@@ -902,18 +682,18 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
             <button
               type="button"
               disabled={hunkCount === 0}
-              onClick={() => jumpToHunk(activeHunkIdx - 1)}
+              onClick={() => monacoDiffRef.current?.jumpPrev()}
               className="rw-btn rw-btn-ghost p-1"
-              title="上一处差异 (Shift+F7)"
+              title={tr("上一处差异 (Shift+F7)", "Previous diff (Shift+F7)")}
             >
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               disabled={hunkCount === 0}
-              onClick={() => jumpToHunk(activeHunkIdx + 1)}
+              onClick={() => monacoDiffRef.current?.jumpNext()}
               className="rw-btn rw-btn-ghost p-1"
-              title="下一处差异 (F7)"
+              title={tr("下一处差异 (F7)", "Next diff (F7)")}
             >
               <ChevronDown className="w-3.5 h-3.5" />
             </button>
@@ -1030,22 +810,12 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 type="button"
                 onClick={() => onHandoffDiffToAi(diffResult, leftLabel, rightLabel)}
                 className="rw-btn text-caption py-0.5 px-2"
-                title="移交 AI 分析此差异"
+                title={tr("移交 AI 分析此差异", "Analyze this diff with AI")}
               >
                 <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span>AI 分析</span>
+                <span>{tr("AI 分析", "AI Review")}</span>
               </button>
             )}
-
-            <SegmentedControl<"monaco" | "hunks">
-              ariaLabel="对比渲染方式"
-              value={diffRenderer}
-              onChange={setDiffRenderer}
-              options={[
-                { id: "monaco", label: "Monaco" },
-                { id: "hunks", label: "块合并" },
-              ]}
-            />
           </div>
         </div>
 
@@ -1140,7 +910,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 {leftLabel} ↔ {rightLabel}
               </div>
             </div>
-          ) : diffRenderer === "monaco" ? (
+          ) : (
             <Suspense
               fallback={
                 <div className="flex-1 p-4 space-y-2">
@@ -1151,6 +921,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
               }
             >
               <LazyMonacoDiffView
+                ref={monacoDiffRef}
                 filePath={rightEditablePath || leftLabel || "diff.txt"}
                 language={language}
                 original={leftText}
@@ -1158,297 +929,24 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 sideBySide={diffLayout === "split"}
                 wordWrap={wordWrap}
                 ignoreTrimWhitespace={ignoreWhitespace}
+                contextLines={collapseContext ? 3 : 5000}
                 readOnly={!rightEditablePath}
+                leftTitle={leftLabel}
+                rightTitle={rightLabel}
+                onDiffStatsChange={(st) => {
+                  setMonacoDiffCount(st.total);
+                  setActiveHunkIdx(st.activeIndex);
+                }}
                 onChangeModified={
-                  rightEditablePath ? (next) => setStagedRightText(next) : undefined
+                  rightEditablePath
+                    ? (next) => {
+                        setStagedRightText(next);
+                        onApplyRightContent(rightEditablePath, next, false);
+                      }
+                    : undefined
                 }
               />
             </Suspense>
-          ) : diffLayout === "split" ? (
-            /* Synchronized-Scroll Split Side-by-Side */
-            <div className="flex-1 grid grid-cols-2 min-h-0 overflow-hidden">
-              {/* Left Column */}
-              <div
-                ref={leftScrollRef}
-                onScroll={() => handleSyncScroll("left")}
-                className="min-w-0 min-h-0 overflow-auto rw-scroll border-r selectable font-mono-code text-footnote leading-[1.65]"
-                style={{
-                  borderColor: "var(--code-border)",
-                  color: "var(--code-text)",
-                }}
-              >
-                <div className={wordWrap ? "w-full" : "min-w-max"}>
-                  {splitFlatRows.map((item, idx) => {
-                    if (item.kind === "gap") {
-                      return renderGapSeparator(
-                        item.gapKey,
-                        item.oldFrom,
-                        item.oldTo,
-                        item.newFrom
-                      );
-                    }
-                    if (item.kind === "hunkHeader") {
-                      const isActive = item.hunkIdx === activeHunkIdx;
-                      return (
-                        <div
-                          key={`lh-${item.hunkIdx}`}
-                          ref={(el) => {
-                            hunkRefs.current[item.hunkIdx] = el;
-                          }}
-                          className="h-7 px-3 flex items-center justify-between border-y text-caption tabular-nums"
-                          style={{
-                            backgroundColor: isActive
-                              ? "color-mix(in srgb, var(--accent-cyan) 14%, var(--code-header-bg))"
-                              : "var(--code-header-bg)",
-                            borderColor: "var(--code-border)",
-                            color: "var(--accent-cyan)",
-                          }}
-                        >
-                          <span className="truncate">{item.hunk.header}</span>
-                          {rightEditablePath && (
-                            <button
-                              type="button"
-                              onClick={() => handleApplyHunk(item.hunk)}
-                              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] border text-micro cursor-pointer hover:bg-[var(--bg-hover)] shrink-0 ml-2"
-                              style={{
-                                borderColor: "var(--border-default)",
-                                color: "var(--text-primary)",
-                              }}
-                              title="采纳左侧此差异块到右侧"
-                            >
-                              &gt;&gt; 采纳
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }
-                    const l = item.left;
-                    return (
-                      <div
-                        key={`ll-${idx}`}
-                        className="flex px-2 min-h-[20px]"
-                        style={{
-                          backgroundColor:
-                            l?.kind === "removed"
-                              ? "var(--diff-del-bg)"
-                              : l === null
-                                ? "color-mix(in srgb, var(--bg-inset) 70%, transparent)"
-                                : "transparent",
-                        }}
-                      >
-                        <span className="w-10 shrink-0 pr-2 text-right select-none tabular-nums text-[var(--syn-comment)]">
-                          {l?.oldLine ?? ""}
-                        </span>
-                        <span className="w-4 shrink-0 text-center select-none font-semibold">
-                          {l?.kind === "removed" ? (
-                            <span style={{ color: "var(--status-err)" }}>-</span>
-                          ) : (
-                            " "
-                          )}
-                        </span>
-                        <span className={`flex-1 ${wordWrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}`}>
-                          {l
-                            ? renderDiffLineContent(l, language, "var(--diff-del-word)")
-                            : "\u00A0"}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Right Column */}
-              <div
-                ref={rightScrollRef}
-                onScroll={() => handleSyncScroll("right")}
-                className="min-w-0 min-h-0 overflow-auto rw-scroll selectable font-mono-code text-footnote leading-[1.65]"
-                style={{ color: "var(--code-text)" }}
-              >
-                <div className={wordWrap ? "w-full" : "min-w-max"}>
-                  {splitFlatRows.map((item, idx) => {
-                    if (item.kind === "gap") {
-                      return renderGapSeparator(
-                        item.gapKey,
-                        item.oldFrom,
-                        item.oldTo,
-                        item.newFrom
-                      );
-                    }
-                    if (item.kind === "hunkHeader") {
-                      const isActive = item.hunkIdx === activeHunkIdx;
-                      return (
-                        <div
-                          key={`rh-${item.hunkIdx}`}
-                          className="h-7 px-3 flex items-center justify-between border-y text-caption tabular-nums"
-                          style={{
-                            backgroundColor: isActive
-                              ? "color-mix(in srgb, var(--accent-cyan) 14%, var(--code-header-bg))"
-                              : "var(--code-header-bg)",
-                            borderColor: "var(--code-border)",
-                            color: "var(--accent-cyan)",
-                          }}
-                        >
-                          <span className="truncate">{rightLabel}</span>
-                          {rightEditablePath && (
-                            <button
-                              type="button"
-                              onClick={() => handleApplyHunk(item.hunk)}
-                              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] border text-micro cursor-pointer hover:bg-[var(--bg-hover)] shrink-0 ml-2"
-                              style={{
-                                borderColor: "var(--border-default)",
-                                color: "var(--text-primary)",
-                              }}
-                              title="用左侧内容还原右侧此块"
-                            >
-                              &lt;&lt; 还原
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }
-                    const r = item.right;
-                    return (
-                      <div
-                        key={`rl-${idx}`}
-                        className="flex px-2 min-h-[20px]"
-                        style={{
-                          backgroundColor:
-                            r?.kind === "added"
-                              ? "var(--diff-add-bg)"
-                              : r === null
-                                ? "color-mix(in srgb, var(--bg-inset) 70%, transparent)"
-                                : "transparent",
-                        }}
-                      >
-                        <span className="w-10 shrink-0 pr-2 text-right select-none tabular-nums text-[var(--syn-comment)]">
-                          {r?.newLine ?? ""}
-                        </span>
-                        <span className="w-4 shrink-0 text-center select-none font-semibold">
-                          {r?.kind === "added" ? (
-                            <span style={{ color: "var(--status-ok)" }}>+</span>
-                          ) : (
-                            " "
-                          )}
-                        </span>
-                        <span className={`flex-1 ${wordWrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}`}>
-                          {r
-                            ? renderDiffLineContent(r, language, "var(--diff-add-word)")
-                            : "\u00A0"}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* Unified Inline View */
-            <div
-              className="flex-1 min-h-0 overflow-auto rw-scroll selectable font-mono-code text-footnote leading-[1.65]"
-              style={{ color: "var(--code-text)" }}
-            >
-              <div className={wordWrap ? "w-full" : "min-w-max"}>
-                {diffResult?.hunks.map((hunk, hi) => {
-                  const prevOldEnd =
-                    hi > 0
-                      ? (() => {
-                          let mx = diffResult.hunks[hi - 1].oldStart;
-                          for (const l of diffResult.hunks[hi - 1].lines) {
-                            if (typeof l.oldLine === "number") mx = Math.max(mx, l.oldLine);
-                          }
-                          return mx;
-                        })()
-                      : 0;
-                  const prevNewEnd =
-                    hi > 0
-                      ? (() => {
-                          let mx = diffResult.hunks[hi - 1].newStart;
-                          for (const l of diffResult.hunks[hi - 1].lines) {
-                            if (typeof l.newLine === "number") mx = Math.max(mx, l.newLine);
-                          }
-                          return mx;
-                        })()
-                      : 0;
-                  const oldStart0 = Math.max(0, hunk.oldStart - 1);
-                  const isActive = hi === activeHunkIdx;
-
-                  return (
-                    <div key={`ih-${hi}`}>
-                      {collapseContext &&
-                        oldStart0 > prevOldEnd &&
-                        renderGapSeparator(hi, prevOldEnd, oldStart0, prevNewEnd)}
-                      <div
-                        ref={(el) => {
-                          hunkRefs.current[hi] = el;
-                        }}
-                        className="h-7 px-3 flex items-center justify-between border-y text-caption tabular-nums"
-                        style={{
-                          backgroundColor: isActive
-                            ? "color-mix(in srgb, var(--accent-cyan) 14%, var(--code-header-bg))"
-                            : "var(--code-header-bg)",
-                          borderColor: "var(--code-border)",
-                          color: "var(--accent-cyan)",
-                        }}
-                      >
-                        <span>{hunk.header}</span>
-                        {rightEditablePath && (
-                          <button
-                            type="button"
-                            onClick={() => handleApplyHunk(hunk)}
-                            className="px-1.5 py-0.5 rounded-[var(--radius-xs)] border text-micro cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{
-                              borderColor: "var(--border-default)",
-                              color: "var(--text-primary)",
-                            }}
-                          >
-                            &gt;&gt; 采纳左侧
-                          </button>
-                        )}
-                      </div>
-                      {hunk.lines.map((line, li) => (
-                        <div
-                          key={`il-${hi}-${li}`}
-                          className="flex px-2"
-                          style={{
-                            backgroundColor:
-                              line.kind === "added"
-                                ? "var(--diff-add-bg)"
-                                : line.kind === "removed"
-                                  ? "var(--diff-del-bg)"
-                                  : "transparent",
-                          }}
-                        >
-                          <span className="w-10 shrink-0 text-right pr-2 select-none tabular-nums text-[var(--syn-comment)]">
-                            {line.oldLine ?? ""}
-                          </span>
-                          <span className="w-10 shrink-0 text-right pr-2 select-none tabular-nums text-[var(--syn-comment)]">
-                            {line.newLine ?? ""}
-                          </span>
-                          <span className="w-4 shrink-0 text-center select-none font-semibold">
-                            {line.kind === "added" ? (
-                              <span style={{ color: "var(--status-ok)" }}>+</span>
-                            ) : line.kind === "removed" ? (
-                              <span style={{ color: "var(--status-err)" }}>-</span>
-                            ) : (
-                              " "
-                            )}
-                          </span>
-                          <span className={`flex-1 ${wordWrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}`}>
-                            {renderDiffLineContent(
-                              line,
-                              language,
-                              line.kind === "added"
-                                ? "var(--diff-add-word)"
-                                : "var(--diff-del-word)"
-                            )}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
           )}
         </div>
       </div>

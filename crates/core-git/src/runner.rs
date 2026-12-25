@@ -49,6 +49,14 @@ fn truncate_utf8_safe(input: &str, max_bytes: usize) -> String {
 }
 
 fn classify_git_command(args: &[&str]) -> (&'static str, bool) {
+    // 路径和输出格式选项位于子命令之前，分类时跳过这些全局参数。
+    let mut args = args;
+    loop {
+        match args {
+            ["--literal-pathspecs", rest @ ..] | ["-c", _, rest @ ..] => args = rest,
+            _ => break,
+        }
+    }
     let sub = args.first().copied().unwrap_or("");
     let sub2 = args.get(1).copied().unwrap_or("");
     match sub {
@@ -539,6 +547,8 @@ mod tests {
 
     #[test]
     fn classifies_git_commands_accurately() {
+        assert_eq!(classify_git_command(&["--literal-pathspecs", "-c", "core.quotePath=false", "diff"]), ("query", true));
+        assert_eq!(classify_git_command(&["--literal-pathspecs", "add", "-A"]), ("index", false));
         assert_eq!(classify_git_command(&["pull", "--ff-only"]), ("remote", false));
         assert_eq!(classify_git_command(&["push", "origin", "main"]), ("remote", false));
         assert_eq!(classify_git_command(&["fetch", "--all"]), ("remote", false));

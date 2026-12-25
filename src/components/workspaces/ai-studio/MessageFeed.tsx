@@ -1,8 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, type ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  AlertCircle,
   ArrowDown,
   Check,
   ChevronDown,
@@ -12,22 +11,20 @@ import {
   Edit3,
   FileCode2,
   FileDiff,
-  FolderOpen,
+  GitFork,
   Paperclip,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
-  Undo2,
   WrapText,
-  X,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { highlightCodeTokens, type HighlightedToken } from "@/lib/highlight";
-import { riffwaveApi } from "@/lib/riffwave-api";
 import { tokenizeCodeLine } from "@/lib/syntax";
 import { AgentStepTimeline } from "./AgentStepTimeline";
-import type { ChatMessage, DiagnosticContext } from "@/types/riffwave";
+import { parseCodeLink, type CodeLocation } from "@/lib/code-location";
+import type { ChatMessage } from "@/types/riffwave";
 
 export interface LiveActiveToolCall {
   callId: string;
@@ -35,6 +32,30 @@ export interface LiveActiveToolCall {
   category: string;
   summary: string;
   liveOutput?: string;
+}
+
+const CodeNavigation = createContext<{
+  workspacePath: string;
+  openCodeLocation: (location: CodeLocation) => void;
+  previewPatch: (text: string) => void;
+} | null>(null);
+
+function CodeReference({ value, children, inline }: { value: string; children: ReactNode; inline?: boolean }) {
+  const navigation = useContext(CodeNavigation);
+  const location = navigation && parseCodeLink(value, navigation.workspacePath);
+  // 普通成员访问如 user.id 不应变成文件链接。
+  if (!location || (inline && !location.line && !/[\\/]/.test(value) &&
+    !/\.(?:tsx?|jsx?|rs|go|java|py|cs|cpp|css|html|vue|md|toml|json|ya?ml)$/i.test(value))) {
+    return <>{children}</>;
+  }
+  const label = location.path + (location.line ? `:${location.line}` : "");
+  return (
+    <button type="button" title={`在 Code 中打开 ${label}`}
+      className="cursor-pointer text-[var(--accent-primary)] underline decoration-dotted underline-offset-4 break-all"
+      onClick={() => navigation.openCodeLocation(location)}>
+      <CodeNavigation.Provider value={null}>{children}</CodeNavigation.Provider>
+    </button>
+  );
 }
 
 interface MessageFeedProps {
@@ -46,8 +67,8 @@ interface MessageFeedProps {
   activeToolCalls?: LiveActiveToolCall[];
   completedLiveCalls?: ChatMessage["toolCalls"];
   liveCheckpointRef?: string | null;
-  activeDiagnostic: DiagnosticContext | null;
-  onClearDiagnostic: () => void;
+  workspaceMatches: boolean;
+  onFork: (id: string) => void;
   onRegenerate: (assistantMessageId: string) => void;
   onEditMessage: (userMessageId: string) => void;
   onDeleteMessage: (messageId: string) => void;
@@ -72,6 +93,8 @@ const CodeBlockCard = memo(function CodeBlockCard({
   onOpenCode: () => void;
   canOpenCode: boolean;
 }) {
+  const navigation = useContext(CodeNavigation);
+  const isPatch = navigation && !streaming && (/^(diff|patch)$/i.test(lang) || /^(?:diff --git |--- .+\r?\n\+\+\+ )/.test(code));
   const [copied, setCopied] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -134,11 +157,11 @@ const CodeBlockCard = memo(function CodeBlockCard({
           {canOpenCode && (
             <button
               type="button"
-              onClick={onOpenCode}
+              onClick={isPatch ? () => navigation.previewPatch(code) : onOpenCode}
               className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <Code2 className="w-3 h-3" />
-              <span>Code 审阅</span>
+              <span>{isPatch ? "预览补丁" : "Code 审阅"}</span>
             </button>
           )}
           <button
@@ -318,7 +341,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
               style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}
               {...props}
             >
-              {children}
+              <CodeReference value={raw} inline>{children}</CodeReference>
             </code>
           );
         }
@@ -334,18 +357,13 @@ const MarkdownBlock = memo(function MarkdownBlock({
         );
       },
       a({ href, children }) {
+        if (!href) return <>{children}</>;
+        if (!/^(https?:\/\/|mailto:)/i.test(href)) {
+          return <CodeReference value={href}>{children}</CodeReference>;
+        }
         return (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => {
-              if (!href) return;
-              e.preventDefault();
-              window.open(href, "_blank", "noopener,noreferrer");
-            }}
-          >
-            {children}
+          <a href={href} target="_blank" rel="noopener noreferrer">
+            <CodeNavigation.Provider value={null}>{children}</CodeNavigation.Provider>
           </a>
         );
       },
@@ -415,24 +433,22 @@ const WRITE_TOOL_NAMES = new Set(["write", "edit", "apply_patch", "delete_file"]
 function TurnSummaryCard({
   msg,
   hasWorkspace,
-  onOpenCode,
   onOpenCheckpoints,
-  onRestoreCheckpoint,
+  onReview,
 }: {
   msg: ChatMessage;
   hasWorkspace: boolean;
-  onOpenCode: () => void;
   onOpenCheckpoints: () => void;
-  onRestoreCheckpoint: (refName: string) => Promise<void>;
+  onReview: (refName?: string) => void;
 }) {
-  const [confirmUndo, setConfirmUndo] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+
 
   const summary = useMemo(() => {
     const fileSet = new Set<string>();
     let additions = 0;
     let deletions = 0;
     for (const c of msg.toolCalls ?? []) {
+      if (c.isError) continue;
       if (c.diffPreview) {
         fileSet.add(c.diffPreview.filePath);
         additions += c.diffPreview.additions;
@@ -445,17 +461,6 @@ function TurnSummaryCard({
   }, [msg.toolCalls]);
 
   if (summary.files.length === 0 && !msg.checkpointRef) return null;
-
-  const handleRestore = async () => {
-    if (!msg.checkpointRef || restoring) return;
-    setRestoring(true);
-    try {
-      await onRestoreCheckpoint(msg.checkpointRef);
-      setConfirmUndo(false);
-    } finally {
-      setRestoring(false);
-    }
-  };
 
   return (
     <div
@@ -482,7 +487,12 @@ function TurnSummaryCard({
         ) : (
           <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
         )}
-        {msg.checkpointRef && (
+        {summary.files.slice(0, 3).map((path) => (
+          <span key={path} className="truncate max-w-[180px] font-mono-code text-caption">
+            <CodeReference value={path}>{path.split(/[\\/]/).pop()}</CodeReference>
+          </span>
+        ))}
+        {msg.checkpointRef && hasWorkspace && (
           <button
             type="button"
             onClick={onOpenCheckpoints}
@@ -496,41 +506,11 @@ function TurnSummaryCard({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        {hasWorkspace && summary.files.length > 0 && (
-          <button type="button" onClick={onOpenCode} className="rw-btn text-footnote py-1 px-2.5">
+        {hasWorkspace && (
+          <button type="button" onClick={() => onReview(msg.checkpointRef ?? undefined)} className="rw-btn text-footnote py-1 px-2.5">
             <Code2 className="w-3 h-3" />
-            <span>查看改动</span>
+            <span>{msg.checkpointRef ? "审阅与撤回" : "审阅工作区"}</span>
           </button>
-        )}
-        {hasWorkspace && msg.checkpointRef && (
-          confirmUndo ? (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                disabled={restoring}
-                onClick={() => void handleRestore()}
-                className="rw-btn rw-btn-danger text-footnote py-1 px-2"
-              >
-                {restoring ? "还原中…" : "确认还原？"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmUndo(false)}
-                className="rw-btn rw-btn-ghost text-footnote py-1 px-2"
-              >
-                取消
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmUndo(true)}
-              className="rw-btn rw-btn-ghost text-footnote py-1 px-2 text-[var(--text-secondary)] hover:text-[var(--status-warn)]"
-            >
-              <Undo2 className="w-3 h-3" />
-              <span>全部撤销</span>
-            </button>
-          )
         )}
       </div>
     </div>
@@ -665,12 +645,13 @@ interface MessageItemProps {
   onCopyCode: (code: string) => void;
   onEditMessage: (id: string) => void;
   onDeleteMessage: (id: string) => void;
+  onFork: (id: string) => void;
   onRegenerate: (id: string) => void;
   onOpenCode: () => void;
   onOpenCheckpoints: () => void;
   onOpenProviders: () => void;
   onOpenRouting: () => void;
-  onRestoreCheckpoint: (refName: string) => Promise<void>;
+  onReview: (refName?: string) => void;
 }
 
 const MessageItem = memo(function MessageItem({
@@ -682,12 +663,13 @@ const MessageItem = memo(function MessageItem({
   onCopyCode,
   onEditMessage,
   onDeleteMessage,
+  onFork,
   onRegenerate,
   onOpenCode,
   onOpenCheckpoints,
   onOpenProviders,
   onOpenRouting,
-  onRestoreCheckpoint,
+  onReview,
 }: MessageItemProps) {
   if (msg.role === "user") {
     return (
@@ -716,7 +698,7 @@ const MessageItem = memo(function MessageItem({
                   ) : (
                     <Paperclip className="w-3 h-3" />
                   )}
-                  {att.label}
+                  {att.path ? <CodeReference value={att.path}>{att.label}</CodeReference> : att.label}
                 </span>
               ))}
             </div>
@@ -865,7 +847,7 @@ const MessageItem = memo(function MessageItem({
             checkpointRef={msg.checkpointRef}
             stepsUsed={msg.stepsUsed}
             canOpenCode={hasWorkspace}
-            onOpenCode={onOpenCode}
+            onOpenCode={() => onReview(msg.checkpointRef ?? undefined)}
             onOpenCheckpoints={onOpenCheckpoints}
           />
           <MessageMarkdown
@@ -877,9 +859,8 @@ const MessageItem = memo(function MessageItem({
           <TurnSummaryCard
             msg={msg}
             hasWorkspace={hasWorkspace}
-            onOpenCode={onOpenCode}
             onOpenCheckpoints={onOpenCheckpoints}
-            onRestoreCheckpoint={onRestoreCheckpoint}
+            onReview={onReview}
           />
         </div>
       )}
@@ -898,6 +879,10 @@ const MessageItem = memo(function MessageItem({
             </>
           )}
         </button>
+        {!msg.error && <button type="button" onClick={() => onFork(msg.id)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
+          title="复制截至此回复的对话，保留原会话">
+          <GitFork className="w-3 h-3" />从此分叉
+        </button>}
         <button type="button" disabled={sending} onClick={() => onRegenerate(msg.id)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote">
           <RotateCcw className="w-3 h-3" />
           重新生成
@@ -920,8 +905,8 @@ export function MessageFeed({
   activeToolCalls = [],
   completedLiveCalls = [],
   liveCheckpointRef = null,
-  activeDiagnostic,
-  onClearDiagnostic,
+  workspaceMatches,
+  onFork,
   onRegenerate,
   onEditMessage,
   onDeleteMessage,
@@ -929,14 +914,25 @@ export function MessageFeed({
 }: MessageFeedProps) {
   const {
     workspacePath,
-    hasWorkspace,
+    openCodeLocation,
+    hasWorkspace: workspaceOpen,
     setActiveTab,
     openModelHub,
     setCheckpointDrawerOpen,
     refreshGitStatus,
-    refreshCheckpoints,
+    setPendingReview,
+    setPendingPatch,
     notify,
   } = useWorkbench();
+
+  const hasWorkspace = workspaceOpen && workspaceMatches;
+  const navigation = useMemo(() => hasWorkspace ? {
+    workspacePath, openCodeLocation,
+    previewPatch: (text: string) => {
+      setPendingPatch({ workspace: workspacePath, text });
+      setActiveTab("code");
+    },
+  } : null, [hasWorkspace, workspacePath, openCodeLocation, setPendingPatch, setActiveTab]);
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showJump, setShowJump] = useState(false);
@@ -1000,21 +996,15 @@ export function MessageFeed({
   const handleOpenProviders = useCallback(() => openModelHub("providers"), [openModelHub]);
   const handleOpenRouting = useCallback(() => openModelHub("routing"), [openModelHub]);
 
-  const handleRestoreCheckpoint = useCallback(
-    async (refName: string) => {
-      if (!hasWorkspace) return;
-      try {
-        await riffwaveApi.gitRestoreCheckpoint(workspacePath, refName);
-        await Promise.all([refreshGitStatus(), refreshCheckpoints()]);
-        notify("success", "已还原到安全快照状态", refName.split("/").pop());
-      } catch (err) {
-        notify("error", "还原快照失败", err instanceof Error ? err.message : String(err));
-      }
-    },
-    [hasWorkspace, notify, refreshCheckpoints, refreshGitStatus, workspacePath]
-  );
+  const handleReview = useCallback((refName?: string) => {
+    if (!hasWorkspace) return;
+    setPendingReview({ workspace: workspacePath, refName });
+    void refreshGitStatus();
+    setActiveTab("code");
+  }, [hasWorkspace, workspacePath, setPendingReview, refreshGitStatus, setActiveTab]);
 
   return (
+    <CodeNavigation.Provider value={navigation}>
     <div className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollRef}
@@ -1022,65 +1012,6 @@ export function MessageFeed({
         className="flex-1 min-h-0 overflow-y-auto rw-scroll px-4 sm:px-8 py-6"
       >
         <div className="max-w-[740px] mx-auto space-y-6">
-          {/* Cross-Module Diagnostic Context Handoff Card */}
-          {activeDiagnostic && (
-            <div
-              className="rounded-[var(--radius-md)] border p-3.5 space-y-2.5 rw-msg-enter"
-              style={{
-                backgroundColor: "var(--accent-primary-soft)",
-                borderColor: "var(--accent-primary)",
-              }}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                        诊断上下文已接入：{activeDiagnostic.title}
-                      </span>
-                      <span
-                        className="rw-badge font-mono-code uppercase text-micro"
-                        style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
-                      >
-                        {activeDiagnostic.source}
-                      </span>
-                    </div>
-                    <p className="text-footnote text-[var(--text-secondary)] mt-0.5 mb-0">
-                      {activeDiagnostic.summary}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onClearDiagnostic}
-                  className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                  aria-label="移除诊断上下文"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              {activeDiagnostic.filePath && (
-                <div className="flex items-center gap-1.5 text-caption font-mono-code text-[var(--text-secondary)]">
-                  <FolderOpen className="w-3 h-3 text-[var(--accent-primary)]" />
-                  <span>{activeDiagnostic.filePath}</span>
-                </div>
-              )}
-              {activeDiagnostic.rawExcerpt && (
-                <pre
-                  className="p-2.5 m-0 rounded-[var(--radius-sm)] text-caption font-mono-code max-h-[140px] overflow-auto selectable border"
-                  style={{
-                    backgroundColor: "var(--code-bg)",
-                    borderColor: "var(--code-border)",
-                    color: "var(--code-text)",
-                  }}
-                >
-                  {activeDiagnostic.rawExcerpt}
-                </pre>
-              )}
-            </div>
-          )}
-
           {messages.map((msg) => (
             <MessageItem
               key={msg.id}
@@ -1092,12 +1023,13 @@ export function MessageFeed({
               onCopyCode={handleCopyCode}
               onEditMessage={onEditMessage}
               onDeleteMessage={onDeleteMessage}
+              onFork={onFork}
               onRegenerate={onRegenerate}
               onOpenCode={handleOpenCode}
               onOpenCheckpoints={handleOpenCheckpoints}
               onOpenProviders={handleOpenProviders}
               onOpenRouting={handleOpenRouting}
-              onRestoreCheckpoint={handleRestoreCheckpoint}
+              onReview={handleReview}
             />
           ))}
 
@@ -1160,5 +1092,6 @@ export function MessageFeed({
         </button>
       )}
     </div>
+    </CodeNavigation.Provider>
   );
 }

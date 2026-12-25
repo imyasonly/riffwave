@@ -1,10 +1,11 @@
 pub mod commands;
 
 use commands::{
+    app_icon::{app_set_icon, app_set_tray_language, apply_icon_to_window, init_system_tray},
     bridge::{bridge_list_diagnostics, bridge_push_diagnostic, BridgeState},
     code::{
         code_build_file_tree, code_compute_diff, code_create_dir, code_create_file,
-        code_delete_path, code_detect_formatters, code_file_symbols, code_find_definitions, code_find_usages,
+        code_cancel_symbols, code_workspace_symbols, code_delete_path, code_detect_formatters, code_file_symbols, code_find_definitions, code_find_usages,
         code_format_document, code_git_file_head, code_inspect_binary, code_inspect_document,
         code_list_dir, code_list_files, code_read_full_text, code_read_hex_window, code_read_window,
         code_rename_path, code_replace_in_workspace, code_search_workspace,
@@ -20,6 +21,7 @@ use commands::{
         git_create_changelist, git_create_checkpoint, git_create_tag, git_clear_checkpoints,
         git_delete_branch, git_delete_changelist, git_delete_checkpoint,
         git_delete_remote_branch, git_delete_tag, git_diff_checkpoint,
+        git_review_checkpoint, git_undo_checkpoint_review,
         git_discard_file, git_discard_hunk, git_discard_lines, git_drop_commits,
         git_export_commit_patch,
         git_export_working_patch, git_file_diff, git_file_history, git_generate_commit_message,
@@ -31,7 +33,7 @@ use commands::{
         git_remote_action_v2, git_remove_remote, git_remove_worktree, git_rename_branch,
         git_rename_changelist, git_rename_remote, git_reset_to, git_resolve_conflict,
         git_restore_checkpoint, git_revert_commit, git_reword_commit, git_run_interactive_rebase,
-        git_set_remote_url, git_set_repo_config, git_show_file, git_squash_commits, git_stage_all, git_stage_file,
+        git_set_remote_url, git_set_repo_config, git_show_file, git_squash_commits, git_stage_all, git_stage_file, git_stage_files,
         git_stage_hunk, git_stage_lines, git_stash_apply, git_stash_branch, git_stash_drop,
         git_stash_file_diff, git_stash_files, git_stash_pop, git_stash_push, git_stash_push_paths,
         git_status, git_toggle_worktree_lock, git_uncommit_head, git_unstage_all, git_unstage_file,
@@ -69,6 +71,9 @@ use commands::{
     shell_assoc::{
         shell_ensure_open_with_registered, shell_get_open_with_status, shell_register_open_with,
         shell_unregister_open_with,
+    },
+    splash::{
+        app_finish_splash, app_set_startup_splash, app_splash_ready, init_startup_splash,
     },
     terminal::{
         terminal_attach, terminal_clear, terminal_create, terminal_kill, terminal_list_profiles,
@@ -156,6 +161,14 @@ pub fn run() {
                     );
                 }
             }
+
+            if let Some(win) = app.get_webview_window("main") {
+                apply_icon_to_window(app.handle(), &win);
+            }
+            if let Err(err) = init_system_tray(app) {
+                eprintln!("[riffwave] failed to initialize system tray: {err}");
+            }
+            init_startup_splash(app);
 
             let state = app.state::<HarnessState>();
             let store = state.store.clone();
@@ -245,6 +258,8 @@ pub fn run() {
             code_search_workspace_v2,
             code_replace_in_workspace,
             code_file_symbols,
+            code_workspace_symbols,
+            code_cancel_symbols,
             code_find_definitions,
             code_find_usages,
             code_detect_formatters,
@@ -265,6 +280,7 @@ pub fn run() {
             git_file_diff,
             git_show_file,
             git_stage_file,
+            git_stage_files,
             git_unstage_file,
             git_stage_all,
             git_unstage_all,
@@ -318,6 +334,8 @@ pub fn run() {
             git_list_checkpoints,
             git_create_checkpoint,
             git_diff_checkpoint,
+            git_review_checkpoint,
+            git_undo_checkpoint_review,
             git_restore_checkpoint,
             git_delete_checkpoint,
             git_clear_checkpoints,
@@ -379,6 +397,11 @@ pub fn run() {
             ops_list_recipes,
             ops_run_recipe,
             // window & launch target routing
+            app_set_icon,
+            app_set_tray_language,
+            app_set_startup_splash,
+            app_splash_ready,
+            app_finish_splash,
             app_take_pending_launch_targets,
             window_open_workspace,
             window_report_workspace,

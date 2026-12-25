@@ -11,6 +11,11 @@ import {
   type AppIconId,
 } from "@/lib/app-icons";
 import {
+  DEFAULT_LANGUAGE,
+  isValidAppLanguage,
+  type AppLanguage,
+} from "@/lib/i18n";
+import {
   applyAppearancePreferences,
   type AutoSaveMode,
   type CodeFontWeight,
@@ -76,6 +81,8 @@ export interface ActiveEditorStatus {
 }
 
 export interface WorkbenchPreferences {
+  language: AppLanguage;
+  startupSplashEnabled: boolean;
   appIcon: AppIconId;
   uiFont: string;
   cjkFont: string;
@@ -101,6 +108,8 @@ export interface WorkbenchPreferences {
 }
 
 export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
+  language: DEFAULT_LANGUAGE,
+  startupSplashEnabled: true,
   appIcon: DEFAULT_APP_ICON,
   uiFont: "theme",
   cjkFont: "system",
@@ -214,6 +223,13 @@ function loadPreferences(): WorkbenchPreferences {
         ? parsed.openProjectBehavior
         : DEFAULT_PREFERENCES.openProjectBehavior;
     return {
+      language: isValidAppLanguage(parsed.language)
+        ? parsed.language
+        : DEFAULT_PREFERENCES.language,
+      startupSplashEnabled:
+        typeof parsed.startupSplashEnabled === "boolean"
+          ? parsed.startupSplashEnabled
+          : DEFAULT_PREFERENCES.startupSplashEnabled,
       appIcon: isValidAppIconId(parsed.appIcon)
         ? parsed.appIcon
         : DEFAULT_PREFERENCES.appIcon,
@@ -342,6 +358,10 @@ interface WorkbenchContextValue {
   hasStandaloneFiles: boolean;
   queuedOpenFiles: QueuedOpenFile[];
   openCodeLocation: (location: CodeLocation) => void;
+  pendingPatch: { workspace: string; text: string } | null;
+  setPendingPatch: (request: { workspace: string; text: string } | null) => void;
+  pendingReview: { workspace: string; refName?: string } | null;
+  setPendingReview: (request: { workspace: string; refName?: string } | null) => void;
   ackQueuedOpenFiles: (ids: number[]) => void;
   openExternalFiles: (paths: string[], opts?: { notifyOpened?: boolean }) => void;
   removeStandaloneFile: (path: string) => void;
@@ -396,6 +416,11 @@ interface WorkbenchContextValue {
   preferences: WorkbenchPreferences;
   updatePreferences: (patch: Partial<WorkbenchPreferences>) => void;
   resetPreferences: () => void;
+  splashReplayNonce: number;
+  splashCinematic: boolean;
+  replayStartupSplash: (opts?: { cinematic?: boolean }) => void;
+  splashFlying: boolean;
+  setSplashFlying: (flying: boolean) => void;
   activeEditorStatus: ActiveEditorStatus | null;
   setActiveEditorStatus: (status: ActiveEditorStatus | null) => void;
 
@@ -465,6 +490,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const [recentWorkspaces, setRecentWorkspaces] = useState<RecentWorkspace[]>(loadRecentWorkspaces);
   const [pendingWorkspaceOpen, setPendingWorkspaceOpen] = useState<PendingWorkspaceOpen | null>(null);
   const [standaloneFiles, setStandaloneFiles] = useState<string[]>([]);
+  const [pendingPatch, setPendingPatch] = useState<WorkbenchContextValue["pendingPatch"]>(null);
+  const [pendingReview, setPendingReview] = useState<WorkbenchContextValue["pendingReview"]>(null);
   const [queuedOpenFiles, setQueuedOpenFiles] = useState<QueuedOpenFile[]>([]);
   const openFileQueueSeqRef = useRef(0);
 
@@ -501,6 +528,9 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>("appearance");
   const [preferences, setPreferences] = useState<WorkbenchPreferences>(() => loadPreferences());
+  const [splashReplayNonce, setSplashReplayNonce] = useState(0);
+  const [splashCinematic, setSplashCinematic] = useState(false);
+  const [splashFlying, setSplashFlying] = useState(false);
   const [activeEditorStatus, setActiveEditorStatus] = useState<ActiveEditorStatus | null>(null);
   const [modelHubOpen, setModelHubOpen] = useState(false);
   const [modelHubTab, setModelHubTab] = useState<ModelHubTab>("providers");
@@ -686,6 +716,10 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       const cur = workspacePathRef.current.trim();
       if (cur && normalizePathForCompare(cur) !== normalizePathForCompare(trimmed)) {
         window.dispatchEvent(new CustomEvent("riffwave:close-workspace-terminals"));
+      }
+      if (cur !== trimmed) {
+        setActiveDiagnostic(null);
+        setPendingPatch(null);
       }
       setWorkspacePathState(trimmed);
       setLaunchpadOpen(false);
@@ -894,6 +928,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   const closeWorkspace = useCallback(() => {
     window.dispatchEvent(new CustomEvent("riffwave:close-workspace-terminals"));
+    setActiveDiagnostic(null);
+    setPendingPatch(null);
     setWorkspacePathState("");
     localStorage.removeItem(KEY_WORKSPACE);
     setGitStatus(null);
@@ -980,13 +1016,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     [notify]
   );
 
+  const statusRequest = useRef(0);
   const refreshGitStatus = useCallback(async () => {
+    if (workspacePathRef.current !== workspacePath) return;
+    const request = ++statusRequest.current;
     if (!workspacePath.trim()) {
       setGitStatus(null);
       return;
     }
     try {
       const status = await riffwaveApi.gitStatus(workspacePath);
+      if (request !== statusRequest.current || workspacePathRef.current !== workspacePath) return;
       setGitStatus(status);
       if (status?.branch) {
         setRecentWorkspaces((prev) =>
@@ -994,20 +1034,23 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         );
       }
     } catch {
-      setGitStatus(null);
+      if (request === statusRequest.current && workspacePathRef.current === workspacePath) setGitStatus(null);
     }
   }, [workspacePath]);
 
+  const checkpointRequest = useRef(0);
   const refreshCheckpoints = useCallback(async () => {
+    if (workspacePathRef.current !== workspacePath) return;
+    const request = ++checkpointRequest.current;
     if (!workspacePath.trim()) {
       setCheckpoints([]);
       return;
     }
     try {
       const list = await riffwaveApi.gitListCheckpoints(workspacePath);
-      setCheckpoints(list);
+      if (request === checkpointRequest.current && workspacePathRef.current === workspacePath) setCheckpoints(list);
     } catch {
-      setCheckpoints([]);
+      if (request === checkpointRequest.current && workspacePathRef.current === workspacePath) setCheckpoints([]);
     }
   }, [workspacePath]);
 
@@ -1042,8 +1085,15 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = preferences.language;
+    }
     applyAppearancePreferences(preferences);
     void applyAppIcon(preferences.appIcon);
+    if (isTauriRuntime()) {
+      void riffwaveApi.setTrayLanguage(preferences.language).catch(() => undefined);
+      void riffwaveApi.setStartupSplash(preferences.startupSplashEnabled).catch(() => undefined);
+    }
   }, [preferences]);
 
   const openSettings = useCallback((tab: SettingsTabId = "appearance") => {
@@ -1057,6 +1107,12 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   const resetPreferences = useCallback(() => {
     setPreferences(DEFAULT_PREFERENCES);
+  }, []);
+
+  const replayStartupSplash = useCallback((opts?: { cinematic?: boolean }) => {
+    setSettingsOpen(false);
+    setSplashCinematic(Boolean(opts?.cinematic));
+    setSplashReplayNonce((n) => n + 1);
   }, []);
 
   const openModelHub = useCallback((tab: ModelHubTab = "providers") => {
@@ -1318,6 +1374,10 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       openFileInNewWindow,
       standaloneFiles,
       hasStandaloneFiles,
+      pendingPatch,
+      setPendingPatch,
+      pendingReview,
+      setPendingReview,
       queuedOpenFiles,
       openCodeLocation,
       ackQueuedOpenFiles,
@@ -1368,6 +1428,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       preferences,
       updatePreferences,
       resetPreferences,
+      splashReplayNonce,
+      splashCinematic,
+      replayStartupSplash,
+      splashFlying,
+      setSplashFlying,
       activeEditorStatus,
       setActiveEditorStatus,
       modelHubOpen,
@@ -1421,6 +1486,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       openFileInNewWindow,
       standaloneFiles,
       hasStandaloneFiles,
+      pendingPatch,
+      pendingReview,
       queuedOpenFiles,
       openCodeLocation,
       ackQueuedOpenFiles,
@@ -1468,6 +1535,10 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       preferences,
       updatePreferences,
       resetPreferences,
+      splashReplayNonce,
+      splashCinematic,
+      replayStartupSplash,
+      splashFlying,
       activeEditorStatus,
       modelHubOpen,
       modelHubTab,

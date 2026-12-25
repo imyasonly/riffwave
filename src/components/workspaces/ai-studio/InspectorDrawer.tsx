@@ -1,3 +1,4 @@
+import { GitFileList } from "../git-pro/GitFileList";
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
@@ -214,109 +215,111 @@ export function InspectorDrawer({ onClose, width = 320 }: InspectorDrawerProps) 
                 </div>
               </div>
             ) : (
-              changedFiles.map((file) => {
-                const isOpen = expandedFile === file.path;
-                const diff = diffCache[file.path];
-                const badge = file.isConflicted
-                  ? "冲突"
-                  : file.isUntracked
-                    ? "新增"
-                    : file.stagedStatus || file.unstagedStatus || "M";
-                return (
-                  <div
-                    key={file.path}
-                    className="rounded-[var(--radius-sm)] border overflow-hidden"
-                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void toggleFileDiff(file.path, Boolean(file.stagedStatus && !file.unstagedStatus))}
-                      className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+              <GitFileList files={changedFiles} activePath={expandedFile}>
+                {(file, tree) => {
+                  const isOpen = expandedFile === file.path;
+                  const diff = diffCache[file.path];
+                  const badge = file.isConflicted
+                    ? "冲突"
+                    : file.isUntracked
+                      ? "新增"
+                      : file.stagedStatus || file.unstagedStatus || "M";
+                  return (
+                    <div
+                      key={file.path}
+                      className="rounded-[var(--radius-sm)] border overflow-hidden"
+                      style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {isOpen ? (
-                          <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                        )}
-                        <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                        <span className="text-footnote font-mono-code text-[var(--text-primary)] truncate" title={file.path}>
-                          {file.path.split("/").pop()}
-                        </span>
-                      </div>
-                      <span
-                        className="rw-badge font-mono-code text-micro"
-                        style={
-                          file.isConflicted
-                            ? { backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }
-                            : { backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }
-                        }
+                      <button
+                        type="button"
+                        onClick={() => void toggleFileDiff(file.path, Boolean(file.stagedStatus && !file.unstagedStatus))}
+                        className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                       >
-                        {badge}
-                      </span>
-                    </button>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          )}
+                          <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
+                          <span className="text-footnote font-mono-code text-[var(--text-primary)] truncate">
+                            {tree ? file.path.split("/").pop() : file.path}
+                          </span>
+                        </div>
+                        <span
+                          className="rw-badge font-mono-code text-micro"
+                          style={
+                            file.isConflicted
+                              ? { backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }
+                              : { backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }
+                          }
+                        >
+                          {badge}
+                        </span>
+                      </button>
 
-                    {isOpen && (
-                      <div className="border-t" style={{ borderColor: "var(--border-subtle)" }}>
-                        <div className="px-2.5 py-1 text-caption font-mono-code text-[var(--text-muted)] truncate">
-                          {file.path}
+                      {isOpen && (
+                        <div className="border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                          <div className="px-2.5 py-1 text-caption font-mono-code text-[var(--text-muted)] truncate">
+                            {file.path}
+                          </div>
+                          {loadingDiff === file.path ? (
+                            <div className="px-3 py-3 text-footnote text-[var(--text-muted)]">正在加载差异...</div>
+                          ) : diff && diff.hunks.length > 0 ? (
+                            <pre
+                              className="p-2.5 m-0 text-caption font-mono-code overflow-x-auto max-h-[200px] leading-relaxed"
+                              style={{ backgroundColor: "var(--code-bg)" }}
+                            >
+                              {diff.hunks.slice(0, 2).flatMap((h) =>
+                                h.lines.slice(0, 24).map((l, idx) => (
+                                  <div
+                                    key={`${h.index}-${idx}`}
+                                    style={{
+                                      backgroundColor:
+                                        l.kind === "add"
+                                          ? "var(--diff-add-bg)"
+                                          : l.kind === "del"
+                                            ? "var(--diff-del-bg)"
+                                            : undefined,
+                                      color:
+                                        l.kind === "add"
+                                          ? "var(--status-ok)"
+                                          : l.kind === "del"
+                                            ? "var(--status-err)"
+                                            : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
+                                    {l.content}
+                                  </div>
+                                ))
+                              )}
+                            </pre>
+                          ) : (
+                            <div className="px-3 py-2 text-footnote text-[var(--text-muted)]">暂无文本差异预览</div>
+                          )}
+                          <div className="px-2.5 py-1.5 border-t flex items-center gap-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("code")}
+                              className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
+                            >
+                              <Code2 className="w-3 h-3" /> Code 查看
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("git")}
+                              className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
+                            >
+                              <GitBranch className="w-3 h-3" /> Git 暂存
+                            </button>
+                          </div>
                         </div>
-                        {loadingDiff === file.path ? (
-                          <div className="px-3 py-3 text-footnote text-[var(--text-muted)]">正在加载差异...</div>
-                        ) : diff && diff.hunks.length > 0 ? (
-                          <pre
-                            className="p-2.5 m-0 text-caption font-mono-code overflow-x-auto max-h-[200px] leading-relaxed"
-                            style={{ backgroundColor: "var(--code-bg)" }}
-                          >
-                            {diff.hunks.slice(0, 2).flatMap((h) =>
-                              h.lines.slice(0, 24).map((l, idx) => (
-                                <div
-                                  key={`${h.index}-${idx}`}
-                                  style={{
-                                    backgroundColor:
-                                      l.kind === "add"
-                                        ? "var(--diff-add-bg)"
-                                        : l.kind === "del"
-                                          ? "var(--diff-del-bg)"
-                                          : undefined,
-                                    color:
-                                      l.kind === "add"
-                                        ? "var(--status-ok)"
-                                        : l.kind === "del"
-                                          ? "var(--status-err)"
-                                          : "var(--text-secondary)",
-                                  }}
-                                >
-                                  {l.kind === "add" ? "+ " : l.kind === "del" ? "- " : "  "}
-                                  {l.content}
-                                </div>
-                              ))
-                            )}
-                          </pre>
-                        ) : (
-                          <div className="px-3 py-2 text-footnote text-[var(--text-muted)]">暂无文本差异预览</div>
-                        )}
-                        <div className="px-2.5 py-1.5 border-t flex items-center gap-1.5" style={{ borderColor: "var(--border-subtle)" }}>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("code")}
-                            className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
-                          >
-                            <Code2 className="w-3 h-3" /> Code 查看
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("git")}
-                            className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
-                          >
-                            <GitBranch className="w-3 h-3" /> Git 暂存
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+                      )}
+                    </div>
+                  );
+                }}
+              </GitFileList>
             )}
           </div>
 

@@ -11,7 +11,6 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronsLeft,
   ChevronsRight,
   Columns2,
   Rows2,
@@ -828,7 +827,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                         >
                           {selectedStaged ? (
                             <>
-                              <ChevronsLeft className="w-3 h-3" />
+                              <ChevronsRight className="w-3 h-3" />
                               <span>移出</span>
                             </>
                           ) : (
@@ -1012,7 +1011,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                                 aria-label={selectedStaged ? "移出暂存区" : "暂存此块"}
                               >
                                 {selectedStaged ? (
-                                  <ChevronsLeft className="w-3.5 h-3.5" />
+                                  <ChevronsRight className="w-3.5 h-3.5" />
                                 ) : (
                                   <Check className="w-3 h-3" />
                                 )}

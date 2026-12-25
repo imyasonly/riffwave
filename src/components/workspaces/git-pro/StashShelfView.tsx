@@ -1,3 +1,4 @@
+import { GitFileList } from "./GitFileList";
 import { useEffect, useState } from "react";
 import {
   Archive,
@@ -422,44 +423,46 @@ export function StashShelfView({
               ) : stashFiles.length === 0 ? (
                 <div className="py-8 text-center text-footnote text-[var(--text-muted)]">无变更文件</div>
               ) : (
-                stashFiles.map((f) => {
-                  const active = selectedFilePath === f.path;
-                  const badge = statusBadgeStyle(f.status);
-                  const { dir, name } = splitFilePath(f.path);
-                  return (
-                    <button
-                      key={f.path}
-                      type="button"
-                      onClick={() => setSelectedFilePath(f.path)}
-                      className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: active ? "var(--bg-selected)" : "transparent",
-                        borderColor: active ? "var(--border-default)" : "transparent",
-                      }}
-                      title={f.path}
-                    >
-                      <span
-                        className="w-[17px] h-[17px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
-                        style={{ backgroundColor: badge.bg, color: badge.fg }}
+                <GitFileList files={stashFiles} activePath={selectedFilePath}>
+                  {(f, tree) => {
+                    const active = selectedFilePath === f.path;
+                    const badge = statusBadgeStyle(f.status);
+                    const { dir, name } = splitFilePath(f.path);
+                    return (
+                      <button
+                        key={f.path}
+                        type="button"
+                        onClick={() => setSelectedFilePath(f.path)}
+                        className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                          borderColor: active ? "var(--border-default)" : "transparent",
+                        }}
+                        aria-label={f.path}
                       >
-                        {badge.label}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
-                          {name}
-                        </div>
-                        {dir && (
-                          <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
-                            {dir}
+                        <span
+                          className="w-[17px] h-[17px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
+                          style={{ backgroundColor: badge.bg, color: badge.fg }}
+                        >
+                          {badge.label}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                            {name}
                           </div>
-                        )}
-                      </div>
-                      <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
-                        +{f.additions}/-{f.deletions}
-                      </span>
-                    </button>
-                  );
-                })
+                          {!tree && dir && (
+                            <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                              {dir}
+                            </div>
+                          )}
+                        </div>
+                        <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
+                          +{f.additions}/-{f.deletions}
+                        </span>
+                      </button>
+                    );
+                  }}
+                </GitFileList>
               )}
             </div>
           </aside>

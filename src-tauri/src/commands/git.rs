@@ -624,30 +624,47 @@ fn map_graph_nodes(graph: core_git::CommitGraph) -> UiCommitGraphPage {
     }
 }
 
-#[tauri::command]
-pub fn git_status(workspace_path: String) -> Result<UiGitRepoStatus, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    build_repo_status(&repo)
+// Git 子进程和补丁解析会阻塞，连续审阅时不要让它们占用桌面窗口线程。
+async fn read_git<T: Send + 'static>(
+    workspace: String,
+    read: impl FnOnce(GitRepo) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = GitRepo::discover(&workspace).map_err(|e| e.to_string())?;
+        read(repo)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn git_commit_graph(
+pub async fn git_status(workspace_path: String) -> Result<UiGitRepoStatus, String> {
+    read_git(workspace_path, move |repo| {
+        build_repo_status(&repo)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn git_commit_graph(
     workspace_path: String,
     limit: Option<usize>,
     search: Option<String>,
 ) -> Result<Vec<UiGraphCommitNode>, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let query = CommitGraphQuery {
-        limit: limit.unwrap_or(50),
-        search,
-        ..CommitGraphQuery::default()
-    };
-    let graph = repo.commit_graph(&query).map_err(|e| e.to_string())?;
-    Ok(map_graph_nodes(graph).commits)
+    read_git(workspace_path, move |repo| {
+        let query = CommitGraphQuery {
+            limit: limit.unwrap_or(50),
+            search,
+            ..CommitGraphQuery::default()
+        };
+        let graph = repo.commit_graph(&query).map_err(|e| e.to_string())?;
+        Ok(map_graph_nodes(graph).commits)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn git_commit_graph_page(
+pub async fn git_commit_graph_page(
     workspace_path: String,
     limit: Option<usize>,
     skip: Option<usize>,
@@ -663,121 +680,148 @@ pub fn git_commit_graph_page(
     regex_search: Option<bool>,
     case_sensitive: Option<bool>,
 ) -> Result<UiCommitGraphPage, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let query = CommitGraphQuery {
-        limit: limit.unwrap_or(100),
-        skip: skip.unwrap_or(0),
-        search,
-        author,
-        path,
-        branch,
-        all_refs: all_refs.unwrap_or(true),
-        since,
-        until,
-        first_parent: first_parent.unwrap_or(false),
-        no_merges: no_merges.unwrap_or(false),
-        regex_search: regex_search.unwrap_or(false),
-        case_sensitive: case_sensitive.unwrap_or(false),
-    };
-    let graph = repo.commit_graph(&query).map_err(|e| e.to_string())?;
-    Ok(map_graph_nodes(graph))
+    read_git(workspace_path, move |repo| {
+        let query = CommitGraphQuery {
+            limit: limit.unwrap_or(100),
+            skip: skip.unwrap_or(0),
+            search,
+            author,
+            path,
+            branch,
+            all_refs: all_refs.unwrap_or(true),
+            since,
+            until,
+            first_parent: first_parent.unwrap_or(false),
+            no_merges: no_merges.unwrap_or(false),
+            regex_search: regex_search.unwrap_or(false),
+            case_sensitive: case_sensitive.unwrap_or(false),
+        };
+        let graph = repo.commit_graph(&query).map_err(|e| e.to_string())?;
+        Ok(map_graph_nodes(graph))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn git_commit_files(
+pub async fn git_commit_files(
     workspace_path: String,
     oid: String,
 ) -> Result<Vec<UiCommitFileChange>, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let files = repo.commit_files(&oid).map_err(|e| e.to_string())?;
-    Ok(files.into_iter().map(map_commit_file_change).collect())
+    read_git(workspace_path, move |repo| {
+        let files = repo.commit_files(&oid).map_err(|e| e.to_string())?;
+        Ok(files.into_iter().map(map_commit_file_change).collect())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn git_commit_file_diff(
+pub async fn git_commit_file_diff(
     workspace_path: String,
     oid: String,
     file_path: String,
     ignore_whitespace: Option<bool>,
     context_lines: Option<u32>,
 ) -> Result<UiGitFileDiff, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let diff = repo
-        .commit_file_diff_with_options(
-            &oid,
-            &file_path,
-            ignore_whitespace.unwrap_or(false),
-            context_lines.unwrap_or(3),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(match diff {
-        Some(fd) => map_file_diff(fd, true),
-        None => empty_file_diff(file_path, true),
+    read_git(workspace_path, move |repo| {
+        let diff = repo
+            .commit_file_diff_with_options(
+                &oid,
+                &file_path,
+                ignore_whitespace.unwrap_or(false),
+                context_lines.unwrap_or(3),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(match diff {
+            Some(fd) => map_file_diff(fd, true),
+            None => empty_file_diff(file_path, true),
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn git_compare_refs_files(
+pub async fn git_compare_refs_files(
     workspace_path: String,
     base_ref: String,
     target_ref: Option<String>,
 ) -> Result<Vec<UiCommitFileChange>, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let files = repo
-        .compare_refs_files(&base_ref, target_ref.as_deref())
-        .map_err(|e| e.to_string())?;
-    Ok(files.into_iter().map(map_commit_file_change).collect())
+    read_git(workspace_path, move |repo| {
+        let files = repo
+            .compare_refs_files(&base_ref, target_ref.as_deref())
+            .map_err(|e| e.to_string())?;
+        Ok(files.into_iter().map(map_commit_file_change).collect())
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn git_compare_refs_file_diff(
+pub async fn git_compare_refs_file_diff(
     workspace_path: String,
     base_ref: String,
     target_ref: Option<String>,
     file_path: String,
 ) -> Result<UiGitFileDiff, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let diff = repo
-        .compare_refs_file_diff(&base_ref, target_ref.as_deref(), &file_path)
-        .map_err(|e| e.to_string())?;
-    Ok(match diff {
-        Some(fd) => map_file_diff(fd, false),
-        None => empty_file_diff(file_path, false),
+    read_git(workspace_path, move |repo| {
+        let diff = repo
+            .compare_refs_file_diff(&base_ref, target_ref.as_deref(), &file_path)
+            .map_err(|e| e.to_string())?;
+        Ok(match diff {
+            Some(fd) => map_file_diff(fd, false),
+            None => empty_file_diff(file_path, false),
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn git_file_diff(
+pub async fn git_file_diff(
     workspace_path: String,
     file_path: String,
     staged: bool,
     ignore_whitespace: Option<bool>,
     context_lines: Option<u32>,
 ) -> Result<UiGitFileDiff, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let diff = repo
-        .diff_file_with_options(
-            &file_path,
-            staged,
-            ignore_whitespace.unwrap_or(false),
-            context_lines.unwrap_or(3),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(match diff {
-        Some(fd) => map_file_diff(fd, staged),
-        None => empty_file_diff(file_path, staged),
+    read_git(workspace_path, move |repo| {
+        let diff = repo
+            .diff_file_with_options(
+                &file_path,
+                staged,
+                ignore_whitespace.unwrap_or(false),
+                context_lines.unwrap_or(3),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(match diff {
+            Some(fd) => map_file_diff(fd, staged),
+            None => empty_file_diff(file_path, staged),
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub fn git_show_file(
+pub async fn git_show_file(
     workspace_path: String,
     rev: Option<String>,
     file_path: String,
 ) -> Result<Option<String>, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    repo.show_file_at_ref(rev.as_deref(), &file_path)
-        .map_err(|e| e.to_string())
+    read_git(workspace_path, move |repo| {
+        repo.show_file_at_ref(rev.as_deref(), &file_path)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn git_stage_files(
+    workspace_path: String,
+    file_paths: Vec<String>,
+) -> Result<UiGitRepoStatus, String> {
+    read_git(workspace_path, move |repo| {
+        let paths: Vec<_> = file_paths.iter().map(String::as_str).collect();
+        repo.stage_files(&paths).map_err(|e| e.to_string())?;
+        build_repo_status(&repo)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1552,33 +1596,35 @@ fn build_heuristic_commit_message(diffs: &[FileDiff]) -> UiGeneratedCommitMessag
 /* ==================== Conflict, Rebase & Checkpoints ==================== */
 
 #[tauri::command]
-pub fn git_get_conflict(
+pub async fn git_get_conflict(
     workspace_path: String,
     file_path: String,
 ) -> Result<UiConflictFile, String> {
-    let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    let cf = repo
-        .get_conflict_file(&file_path)
-        .map_err(|e| e.to_string())?;
-    Ok(UiConflictFile {
-        path: cf.path,
-        base_text: cf.base.unwrap_or_default(),
-        ours_text: cf.ours.clone().unwrap_or_default(),
-        theirs_text: cf.theirs.unwrap_or_default(),
-        merged_text: cf.working_tree.or(cf.ours).unwrap_or_default(),
-        hunks: cf
-            .hunks
-            .into_iter()
-            .map(|h| UiConflictHunk {
-                index: h.index,
-                ours_label: h.ours_label,
-                theirs_label: h.theirs_label,
-                base: h.base_content.unwrap_or_default(),
-                ours: h.ours_content,
-                theirs: h.theirs_content,
-            })
-            .collect(),
+    read_git(workspace_path, move |repo| {
+        let cf = repo
+            .get_conflict_file(&file_path)
+            .map_err(|e| e.to_string())?;
+        Ok(UiConflictFile {
+            path: cf.path,
+            base_text: cf.base.unwrap_or_default(),
+            ours_text: cf.ours.clone().unwrap_or_default(),
+            theirs_text: cf.theirs.unwrap_or_default(),
+            merged_text: cf.working_tree.or(cf.ours).unwrap_or_default(),
+            hunks: cf
+                .hunks
+                .into_iter()
+                .map(|h| UiConflictHunk {
+                    index: h.index,
+                    ours_label: h.ours_label,
+                    theirs_label: h.theirs_label,
+                    base: h.base_content.unwrap_or_default(),
+                    ours: h.ours_content,
+                    theirs: h.theirs_content,
+                })
+                .collect(),
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -1586,9 +1632,10 @@ pub fn git_resolve_conflict(
     workspace_path: String,
     file_path: String,
     resolved_content: String,
+    expected_text: String,
 ) -> Result<UiGitRepoStatus, String> {
     let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    repo.resolve_conflict(&file_path, &resolved_content)
+    repo.resolve_reviewed_conflict(&file_path, &expected_text, &resolved_content)
         .map_err(|e| e.to_string())?;
     build_repo_status(&repo)
 }
@@ -1745,6 +1792,53 @@ pub fn git_create_checkpoint(
         ),
         tree_oid: cp.tree_oid,
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointReview {
+    version: String,
+    files: Vec<UiGitFileDiff>,
+    reversible: Vec<String>,
+}
+
+/// 返回快照与当前磁盘的差异及版本，仓库或快照不可用时返回错误。
+#[tauri::command]
+pub async fn git_review_checkpoint(workspace_path: String, ref_name: String) -> Result<CheckpointReview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
+        let (version, files) = repo.review_checkpoint(&ref_name).map_err(|e| e.to_string())?;
+        let reversible = files.iter()
+            .filter(|f| f.status == FileChangeKind::Modified && !f.is_binary && f.old_mode == f.new_mode)
+            .map(|f| f.path.clone())
+            .collect();
+        Ok(CheckpointReview {
+            version,
+            files: files.into_iter().map(|file| map_file_diff(file, false)).collect(),
+            reversible,
+        })
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// 按已预览版本撤回单块或整份快照，返回自动备份引用。整份恢复必须显式指定。
+#[tauri::command]
+pub async fn git_undo_checkpoint_review(
+    workspace_path: String,
+    ref_name: String,
+    version: String,
+    file_path: Option<String>,
+    hunk_index: Option<usize>,
+    restore_all: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
+        let target = match (file_path.as_deref(), hunk_index, restore_all) {
+            (Some(path), Some(index), false) => Some((path, index)),
+            (None, None, true) => None,
+            _ => return Err("撤回范围不明确".into()),
+        };
+        repo.undo_checkpoint_review(&ref_name, &version, target).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

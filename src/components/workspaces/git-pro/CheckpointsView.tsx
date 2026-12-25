@@ -24,7 +24,7 @@ interface CheckpointsViewProps {
   onCheckoutDetached: (target: string) => Promise<void>;
   onCreateCheckpoint: (label?: string) => Promise<void>;
   onLoadCheckpointDiff: (refName: string) => Promise<string>;
-  onRestoreCheckpoint: (refName: string) => Promise<void>;
+  onRestoreCheckpoint: (refName: string) => void;
   onDeleteCheckpoint: (refName: string) => Promise<void>;
   onClearCheckpoints: () => Promise<void>;
 }
@@ -50,8 +50,6 @@ export function CheckpointsView({
   const [diffByRef, setDiffByRef] = useState<Record<string, string>>({});
   const [loadingDiffRef, setLoadingDiffRef] = useState<string | null>(null);
 
-  const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
-  const [restoringRef, setRestoringRef] = useState<string | null>(null);
   const [confirmDeleteRef, setConfirmDeleteRef] = useState<string | null>(null);
   const [deletingRef, setDeletingRef] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -91,21 +89,6 @@ export function CheckpointsView({
       }));
     } finally {
       setLoadingDiffRef(null);
-    }
-  };
-
-  const handleConfirmRestore = async (refName: string) => {
-    setRestoringRef(refName);
-    setConfirmRestoreRef(null);
-    try {
-      await onRestoreCheckpoint(refName);
-      setDiffByRef((prev) => {
-        const next = { ...prev };
-        delete next[refName];
-        return next;
-      });
-    } finally {
-      setRestoringRef(null);
     }
   };
 
@@ -306,8 +289,6 @@ export function CheckpointsView({
                   const isExpanded = expandedRef === chk.refName;
                   const isLoadingDiff = loadingDiffRef === chk.refName;
                   const diffText = diffByRef[chk.refName];
-                  const isConfirmingRestore = confirmRestoreRef === chk.refName;
-                  const isRestoring = restoringRef === chk.refName;
 
                   return (
                     <div key={chk.refName} className="relative">
@@ -379,36 +360,10 @@ export function CheckpointsView({
                               <span>差异预览</span>
                             </button>
 
-                            {isConfirmingRestore ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={isRestoring}
-                                  onClick={() => void handleConfirmRestore(chk.refName)}
-                                  className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
-                                >
-                                  {isRestoring ? "恢复中..." : "确认覆盖工作区"}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isRestoring}
-                                  onClick={() => setConfirmRestoreRef(null)}
-                                  className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
-                                >
-                                  取消
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isRestoring}
-                                onClick={() => setConfirmRestoreRef(chk.refName)}
-                                className="rw-btn rw-btn-teal py-1 px-2.5 text-footnote"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>{isRestoring ? "恢复中..." : "无损恢复"}</span>
-                              </button>
-                            )}
+                            <button type="button" onClick={() => onRestoreCheckpoint(chk.refName)}
+                              className="rw-btn rw-btn-teal py-1 px-2.5 text-footnote">
+                              <RotateCcw className="w-3 h-3" />审阅与恢复
+                            </button>
 
                             {confirmDeleteRef === chk.refName ? (
                               <div className="flex items-center gap-1">

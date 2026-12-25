@@ -16,6 +16,7 @@ import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { getAppIconPreset } from "@/lib/app-icons";
 import { getPathBasename } from "@/lib/file-path";
+import { useI18n } from "@/lib/i18n";
 import { RunConfigsWidget } from "./RunConfigsWidget";
 
 type OpenPopover = null | "workspace" | "run";
@@ -37,9 +38,11 @@ export function TopHeader() {
     setCommandPaletteOpen,
     gitStatus,
     preferences,
+    splashFlying,
     isTauri,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
   const activeAppIcon = getAppIconPreset(preferences.appIcon);
   const { formatShortcut } = useKeymap();
   const paletteShortcut = formatShortcut("workbench.commandPalette");
@@ -130,8 +133,8 @@ export function TopHeader() {
   const projectName = hasWorkspace
     ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
     : hasStandaloneFiles
-      ? getPathBasename(activeEditorStatus?.path || standaloneFiles[0] || "") || "外部文件"
-      : "无项目 · 快速对话";
+      ? getPathBasename(activeEditorStatus?.path || standaloneFiles[0] || "") || tr("外部文件", "External File")
+      : tr("无项目 · 快速对话", "Scratchpad · Quick Chat");
 
   const isMac =
     typeof navigator !== "undefined" &&
@@ -161,7 +164,7 @@ export function TopHeader() {
       >
         {/* LEFT: Brand Home Button + Workspace Switcher */}
         <div className="flex items-center gap-2 min-w-0">
-          <Tooltip label={launchpadOpen ? "关闭启动台" : "返回项目启动台"} side="bottom">
+          <Tooltip label={launchpadOpen ? tr("关闭启动台", "Close Launchpad") : tr("返回项目启动台", "Open Launchpad")} side="bottom">
             <button
               type="button"
               onClick={() => {
@@ -171,9 +174,11 @@ export function TopHeader() {
               className="flex items-center gap-2 px-1.5 py-1 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <img
+                data-rw-brand-logo="true"
                 src={activeAppIcon.png}
                 alt="RiffWave"
-                className="w-[22px] h-[22px] shrink-0"
+                className="w-[22px] h-[22px] shrink-0 transition-opacity duration-150"
+                style={{ opacity: splashFlying ? 0 : 1 }}
               />
               <span className="font-display font-semibold text-body-sm tracking-tight text-[var(--text-primary)]">
                 RiffWave
@@ -197,9 +202,9 @@ export function TopHeader() {
                 borderColor: openMenu === "workspace" ? "var(--border-strong)" : "var(--border-subtle)",
                 color: "var(--text-primary)",
               }}
-              title={hasWorkspace ? workspacePath : "切换项目或进入启动台"}
+              title={hasWorkspace ? workspacePath : tr("切换项目或进入启动台", "Switch project or open Launchpad")}
               aria-expanded={openMenu === "workspace"}
-              aria-label="切换项目目录"
+              aria-label={tr("切换项目目录", "Switch project folder")}
             >
               <FolderOpen className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
               <span className="max-w-[160px] truncate">{projectName}</span>
@@ -228,7 +233,7 @@ export function TopHeader() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-footnote font-semibold text-[var(--text-secondary)]">
-                    项目工作区
+                    {tr("项目工作区", "Workspace")}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -240,7 +245,7 @@ export function TopHeader() {
                       className="rw-btn rw-btn-ghost text-footnote py-1 px-2"
                     >
                       <Home className="w-3 h-3" />
-                      启动台
+                      {tr("启动台", "Launchpad")}
                     </button>
                     {isTauri && (
                       <>
@@ -253,7 +258,7 @@ export function TopHeader() {
                           className="rw-btn text-footnote py-1 px-2"
                         >
                           <FileText className="w-3 h-3" />
-                          打开文件
+                          {tr("打开文件", "Open File")}
                         </button>
                         <button
                           type="button"
@@ -264,7 +269,7 @@ export function TopHeader() {
                           className="rw-btn text-footnote py-1 px-2"
                         >
                           <FolderOpen className="w-3 h-3" />
-                          浏览目录
+                          {tr("浏览目录", "Browse")}
                         </button>
                       </>
                     )}
@@ -290,11 +295,11 @@ export function TopHeader() {
                     value={draftPath}
                     onChange={(e) => setDraftPath(e.target.value)}
                     className="rw-input flex-1 font-mono-code text-footnote"
-                    placeholder="输入本地项目路径（回车切换）..."
-                    aria-label="工作区路径输入框"
+                    placeholder={tr("输入本地项目路径（回车切换）...", "Enter local project path (Enter to open)...")}
+                    aria-label={tr("工作区路径输入框", "Workspace path input")}
                   />
                   <button type="submit" className="rw-btn rw-btn-primary text-footnote">
-                    打开
+                    {tr("打开", "Open")}
                   </button>
                 </form>
 
@@ -302,7 +307,7 @@ export function TopHeader() {
                 {recentWorkspaces.length > 0 && (
                   <div className="space-y-1 pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="text-caption font-medium text-[var(--text-muted)] px-1 pb-0.5">
-                      最近打开
+                      {tr("最近打开", "Recent Projects")}
                     </div>
                     <div className="max-h-[180px] overflow-y-auto rw-scroll space-y-0.5">
                       {recentWorkspaces.slice(0, 6).map((ws) => {
@@ -336,7 +341,9 @@ export function TopHeader() {
 
                 {hasWorkspace && (
                   <div className="pt-2 border-t flex justify-between items-center" style={{ borderColor: "var(--border-subtle)" }}>
-                    <span className="text-caption text-[var(--text-muted)]">可随时关闭项目进入无项目模式</span>
+                    <span className="text-caption text-[var(--text-muted)]">
+                      {tr("可随时关闭项目进入无项目模式", "Close anytime to enter scratchpad mode")}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -346,7 +353,7 @@ export function TopHeader() {
                       className="rw-btn rw-btn-ghost text-footnote py-1 px-2 text-[var(--status-err)]"
                     >
                       <X className="w-3 h-3" />
-                      关闭项目
+                      {tr("关闭项目", "Close Project")}
                     </button>
                   </div>
                 )}
@@ -372,7 +379,7 @@ export function TopHeader() {
           )}
 
           {/* Command Palette Trigger */}
-          <Tooltip label="打开命令面板" shortcut={paletteShortcut || undefined} side="bottom">
+          <Tooltip label={tr("打开命令面板", "Open Command Palette")} shortcut={paletteShortcut || undefined} side="bottom">
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
@@ -382,10 +389,10 @@ export function TopHeader() {
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-muted)",
               }}
-              aria-label="打开命令面板"
+              aria-label={tr("打开命令面板", "Open Command Palette")}
             >
               <Search className="w-3 h-3" />
-              <span className="hidden lg:inline">命令</span>
+              <span className="hidden lg:inline">{tr("命令", "Commands")}</span>
               {paletteShortcut && <Kbd>{paletteShortcut}</Kbd>}
             </button>
           </Tooltip>
@@ -400,8 +407,8 @@ export function TopHeader() {
                 type="button"
                 onClick={handleMinimize}
                 className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                title="最小化"
-                aria-label="最小化窗口"
+                title={tr("最小化", "Minimize")}
+                aria-label={tr("最小化窗口", "Minimize window")}
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -409,8 +416,8 @@ export function TopHeader() {
                 type="button"
                 onClick={handleToggleMaximize}
                 className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-                title={isMaximized ? "还原窗口" : "最大化窗口"}
-                aria-label={isMaximized ? "还原窗口" : "最大化窗口"}
+                title={isMaximized ? tr("还原窗口", "Restore window") : tr("最大化窗口", "Maximize window")}
+                aria-label={isMaximized ? tr("还原窗口", "Restore window") : tr("最大化窗口", "Maximize window")}
               >
                 {isMaximized ? (
                   <Copy className="w-3 h-3 rotate-180" />
@@ -422,8 +429,8 @@ export function TopHeader() {
                 type="button"
                 onClick={handleCloseWindow}
                 className="w-[44px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
-                title="关闭窗口"
-                aria-label="关闭窗口"
+                title={tr("关闭窗口", "Close window")}
+                aria-label={tr("关闭窗口", "Close window")}
               >
                 <X className="w-4 h-4" />
               </button>

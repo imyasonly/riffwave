@@ -760,6 +760,82 @@ fn extract_generic(content: &str, out: &mut Vec<SymbolItem>) {
     }
 }
 
+fn symbol_walker(root: &Path) -> WalkBuilder {
+    let mut walker = WalkBuilder::new(root);
+    walker
+        .standard_filters(false)
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .ignore(true)
+        .parents(false)
+        .require_git(false)
+        .follow_links(false)
+        .sort_by_file_path(|a, b| a.cmp(b))
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            !matches!(
+                name.as_ref(),
+                ".git" | "node_modules" | "target" | "dist" | "build" | ".idea" | ".winc"
+            )
+        });
+    walker
+}
+
+/// 在工作区磁盘文件中按名称片段查找声明，返回路径及编辑器 UTF-16 坐标。
+/// 跳过忽略项、二进制与超限文件。取消时舍弃已扫描结果，根目录无效时返回错误。
+pub fn workspace_symbols(
+    root: &Path,
+    query: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<(String, SymbolItem)>> {
+    let query = query.trim().to_lowercase();
+    let mut matches = Vec::new();
+    if query.is_empty() {
+        return Ok(matches);
+    }
+    let root = resolve_workspace_root(root)?;
+    for result in symbol_walker(&root).build() {
+        if cancelled() {
+            return Ok(Vec::new());
+        }
+        let Ok(entry) = result else { continue };
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.len() > DEFAULT_MAX_SEARCH_FILE_BYTES {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(content) = std::fs::read_to_string(path) else { continue };
+        if content.as_bytes().contains(&0) || !content.to_lowercase().contains(&query) {
+            continue;
+        }
+        let relative = to_relative_slash_path(&root, path);
+        for item in extract_file_symbols(&content, &detect_language(path)) {
+            if item.name.to_lowercase().contains(&query) {
+                matches.push((relative.clone(), item));
+                if matches.len() >= DEFAULT_MAX_SYMBOL_LOCATIONS {
+                    break;
+                }
+            }
+        }
+        if matches.len() >= DEFAULT_MAX_SYMBOL_LOCATIONS {
+            break;
+        }
+    }
+    matches.sort_by_cached_key(|(_, item)| {
+        let name = item.name.to_lowercase();
+        (name != query, !name.starts_with(&query), name)
+    });
+    Ok(matches)
+}
+
+
 /// Finds likely definitions of `symbol` across `workspace_root`, prioritizing `current_file`.
 pub fn find_symbol_definitions(
     workspace_root: &Path,
@@ -802,28 +878,7 @@ pub fn find_symbol_definitions_with_context(
         visited.insert(cur_rel.clone());
     }
 
-    let mut walker = WalkBuilder::new(&canon_root);
-    walker
-        .standard_filters(false)
-        .hidden(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .ignore(true)
-        .parents(false)
-        .require_git(false)
-        .follow_links(false)
-        .sort_by_file_path(|a, b| a.cmp(b))
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            let name = entry.file_name().to_string_lossy();
-            !matches!(
-                name.as_ref(),
-                ".git" | "node_modules" | "target" | "dist" | "build" | ".idea" | ".winc"
-            )
-        });
-
+    let walker = symbol_walker(&canon_root);
     for result in walker.build() {
         if locations.len() >= DEFAULT_MAX_SYMBOL_LOCATIONS {
             break;
@@ -1412,6 +1467,28 @@ fn extract_c_like(content: &str, out: &mut Vec<SymbolItem>) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn workspace_symbols_respect_filters_and_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(".gitignore"), "ignored.ts\n").unwrap();
+        fs::write(root.join("ignored.ts"), "export function payment() {}").unwrap();
+        fs::write(root.join("a.rs"), "pub fn process_payment() {}").unwrap();
+        fs::write(root.join("b.ts"), "\nexport function Payment() {}").unwrap();
+        fs::write(root.join("binary.ts"), "export function Payment() {}\0").unwrap();
+        let results = workspace_symbols(root, "pAYment", || false).unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].0, "b.ts");
+        assert_eq!(results[0].1.line, 2);
+        assert_eq!(results[0].1.col, 17);
+        let count = std::cell::Cell::new(0);
+        assert!(workspace_symbols(root, "payment", || {
+            count.set(count.get() + 1);
+            count.get() > 3
+        }).unwrap().is_empty());
+        assert_eq!(count.get(), 4);
+    }
 
     #[test]
     fn extracts_java_types_methods_and_ignores_calls() {

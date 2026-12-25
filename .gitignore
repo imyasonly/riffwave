@@ -8,3 +8,4 @@ dist/
 Thumbs.db
 src-tauri/gen/
 src-tauri/target/
+crates/*/tests/

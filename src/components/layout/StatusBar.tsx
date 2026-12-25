@@ -17,6 +17,7 @@ import {
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath } from "@/lib/file-path";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { THEME_PRESETS, type SymbolItem } from "@/types/riffwave";
 import { getLanguageDotColor, getSymbolKindBadge } from "@/components/workspaces/code-diff/types";
@@ -48,6 +49,7 @@ export function StatusBar() {
     gitLogUnreadAlerts,
   } = useWorkbench();
   const { presetShortName, conflicts } = useKeymap();
+  const { tr } = useI18n();
 
   const [popover, setPopover] = useState<BreadcrumbPopover>(null);
   const [symbols, setSymbols] = useState<SymbolItem[]>([]);
@@ -296,15 +298,18 @@ export function StatusBar() {
               type="button"
               onClick={() => openSettings("editor")}
               className="hover:text-[var(--text-primary)] px-1 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
-              title="点击调整自动保存设置"
+              title={tr("点击调整自动保存设置", "Click to configure Auto Save")}
             >
               {preferences.autoSave === "off"
-                ? "自动保存 · 关"
+                ? tr("自动保存 · 关", "Auto Save · Off")
                 : preferences.autoSave === "afterDelay"
-                  ? `自动保存 · ${Math.round(preferences.autoSaveDelay / 100) / 10}s`
+                  ? tr(
+                      `自动保存 · ${Math.round(preferences.autoSaveDelay / 100) / 10}s`,
+                      `Auto Save · ${Math.round(preferences.autoSaveDelay / 100) / 10}s`
+                    )
                   : preferences.autoSave === "onFocusChange"
-                    ? "自动保存 · 失焦"
-                    : "自动保存 · 切窗"}
+                    ? tr("自动保存 · 失焦", "Auto Save · Blur")
+                    : tr("自动保存 · 切窗", "Auto Save · Window")}
             </button>
           </div>
         )}
@@ -337,11 +342,11 @@ export function StatusBar() {
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)", fontWeight: 600 }
                 : undefined
             }
-            title="打开/折叠集成终端 (Ctrl+` / Alt+F12)"
-            aria-label="打开或折叠集成终端"
+            title={tr("打开/折叠集成终端 (Ctrl+` / Alt+F12)", "Toggle integrated terminal (Ctrl+` / Alt+F12)")}
+            aria-label={tr("打开或折叠集成终端", "Toggle integrated terminal")}
           >
             <Terminal className="w-3.5 h-3.5" />
-            <span>终端</span>
+            <span>{tr("终端", "Terminal")}</span>
             {activeTerminalCount > 0 && (
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -359,11 +364,11 @@ export function StatusBar() {
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)", fontWeight: 600 }
                 : undefined
             }
-            title="查看实时 Git 命令执行日志（Fetch / Pull / Push / Commit 输出与警告）"
-            aria-label="打开 Git 控制台日志"
+            title={tr("查看实时 Git 命令执行日志（Fetch / Pull / Push / Commit 输出与警告）", "View live Git command logs")}
+            aria-label={tr("打开 Git 控制台日志", "Open Git Console log")}
           >
             <ScrollText className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Git 日志</span>
+            <span className="hidden sm:inline">{tr("Git 日志", "Git Log")}</span>
             {gitLogUnreadAlerts > 0 && (
               <span
                 className="px-1 rounded-full text-micro font-semibold tabular-nums leading-[14px]"
@@ -435,8 +440,8 @@ export function StatusBar() {
             type="button"
             onClick={() => openSettings("appearance")}
             className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title={`设置中心 (Ctrl+,) · ${isTauri ? "Tauri Rust" : "Web Preview"}`}
-            aria-label="打开设置中心"
+            title={tr(`设置中心 (Ctrl+,) · ${isTauri ? "Tauri Rust" : "Web Preview"}`, `Settings (Ctrl+,) · ${isTauri ? "Tauri Rust" : "Web Preview"}`)}
+            aria-label={tr("打开设置中心", "Open Settings")}
           >
             <Settings className="w-3.5 h-3.5" />
           </button>

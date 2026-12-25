@@ -17,17 +17,18 @@ import {
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { getAppIconPreset } from "@/lib/app-icons";
+import { getThemePresetCopy, useI18n } from "@/lib/i18n";
 import { THEME_PRESETS } from "@/types/riffwave";
 
-function formatRelativeDate(iso: string): string {
+function formatRelativeDate(iso: string, en = false): string {
   const diffMs = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(diffMs) || diffMs < 60_000) return "刚刚";
+  if (!Number.isFinite(diffMs) || diffMs < 60_000) return en ? "Just now" : "刚刚";
   const mins = Math.floor(diffMs / 60_000);
-  if (mins < 60) return `${mins} 分钟前`;
+  if (mins < 60) return en ? `${mins}m ago` : `${mins} 分钟前`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} 小时前`;
+  if (hrs < 24) return en ? `${hrs}h ago` : `${hrs} 小时前`;
   const days = Math.floor(hrs / 24);
-  return `${days} 天前`;
+  return en ? `${days}d ago` : `${days} 天前`;
 }
 
 export function WorkspaceLaunchpad() {
@@ -56,6 +57,7 @@ export function WorkspaceLaunchpad() {
   const [manualOpen, setManualOpen] = useState(false);
   const [pathDraft, setPathDraft] = useState("");
   const [search, setSearch] = useState("");
+  const { lang, isEn, tr } = useI18n();
   const activeAppIcon = getAppIconPreset(preferences.appIcon);
 
   const readyProviders = useMemo(
@@ -121,11 +123,14 @@ export function WorkspaceLaunchpad() {
                   border: "1px solid var(--border-subtle)",
                 }}
               >
-                {isTauri ? "Rust 原生桌面端" : "浏览器预览模式"}
+                {isTauri ? tr("Rust 原生桌面端", "Rust Native Desktop") : tr("浏览器预览模式", "Web Preview")}
               </span>
             </div>
             <p className="text-body-sm text-[var(--text-secondary)] m-0 max-w-[56ch]">
-              面向 Vibe Coder 与现代开发者的原生轻量工作台。先打开一个本地项目，或直接进入无项目对话模式。
+              {tr(
+                "面向 Vibe Coder 与现代开发者的原生轻量工作台。先打开一个本地项目，或直接进入无项目对话模式。",
+                "A lightweight native workbench for vibe coders and modern developers. Open a local project or jump straight into scratchpad chat."
+              )}
             </p>
           </div>
 
@@ -135,7 +140,8 @@ export function WorkspaceLaunchpad() {
               onClick={() => setLaunchpadOpen(false)}
               className="rw-btn"
             >
-              返回当前项目：{workspacePath.split(/[\\/]/).filter(Boolean).pop()}
+              {tr("返回当前项目：", "Back to project: ")}
+              {workspacePath.split(/[\\/]/).filter(Boolean).pop()}
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           )}
@@ -161,7 +167,7 @@ export function WorkspaceLaunchpad() {
                   className="rw-btn rw-btn-primary h-9 px-4 text-body-sm"
                 >
                   <FolderOpen className="w-4 h-4" />
-                  打开本地项目目录
+                  {tr("打开本地项目目录", "Open Local Project")}
                 </button>
                 {isTauri && (
                   <button
@@ -170,7 +176,7 @@ export function WorkspaceLaunchpad() {
                     className="rw-btn h-9 px-3.5 text-body-sm"
                   >
                     <FileText className="w-4 h-4 text-[var(--accent-primary)]" />
-                    打开本地文件
+                    {tr("打开本地文件", "Open File")}
                   </button>
                 )}
                 <button
@@ -179,7 +185,7 @@ export function WorkspaceLaunchpad() {
                   className="rw-btn h-9 px-3.5 text-body-sm"
                 >
                   <MessageSquarePlus className="w-4 h-4 text-[var(--accent-primary)]" />
-                  无项目快速对话
+                  {tr("无项目快速对话", "Quick Chat")}
                 </button>
                 <button
                   type="button"
@@ -187,7 +193,7 @@ export function WorkspaceLaunchpad() {
                   className="rw-btn h-9 px-3.5 text-body-sm"
                 >
                   <SlidersHorizontal className="w-4 h-4" />
-                  配置模型与网关
+                  {tr("配置模型与网关", "Models & Gateway")}
                 </button>
               </div>
 
@@ -258,7 +264,9 @@ export function WorkspaceLaunchpad() {
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-body-sm font-semibold text-[var(--text-primary)]">最近打开的项目</span>
+                  <span className="text-body-sm font-semibold text-[var(--text-primary)]">
+                    {tr("最近打开的项目", "Recent Projects")}
+                  </span>
                   <span className="text-footnote font-mono-code text-[var(--text-muted)]">
                     {recentWorkspaces.length}
                   </span>
@@ -341,7 +349,7 @@ export function WorkspaceLaunchpad() {
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-caption text-[var(--text-muted)] mr-1">
-                          {formatRelativeDate(ws.lastOpenedAt)}
+                          {formatRelativeDate(ws.lastOpenedAt, isEn)}
                         </span>
                         <button
                           type="button"
@@ -491,11 +499,12 @@ export function WorkspaceLaunchpad() {
               }}
             >
               <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                外观主题（4 套内置预设）
+                {tr("外观主题（4 套内置预设）", "Appearance (4 Built-in Presets)")}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {THEME_PRESETS.map((preset) => {
                   const active = themePreset === preset.id;
+                  const copy = getThemePresetCopy(preset.id, lang);
                   return (
                     <button
                       key={preset.id}
@@ -509,10 +518,10 @@ export function WorkspaceLaunchpad() {
                     >
                       <div className="min-w-0">
                         <div className="text-footnote font-medium text-[var(--text-primary)] truncate">
-                          {preset.name}
+                          {copy.name}
                         </div>
                         <div className="text-caption text-[var(--text-muted)] truncate">
-                          {preset.subtitle}
+                          {copy.subtitle}
                         </div>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">

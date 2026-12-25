@@ -1,5 +1,4 @@
 import { tokenizeCodeLine, type SyntaxToken } from "@/lib/syntax";
-import type { ConflictHunk } from "@/types/riffwave";
 
 export type GitSubView =
   | "graph"
@@ -16,8 +15,6 @@ export interface DiffDisplayOptions {
   ignoreWhitespace: boolean;
   contextLines: number;
 }
-
-export type ConflictChoice = "ours" | "theirs" | "both";
 
 /** Theme-harmonious lane colors strictly derived from CSS semantic variables */
 export const GRAPH_LANE_COLORS = [
@@ -84,67 +81,4 @@ export function statusBadgeStyle(code: string): { bg: string; fg: string; label:
     default:
       return { bg: "var(--status-warn-soft)", fg: "var(--status-warn)", label: code || "M" };
   }
-}
-
-export interface ConflictMarkerSpan {
-  start: number;
-  end: number;
-  ours: string;
-  theirs: string;
-}
-
-const CONFLICT_BLOCK_RE =
-  /^<{7}[^\n]*\r?\n([\s\S]*?)(?:^\|{7}[^\n]*\r?\n[\s\S]*?)?^={7}\r?\n([\s\S]*?)^>{7}[^\n]*(?:\r?\n|$)/gm;
-
-export function countConflictMarkers(text: string): number {
-  CONFLICT_BLOCK_RE.lastIndex = 0;
-  let count = 0;
-  while (CONFLICT_BLOCK_RE.exec(text) !== null) {
-    count += 1;
-  }
-  return count;
-}
-
-/**
- * Rebuild merged conflict text from the original conflict working tree by applying per-hunk user choices.
- * Falls back cleanly if conflict markers cannot be matched by index.
- */
-export function applyHunkChoicesToText(
-  originalMerged: string,
-  hunks: ConflictHunk[],
-  choices: Record<number, ConflictChoice>
-): string {
-  CONFLICT_BLOCK_RE.lastIndex = 0;
-  let blockIdx = 0;
-  let matchedAny = false;
-
-  const replaced = originalMerged.replace(CONFLICT_BLOCK_RE, (fullMatch, oursBody: string, theirsBody: string) => {
-    matchedAny = true;
-    const hunk = hunks[blockIdx];
-    const key = hunk ? hunk.index : blockIdx;
-    const choice = choices[key];
-    blockIdx += 1;
-    if (!choice) return fullMatch;
-
-    const oursClean = oursBody.replace(/\r?\n$/, "");
-    const theirsClean = theirsBody.replace(/\r?\n$/, "");
-    const trailingNewline = fullMatch.endsWith("\n") ? "\n" : "";
-
-    if (choice === "ours") return `${oursClean}${trailingNewline}`;
-    if (choice === "theirs") return `${theirsClean}${trailingNewline}`;
-    return `${oursClean}\n${theirsClean}${trailingNewline}`;
-  });
-
-  if (matchedAny) return replaced;
-
-  // Fallback when working tree text lacks raw markers: apply single-hunk choice directly if available
-  const firstHunk = hunks[0];
-  if (firstHunk && choices[firstHunk.index]) {
-    const choice = choices[firstHunk.index];
-    if (choice === "ours") return firstHunk.ours;
-    if (choice === "theirs") return firstHunk.theirs;
-    return `${firstHunk.ours}\n${firstHunk.theirs}`;
-  }
-
-  return originalMerged;
 }

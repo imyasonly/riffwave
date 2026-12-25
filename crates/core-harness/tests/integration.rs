@@ -756,6 +756,9 @@ async fn cli_discovery_and_session_runner_inject_gateway_env_and_support_cancel(
         executable: script_path.to_string_lossy().to_string(),
         default_args: vec![],
         version_args: vec!["--version".into()],
+        transport: None,
+        protocol_target: None,
+        install_hint: None,
     };
 
     // 1. CLI discovery detects built-ins list + custom CLI path & version
@@ -790,6 +793,9 @@ async fn cli_discovery_and_session_runner_inject_gateway_env_and_support_cancel(
             diagnostic_locale: PromptLocale::ZhCn,
             extra_env: BTreeMap::new(),
             stdin_input: None,
+            route_via_gateway: true,
+            permission_mode: core_harness::PermissionMode::WorkspaceWrite,
+            resume_session_id: None,
         },
         Some("http://127.0.0.1:17425"),
         Some("rw-local-key"),
@@ -849,6 +855,9 @@ async fn cli_discovery_and_session_runner_inject_gateway_env_and_support_cancel(
             diagnostic_locale: PromptLocale::EnUs,
             extra_env: BTreeMap::new(),
             stdin_input: None,
+            route_via_gateway: true,
+            permission_mode: core_harness::PermissionMode::WorkspaceWrite,
+            resume_session_id: None,
         },
         None,
         None,

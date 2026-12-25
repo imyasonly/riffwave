@@ -1,6 +1,5 @@
-import { Image as TauriImage } from "@tauri-apps/api/image";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isTauriRuntime } from "./riffwave-api";
+import type { ApplyAppIconResult } from "@/types/riffwave";
+import { isTauriRuntime, riffwaveApi } from "./riffwave-api";
 
 export type AppIconId = "blonde" | "obsidian" | "cream" | "sakura" | "sage" | "cobalt";
 
@@ -76,7 +75,7 @@ export function getAppIconPreset(id?: AppIconId | string): AppIconPreset {
   return APP_ICON_PRESETS.find((item) => item.id === id) ?? APP_ICON_PRESETS[0];
 }
 
-function updateDocumentFavicon(svgUrl: string): void {
+function updateDocumentFavicon(iconUrl: string): void {
   if (typeof document === "undefined") return;
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (!link) {
@@ -84,64 +83,46 @@ function updateDocumentFavicon(svgUrl: string): void {
     link.rel = "icon";
     document.head.appendChild(link);
   }
-  link.type = svgUrl.endsWith(".svg") ? "image/svg+xml" : "image/png";
-  link.href = svgUrl;
-}
-
-async function rasterizeIconToRgba(
-  src: string,
-  size = 128
-): Promise<{ rgba: Uint8Array; width: number; height: number } | null> {
-  if (typeof document === "undefined") return null;
-  return new Promise((resolve) => {
-    const img = new window.Image();
-    img.onload = () => {
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(null);
-          return;
-        }
-        ctx.clearRect(0, 0, size, size);
-        ctx.drawImage(img, 0, 0, size, size);
-        const data = ctx.getImageData(0, 0, size, size).data;
-        resolve({
-          rgba: new Uint8Array(data.buffer.slice(0)),
-          width: size,
-          height: size,
-        });
-      } catch {
-        resolve(null);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
+  link.type = iconUrl.endsWith(".svg") ? "image/svg+xml" : "image/png";
+  link.href = iconUrl;
 }
 
 let lastAppliedNativeIcon: AppIconId | null = null;
+let inflightPromise: Promise<ApplyAppIconResult | null> | null = null;
+let inflightIconId: AppIconId | null = null;
 
 /**
  * Apply the chosen app icon to the webview favicon and (when running inside
- * Tauri desktop) dynamically update the native window/taskbar icon.
+ * Tauri desktop) synchronize all native windows, taskbar, system tray,
+ * Windows desktop/taskbar shortcuts (`.lnk`), and Open With registry entries.
  */
-export async function applyAppIcon(iconId: AppIconId): Promise<void> {
+export async function applyAppIcon(
+  iconId: AppIconId,
+  opts?: { force?: boolean }
+): Promise<ApplyAppIconResult | null> {
   const preset = getAppIconPreset(iconId);
   updateDocumentFavicon(preset.svg);
 
-  if (!isTauriRuntime()) return;
-  if (lastAppliedNativeIcon === preset.id) return;
-
-  try {
-    const raster = await rasterizeIconToRgba(preset.png, 128);
-    if (!raster) return;
-    const nativeImage = await TauriImage.new(raster.rgba, raster.width, raster.height);
-    await getCurrentWindow().setIcon(nativeImage);
-    lastAppliedNativeIcon = preset.id;
-  } catch {
-    // Gracefully ignore if window permission or icon API is unavailable in preview
+  if (!isTauriRuntime()) return null;
+  if (!opts?.force && lastAppliedNativeIcon === preset.id) return null;
+  if (!opts?.force && inflightPromise && inflightIconId === preset.id) {
+    return inflightPromise;
   }
+
+  inflightIconId = preset.id;
+  const promise = riffwaveApi
+    .applyAppIcon(preset.id)
+    .then((result) => {
+      if (result) lastAppliedNativeIcon = preset.id;
+      return result;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inflightIconId === preset.id) {
+        inflightPromise = null;
+        inflightIconId = null;
+      }
+    });
+  inflightPromise = promise;
+  return promise;
 }

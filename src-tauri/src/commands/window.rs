@@ -299,7 +299,22 @@ fn pick_fallback_window(app: &AppHandle, state: &WindowManagerState) -> Option<W
     windows.into_values().next()
 }
 
+pub fn focus_or_show_any_window(app: &AppHandle) {
+    crate::commands::splash::close_splash_and_show_main(app);
+    let state = app.state::<WindowManagerState>();
+    if let Some(win) = pick_fallback_window(app, &state) {
+        focus_window(&win);
+    } else {
+        let _ = spawn_workspace_window(app, "", None);
+    }
+}
+
+pub fn spawn_empty_window(app: &AppHandle) -> Result<String, String> {
+    spawn_workspace_window(app, "", None)
+}
+
 pub fn dispatch_incoming_targets(app: &AppHandle, targets: Vec<IncomingOpenTarget>) {
+    crate::commands::splash::close_splash_and_show_main(app);
     let state = app.state::<WindowManagerState>();
 
     if targets.is_empty() {
@@ -428,6 +443,7 @@ fn spawn_workspace_window(
         }
     }
 
+    crate::commands::app_icon::apply_icon_to_window(app, &win);
     let _ = win.set_focus();
     Ok(label)
 }

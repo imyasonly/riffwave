@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, FolderOpen, Home } from "lucide-react";
 import { CheckpointDrawer } from "@/components/layout/CheckpointDrawer";
 import { CommandPalette } from "@/components/layout/CommandPalette";
@@ -7,6 +7,7 @@ import { KeymapSettingsModal } from "@/components/layout/KeymapSettingsModal";
 import { NativeContextMenuGuard } from "@/components/layout/NativeContextMenuGuard";
 import { OpenWorkspaceConfirmModal } from "@/components/layout/OpenWorkspaceConfirmModal";
 import { SettingsCenterModal } from "@/components/layout/SettingsCenterModal";
+import { SplashIconHandoff, StartupSplash } from "@/components/layout/StartupSplash";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { ToastStack } from "@/components/layout/ToastStack";
 import { TopHeader } from "@/components/layout/TopHeader";
@@ -21,9 +22,12 @@ import { DeployOpsWorkspace } from "@/components/workspaces/DeployOpsWorkspace";
 import { KeymapProvider } from "@/context/KeymapContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { WorkbenchProvider, useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { isTauriRuntime } from "@/lib/riffwave-api";
 
 function EmptyWorkspaceGate({ moduleName }: { moduleName: string }) {
   const { pickWorkspace, pickAndOpenFiles, setLaunchpadOpen, isTauri } = useWorkbench();
+  const { tr } = useI18n();
 
   const handleOpen = async () => {
     const ok = await pickWorkspace();
@@ -53,26 +57,29 @@ function EmptyWorkspaceGate({ moduleName }: { moduleName: string }) {
         </div>
         <div className="space-y-1">
           <h2 className="text-title font-semibold text-[var(--text-primary)] m-0">
-            {moduleName} 需要关联本地项目目录
+            {tr(`${moduleName} 需要关联本地项目目录`, `${moduleName} requires a local project folder`)}
           </h2>
           <p className="text-body-sm text-[var(--text-muted)] m-0 leading-relaxed">
-            当前尚未选择本地项目。打开一个代码仓库后即可使用完整文件树、Git 拓扑与本地接口扫描；也可以直接打开单个文件或大日志。
+            {tr(
+              "当前尚未选择本地项目。打开一个代码仓库后即可使用完整文件树、Git 拓扑与本地接口扫描；也可以直接打开单个文件或大日志。",
+              "No local project is open yet. Open a repository for the full file tree, Git graph, and API route scanning, or open a single file or large log directly."
+            )}
           </p>
         </div>
         <div className="flex items-center justify-center flex-wrap gap-2 pt-1">
           <button type="button" onClick={() => void handleOpen()} className="rw-btn rw-btn-primary">
             <FolderOpen className="w-3.5 h-3.5" />
-            打开本地项目
+            {tr("打开本地项目", "Open Project")}
           </button>
           {isTauri && (
             <button type="button" onClick={() => void pickAndOpenFiles()} className="rw-btn">
               <FileText className="w-3.5 h-3.5" />
-              打开单个文件
+              {tr("打开单个文件", "Open File")}
             </button>
           )}
           <button type="button" onClick={() => setLaunchpadOpen(true)} className="rw-btn">
             <Home className="w-3.5 h-3.5" />
-            返回启动台
+            {tr("返回启动台", "Back to Launchpad")}
           </button>
         </div>
       </div>
@@ -81,7 +88,17 @@ function EmptyWorkspaceGate({ moduleName }: { moduleName: string }) {
 }
 
 function WorkbenchShell() {
-  const { activeTab, launchpadOpen, hasWorkspace, workspacePath, hasStandaloneFiles } = useWorkbench();
+  const {
+    activeTab,
+    launchpadOpen,
+    hasWorkspace,
+    workspacePath,
+    hasStandaloneFiles,
+    preferences,
+    splashReplayNonce,
+    splashCinematic,
+    setSplashFlying,
+  } = useWorkbench();
   const canRenderCode = hasWorkspace || hasStandaloneFiles;
   const [apiMounted, setApiMounted] = useState(false);
   useEffect(() => {
@@ -90,6 +107,17 @@ function WorkbenchShell() {
   }, [activeTab, hasWorkspace, launchpadOpen]);
   const [codeMounted, setCodeMounted] = useState(false);
   const [aiMounted, setAiMounted] = useState(() => activeTab === "ai" && !launchpadOpen);
+  const [showSplash, setShowSplash] = useState(
+    () => !isTauriRuntime() && preferences.startupSplashEnabled
+  );
+  const lastReplayRef = useRef(0);
+
+  useEffect(() => {
+    if (splashReplayNonce > lastReplayRef.current) {
+      lastReplayRef.current = splashReplayNonce;
+      setShowSplash(true);
+    }
+  }, [splashReplayNonce]);
 
   const isCodeOrGit = activeTab === "code" || activeTab === "git";
 
@@ -155,6 +183,18 @@ function WorkbenchShell() {
       <PluginsConnectorsModal />
       <ToastStack />
       <NativeContextMenuGuard />
+      <SplashIconHandoff onFlyingChange={setSplashFlying} />
+      {showSplash && (
+        <StartupSplash
+          key={`splash-${splashReplayNonce}`}
+          mode="preview"
+          targetIconId={preferences.appIcon}
+          language={preferences.language}
+          cinematic={splashCinematic}
+          onFlyingChange={setSplashFlying}
+          onDone={() => setShowSplash(false)}
+        />
+      )}
     </div>
   );
 }

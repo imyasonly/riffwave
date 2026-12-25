@@ -23,6 +23,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { GitRepoStatus } from "@/types/riffwave";
 import type { GitSubView } from "./types";
 
@@ -94,6 +95,7 @@ export function GitToolbar({
   onRefresh,
   isVisible = true,
 }: GitToolbarProps) {
+  const { tr } = useI18n();
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
@@ -121,20 +123,20 @@ export function GitToolbar({
   // plus "解决冲突" dynamically when conflicts exist. Advanced Git tools live cleanly under "更多 ▾".
   const tabs: TabDef[] = useMemo(() => {
     const list: TabDef[] = [
-      { id: "changes", label: "提交变更", icon: Layers, badge: changedCount },
-      { id: "graph", label: "提交历史", icon: GitBranch },
+      { id: "changes", label: tr("提交变更", "Changes"), icon: Layers, badge: changedCount },
+      { id: "graph", label: tr("提交历史", "History"), icon: GitBranch },
     ];
     if (conflictCount > 0 || subView === "conflicts") {
       list.push({
         id: "conflicts",
-        label: "解决冲突",
+        label: tr("解决冲突", "Conflicts"),
         icon: GitMerge,
         badge: conflictCount,
         dangerBadge: true,
       });
     }
     return list;
-  }, [changedCount, conflictCount, subView]);
+  }, [changedCount, conflictCount, subView, tr]);
 
   const advancedTools = useMemo(
     () => [

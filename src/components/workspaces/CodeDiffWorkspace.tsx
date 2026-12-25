@@ -11,7 +11,6 @@ import {
   GitCompareArrows,
   PanelLeft,
   Search,
-  Terminal,
   X,
 } from "lucide-react";
 import { useKeymap } from "@/context/KeymapContext";
@@ -21,6 +20,7 @@ import {
   isAbsoluteFilePath,
   normalizePathForCompare,
   splitFileForFs,
+  toWorkspaceRelativePath,
 } from "@/lib/file-path";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -36,7 +36,12 @@ import {
 } from "./code-diff/DiffWorkbenchPane";
 import { ExplorerSidebar } from "./code-diff/ExplorerSidebar";
 import { FindInFilesModal } from "./code-diff/FindInFilesModal";
+import { FileTypeIcon } from "./code-diff/fileIcons";
 import { GitBottomDock, type BottomDockPanel } from "./code-diff/GitBottomDock";
+import { AiPatchReview } from "./code-diff/AiPatchReview";
+import { parseUnifiedPatch, applyFilePatch, type FilePatch } from "./code-diff/aiPatch";
+import { ReviewStream } from "./code-diff/ReviewStream";
+import { editableTabPath, previewSlot, reviewGroups, type ReviewSource } from "./code-diff/review";
 import { GitChangesSidebar } from "./code-diff/GitChangesSidebar";
 import { GitDiffEditorTab } from "./code-diff/GitDiffEditorTab";
 import { OpenTabsStrip } from "./code-diff/OpenTabsStrip";
@@ -51,7 +56,6 @@ const LazyMonacoCodeEditor = lazy(() =>
 );
 import {
   buildCodeDiagnostic,
-  collectDirPaths,
   countTreeFiles,
   getFileName,
   inferLanguageTag,
@@ -63,6 +67,7 @@ import {
   type PaneTab,
 } from "./code-diff/types";
 import { FileHistoryBlameModal } from "./git-pro/FileHistoryBlameModal";
+import { useGitTreeMode } from "./git-pro/GitFileList";
 import type { GitSubView } from "./git-pro/types";
 
 interface PaneState {
@@ -241,6 +246,25 @@ function normSlash(p: string): string {
   return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
 
+function resolveRepoFileToTabPath(
+  workspacePath: string,
+  repoRoot: string | undefined,
+  repoRelPath: string
+): string {
+  const norm = normSlash(repoRelPath);
+  if (!norm) return "";
+  if (
+    repoRoot &&
+    repoRoot.trim() &&
+    workspacePath.trim() &&
+    normalizePathForCompare(repoRoot) !== normalizePathForCompare(workspacePath)
+  ) {
+    const abs = `${repoRoot.replace(/[\\/]+$/, "")}/${norm}`;
+    return toWorkspaceRelativePath(workspacePath, abs) ?? abs;
+  }
+  return norm;
+}
+
 function findTreeNode(nodes: FileTreeNode[], relPath: string): FileTreeNode | null {
   const target = normSlash(relPath);
   for (const n of nodes) {
@@ -276,6 +300,10 @@ export function CodeDiffWorkspace() {
     workspacePath,
     hasWorkspace,
     standaloneFiles,
+    pendingReview,
+    setPendingReview,
+    pendingPatch,
+    setPendingPatch,
     queuedOpenFiles,
     ackQueuedOpenFiles,
     removeStandaloneFile,
@@ -310,7 +338,18 @@ export function CodeDiffWorkspace() {
   // Unified Code × Git Sidebar & Bottom Dock state (Winc × IDEA Layout!)
   const [sidebarMode, setSidebarMode] = useState<"files" | "changes">("files");
   const [bottomDockPanel, setBottomDockPanel] = useState<BottomDockPanel>(null);
+  const [rebaseBase, setRebaseBase] = useState<string>();
   const [maximizedGitView, setMaximizedGitView] = useState<GitSubView | null>(null);
+  const [reviewFilter, setReviewFilter] = useState("");
+  const treeMode = useGitTreeMode();
+  const review = useMemo(
+    () => reviewGroups(gitStatus?.files ?? [], reviewFilter, treeMode),
+    [gitStatus?.files, reviewFilter, treeMode]
+  );
+  const [sidebarWidth, setSidebarWidth] = useState(() =>
+    Math.max(240, Math.min(560, Number(localStorage.getItem("rw.code.sidebarWidth")) || 312))
+  );
+  const resizeStart = useRef({ x: 0, width: 0 });
   const [gitDiffNonce, setGitDiffNonce] = useState(0);
   const [historyModal, setHistoryModal] = useState<{
     open: boolean;
@@ -327,14 +366,19 @@ export function CodeDiffWorkspace() {
   }, [activeTab, launchpadOpen, setSidebarOpen]);
 
   useEffect(() => {
+    setReviewFilter("");
     setMaximizedGitView(null);
     setHistoryModal({ open: false, filePath: "", tab: "history" });
   }, [workspacePath]);
 
   // Explorer state
   const [tree, setTree] = useState<FileTreeNode[]>([]);
+  const treeRef = useRef<FileTreeNode[]>(tree);
+  treeRef.current = tree;
   const [treeLoading, setTreeLoading] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const expandedDirsRef = useRef(expandedDirs);
+  expandedDirsRef.current = expandedDirs;
 
   // Split Pane state (1 or 2 independent panes)
   const [splitEnabled, setSplitEnabled] = useState(false);
@@ -515,7 +559,7 @@ export function CodeDiffWorkspace() {
     const map: Record<string, string> = {};
     if (!gitStatus?.files) return map;
     for (const f of gitStatus.files) {
-      const key = f.path.replace(/\\/g, "/");
+      const key = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, f.path);
       if (f.isConflicted) map[key] = "U";
       else if (f.isUntracked) map[key] = "?";
       else {
@@ -524,7 +568,21 @@ export function CodeDiffWorkspace() {
       }
     }
     return map;
-  }, [gitStatus]);
+  }, [gitStatus, workspacePath]);
+
+  const changesByPath = useMemo(() => new Map(
+    (gitStatus?.files ?? []).map((file) => [
+      resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, file.path), file
+    ])
+  ), [gitStatus, workspacePath]);
+  const dirtyRepoPaths = useMemo(() => {
+    const paths = new Set<string>();
+    for (const path of dirtyPaths) {
+      const file = changesByPath.get(path);
+      if (file) paths.add(file.path);
+    }
+    return paths;
+  }, [dirtyPaths, changesByPath]);
 
   const getActiveTab = useCallback(
     (paneId: EditorPaneId): PaneTab | null => {
@@ -538,6 +596,75 @@ export function CodeDiffWorkspace() {
   const focusedTab = getActiveTab(focusedPane);
   const activeFilePath = focusedTab?.kind === "file" ? focusedTab.path : null;
 
+  const locatableActivePath = useMemo(() => {
+    if (!focusedTab || !workspacePath.trim()) return null;
+    let candidate: string | null = null;
+    if (focusedTab.kind === "file") {
+      candidate = focusedTab.path;
+    } else if (focusedTab.kind === "git_diff") {
+      candidate = focusedTab.gitDiff?.filePath
+        ? resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, focusedTab.gitDiff.filePath)
+        : null;
+    } else if (focusedTab.kind === "diff") {
+      candidate = focusedTab.diff?.right.path || focusedTab.diff?.left.path || null;
+    }
+    if (!candidate) return null;
+    if (isAbsoluteFilePath(candidate)) {
+      const rel = toWorkspaceRelativePath(workspacePath, candidate);
+      return rel ? normSlash(rel) : null;
+    }
+    const norm = normSlash(candidate);
+    return norm || null;
+  }, [focusedTab, gitStatus?.repoRoot, workspacePath]);
+
+  const handleLocateActiveFile = useCallback(
+    async (targetRelPath: string) => {
+      const normTarget = normSlash(targetRelPath);
+      if (!normTarget || !workspacePath.trim()) return;
+      setSidebarOpen(true);
+      setSidebarMode("files");
+
+      const parts = normTarget.split("/").filter(Boolean);
+      const ancestorDirs: string[] = [];
+      for (let i = 1; i < parts.length; i++) {
+        ancestorDirs.push(parts.slice(0, i).join("/"));
+      }
+      if (ancestorDirs.length > 0) {
+        setExpandedDirs((prev) => {
+          const next = { ...prev };
+          for (const dir of ancestorDirs) {
+            next[dir] = true;
+          }
+          return next;
+        });
+      }
+
+      let currentTree = treeRef.current;
+      for (const dir of ancestorDirs) {
+        const node = findTreeNode(currentTree, dir);
+        if (
+          node?.isDir &&
+          (!node.children || node.children.length === 0) &&
+          node.hasChildren !== false
+        ) {
+          if (loadingDirsRef.current.has(dir)) continue;
+          loadingDirsRef.current.add(dir);
+          try {
+            const loaded = await riffwaveApi.listDirectory(workspacePath, dir, true);
+            currentTree = patchTreeChildren(currentTree, dir, loaded);
+            treeRef.current = currentTree;
+            setTree(currentTree);
+          } catch {
+            // ignore transient fs errors
+          } finally {
+            loadingDirsRef.current.delete(dir);
+          }
+        }
+      }
+    },
+    [setSidebarOpen, workspacePath]
+  );
+
   // Load workspace file tree
   const loadTree = useCallback(async () => {
     if (!workspacePath.trim()) {
@@ -547,9 +674,35 @@ export function CodeDiffWorkspace() {
     const reqId = ++treeReqIdRef.current;
     setTreeLoading(true);
     try {
-      const nodes = await riffwaveApi.buildFileTree(workspacePath, false);
+      const nodes = await riffwaveApi.buildFileTree(workspacePath, true);
       if (reqId === treeReqIdRef.current) {
         setTree(nodes);
+        // Hydrate any persisted expanded lazy directories (e.g. target/, node_modules/)
+        const openDirs = Object.entries(expandedDirsRef.current)
+          .filter(([, isOpen]) => isOpen)
+          .map(([d]) => d.replace(/\\/g, "/"));
+        for (const dir of openDirs) {
+          const node = findTreeNode(nodes, dir);
+          if (
+            node?.isDir &&
+            (!node.children || node.children.length === 0) &&
+            node.hasChildren !== false &&
+            !loadingDirsRef.current.has(dir)
+          ) {
+            loadingDirsRef.current.add(dir);
+            void riffwaveApi
+              .listDirectory(workspacePath, dir, true)
+              .then((loaded) => {
+                if (reqId === treeReqIdRef.current) {
+                  setTree((prev) => patchTreeChildren(prev, dir, loaded));
+                }
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                loadingDirsRef.current.delete(dir);
+              });
+          }
+        }
       }
     } catch (err) {
       if (reqId === treeReqIdRef.current) {
@@ -617,8 +770,9 @@ export function CodeDiffWorkspace() {
       if (!path) return;
       const { root, rel, isExternal } = splitFileForFs(workspacePath, path);
       if (!isExternal && !root.trim()) return;
-      if (!forceReload && buffers[path]?.loading) return;
-      if (!forceReload && buffers[path]?.loaded) return;
+      const existing = buffersRef.current[path];
+      if (existing?.loading || (existing?.loaded && existing.draftContent !== existing.savedContent)) return;
+      if (!forceReload && existing?.loaded) return;
 
       setBuffers((prev) => ({
         ...prev,
@@ -637,6 +791,7 @@ export function CodeDiffWorkspace() {
 
       try {
         const full = await riffwaveApi.readFullFileText(root, rel);
+        if (hydratedWorkspaceRef.current !== workspacePath || dirtyPathsRef.current.has(path)) return;
         setBuffers((prev) => ({
           ...prev,
           [path]: {
@@ -654,6 +809,7 @@ export function CodeDiffWorkspace() {
           },
         }));
       } catch (err) {
+        if (hydratedWorkspaceRef.current !== workspacePath || dirtyPathsRef.current.has(path)) return;
         const reason = err instanceof Error ? err.message : String(err);
         setBuffers((prev) => ({
           ...prev,
@@ -674,7 +830,7 @@ export function CodeDiffWorkspace() {
         void loadFileWindow(path, 1, 120);
       }
     },
-    [workspacePath, buffers, loadFileWindow]
+    [workspacePath, loadFileWindow]
   );
 
   // Ensure active file tab in each visible pane loads its buffer & sniff window
@@ -705,7 +861,7 @@ export function CodeDiffWorkspace() {
   const openFile = useCallback(
     (
       path: string,
-      opts?: { line?: number; col?: number; splitRight?: boolean; paneId?: EditorPaneId }
+      opts?: { line?: number; col?: number; splitRight?: boolean; paneId?: EditorPaneId; prepared?: boolean }
     ) => {
       const normalized = path.replace(/\\/g, "/");
       const targetPane: EditorPaneId = opts?.splitRight
@@ -734,6 +890,17 @@ export function CodeDiffWorkspace() {
         };
       });
 
+      const buf = buffersRef.current[normalized];
+      if (!opts?.prepared && !buf) {
+        ensureFileLoaded(normalized);
+      } else if (
+        !opts?.prepared && buf?.loaded &&
+        !buf.readOnly &&
+        buf.draftContent === buf.savedContent &&
+        buf.fileSize === 0
+      ) {
+        void loadFullBuffer(normalized, true);
+      }
       if (typeof opts?.line === "number" && opts.line > 0) {
         const token = jumpTokenRef.current++;
         const nextStart = Math.max(1, opts.line - 12);
@@ -750,13 +917,12 @@ export function CodeDiffWorkspace() {
           };
         });
         // If file is large Mmap, reload window at jumped line
-        const buf = buffers[normalized];
         if (buf?.readOnly || (windowDataMap[normalized]?.fileSize ?? 0) > 2 * 1024 * 1024) {
           void loadFileWindow(normalized, nextStart, 120);
         }
       }
     },
-    [focusedPane, buffers, windowDataMap, loadFileWindow]
+    [focusedPane, windowDataMap, loadFileWindow, loadFullBuffer, ensureFileLoaded]
   );
 
   // Open a Diff tab cleanly alongside file tabs
@@ -814,6 +980,59 @@ export function CodeDiffWorkspace() {
     },
     [dirtyPaths, hasWorkspace, notify, openDiffTab]
   );
+
+  const preview = useMemo(() => {
+    if (!pendingPatch || pendingPatch.workspace !== workspacePath) return null;
+    try {
+      return { files: parseUnifiedPatch(pendingPatch.text) };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }, [pendingPatch, workspacePath]);
+  useEffect(() => {
+    if (!preview) return;
+    if (preview.error) {
+      notify("warn", "无法预览补丁", preview.error);
+      setPendingPatch(null);
+      return;
+    }
+    setMaximizedGitView(null);
+  }, [preview, notify, setPendingPatch]);
+
+  const currentPatch = useRef(pendingPatch);
+  currentPatch.current = pendingPatch;
+  const applyPatch = async (accepted: FilePatch[]) => {
+    // 先核对全部文件。任一文件失效时不向任何编辑器写入内容。
+    const prepared: Record<string, EditorBufferState> = {};
+    for (const { path, blocks } of accepted) {
+      if (pendingPatch !== currentPatch.current) throw new Error("预览已关闭");
+      const prior = buffersRef.current[path];
+      if (prior?.readOnly || prior?.loading || savingPathsRef.current[path]) throw new Error(`${path} 正在读写或只读`);
+      const full = await riffwaveApi.readFullFileText(workspacePath, path);
+      if (prior?.loaded && prior.savedContent !== full.content) throw new Error(`${path} 的磁盘内容已变化，请刷新`);
+      const original = prior?.loaded ? prior.draftContent : full.content;
+      try {
+        prepared[path] = {
+          path, savedContent: full.content, draftContent: applyFilePatch(original, blocks),
+          fileSize: full.fileSize, totalLines: full.totalLines, language: full.language,
+          loaded: true, loading: false, readOnly: false, isBinary: false, blockedReason: null,
+        };
+      } catch (error) {
+        throw new Error(`${path} · ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (prior !== buffersRef.current[path]) throw new Error(`${path} 的编辑内容已变化，请重试`);
+    }
+    if (pendingPatch !== currentPatch.current || hydratedWorkspaceRef.current !== workspacePath || accepted.some(({ path }) =>
+      buffersRef.current[path] !== buffers[path] || savingPathsRef.current[path])) {
+      throw new Error("编辑器已变化，请重新检查补丁");
+    }
+    setBuffers((prev) => ({ ...prev, ...prepared }));
+    for (const { path, blocks } of [...accepted].reverse()) {
+      openFile(path, { line: blocks[0].start + 1, prepared: true });
+      scheduleAutoSave(path);
+    }
+    notify("success", `已将补丁应用到 ${accepted.length} 个编辑器`);
+  };
 
   // Drain queued standalone / OS "Open With" files once CodeDiffWorkspace is ready
   useEffect(() => {
@@ -942,7 +1161,7 @@ export function CodeDiffWorkspace() {
           (t) =>
             t.id === keepTabId ||
             t.pinned ||
-            (t.kind === "file" && dirtyPaths.has(t.path))
+            dirtyPaths.has(editableTabPath(t) ?? "")
         );
         return {
           ...prev,
@@ -963,7 +1182,7 @@ export function CodeDiffWorkspace() {
           (t, i) =>
             i <= idx ||
             t.pinned ||
-            (t.kind === "file" && dirtyPaths.has(t.path))
+            dirtyPaths.has(editableTabPath(t) ?? "")
         );
         const nextActive = nextTabs.some((t) => t.id === cur.activeTabId)
           ? cur.activeTabId
@@ -1169,6 +1388,7 @@ export function CodeDiffWorkspace() {
           }
         }
         await riffwaveApi.writeFileAtomic(root, rel, contentToWrite);
+        if (hydratedWorkspaceRef.current !== workspacePath) return;
         setBuffers((prev) => {
           const cur = prev[path];
           if (!cur) return prev;
@@ -1176,7 +1396,8 @@ export function CodeDiffWorkspace() {
             ...prev,
             [path]: {
               ...cur,
-              draftContent: contentToWrite,
+              // 保存期间继续输入的内容仍属于下一次修改。
+              draftContent: cur.draftContent === buf.draftContent ? contentToWrite : cur.draftContent,
               savedContent: contentToWrite,
               totalLines: contentToWrite.split("\n").length,
             },
@@ -1192,10 +1413,11 @@ export function CodeDiffWorkspace() {
           });
         }, 1200);
         if (!opts?.silent) {
-          notify("success", "文件已原子写入保存", path);
+          notify("success", "文件已保存", path);
         }
         void loadFileWindow(path, 1, 120);
-        if (!isExternal && hasWorkspace) {
+        if (hasWorkspace && (!isExternal || changesByPath.has(path))) {
+          setGitDiffNonce((n) => n + 1);
           void refreshGitStatus();
         }
       } catch (err) {
@@ -1208,7 +1430,7 @@ export function CodeDiffWorkspace() {
         setSavingPaths((prev) => ({ ...prev, [path]: false }));
       }
     },
-    [workspacePath, hasWorkspace, preferences.formatOnSave, notify, loadFileWindow, refreshGitStatus]
+    [workspacePath, hasWorkspace, preferences, notify, loadFileWindow, refreshGitStatus, changesByPath]
   );
 
   // Clean up pending auto-save timers on unmount or mode change
@@ -1218,7 +1440,58 @@ export function CodeDiffWorkspace() {
       for (const id of timers.values()) window.clearTimeout(id);
       timers.clear();
     };
-  }, [preferences.autoSave]);
+  }, [preferences.autoSave, workspacePath]);
+
+  // Re-sync clean open editor buffers from disk when window regains focus
+  useEffect(() => {
+    if (!isTauri) return;
+    const syncCleanOpenBuffers = async () => {
+      const candidates = Object.values(buffersRef.current).filter(
+        (b) => b.loaded && !b.readOnly && !b.loading && b.draftContent === b.savedContent
+      );
+      if (candidates.length === 0) return;
+      let anyChanged = false;
+      for (const buf of candidates) {
+        try {
+          const { root, rel } = splitFileForFs(workspacePath, buf.path);
+          const fresh = await riffwaveApi.readFullFileText(root, rel);
+          if (fresh.content !== buf.savedContent) {
+            anyChanged = true;
+            setBuffers((prev) => {
+              const cur = prev[buf.path];
+              if (!cur || cur.draftContent !== cur.savedContent) return prev;
+              return {
+                ...prev,
+                [buf.path]: {
+                  ...cur,
+                  savedContent: fresh.content,
+                  draftContent: fresh.content,
+                  fileSize: fresh.fileSize,
+                  totalLines: fresh.totalLines,
+                },
+              };
+            });
+          }
+        } catch {
+          // ignore transient fs errors
+        }
+      }
+      if (anyChanged) {
+        setGitDiffNonce((n) => n + 1);
+        void refreshGitStatus();
+      }
+    };
+    const onFocus = () => void syncCleanOpenBuffers();
+    const onVis = () => {
+      if (!document.hidden) void syncCleanOpenBuffers();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [isTauri, refreshGitStatus, workspacePath]);
 
   // onWindowChange auto-save: save all dirty files on window blur / hidden
   useEffect(() => {
@@ -1437,7 +1710,7 @@ export function CodeDiffWorkspace() {
         return false;
       }),
       subscribeAction("code.save", () => {
-        if (focusedTab?.kind === "file") {
+        if (focusedTab && editableTabPath(focusedTab)) {
           void handleSaveFile(focusedTab.path);
           return true;
         }
@@ -1447,6 +1720,10 @@ export function CodeDiffWorkspace() {
         if (focusedTab) {
           if (focusedTab.pinned) {
             notify("info", "该标签已固定，请先取消固定后再关闭");
+            return true;
+          }
+          if (dirtyPaths.has(editableTabPath(focusedTab) ?? "")) {
+            notify("warn", "有未保存的修改，请先保存或在标签上确认关闭");
             return true;
           }
           handleCloseTab(focusedPane, focusedTab.id);
@@ -1513,31 +1790,25 @@ export function CodeDiffWorkspace() {
     (path: string) => {
       const buf = buffers[path];
       const win = windowDataMap[path];
-      if (buf?.loaded && !buf.readOnly) {
-        const diag = buildCodeDiagnostic({
-          title: `代码审阅：${getFileName(path)}`,
-          summary: `${path}（${dirtyPaths.has(path) ? "含未保存修改" : "与磁盘同步"} · ${buf.language}）`,
-          filePath: path,
-          excerpt: buf.draftContent.slice(0, 6500),
-          metadata: { language: buf.language },
-          suggestedPromptZh: `请审查 ${path} 的代码结构、类型安全与潜在边界 Bug，并给出改进建议。`,
-        });
-        handoffToAi(diag);
-      } else if (win && !win.isBinary) {
-        const endLine = Math.min(
-          win.totalLines,
-          win.startLine + Math.max(0, win.lines.length - 1)
-        );
-        const diag = buildCodeDiagnostic({
-          title: `代码审阅：${getFileName(path)}`,
-          summary: `${path}（第 ${win.startLine}–${endLine} 行 · ${win.language}）`,
-          filePath: path,
-          excerpt: win.lines.slice(0, 140).join("\n").slice(0, 6500),
-          metadata: { language: win.language, range: `${win.startLine}-${endLine}` },
-          suggestedPromptZh: `请审查 ${path}（第 ${win.startLine}–${endLine} 行）的潜在缺陷与改进空间。`,
-        });
-        handoffToAi(diag);
-      }
+      const source = buf?.loaded && !buf.readOnly
+        ? { start: 1, language: buf.language, content: buf.draftContent, total: 0 }
+        : win && !win.isBinary
+          ? { start: win.startLine, language: win.language, content: win.lines.slice(0, 140).join("\n"), total: win.totalLines }
+          : null;
+      if (!source) return;
+      const { start, language, content, total } = source;
+      const excerpt = content.slice(0, 6500).replace(/[\uD800-\uDBFF]$/, "");
+      const end = start + excerpt.replace(/\r?\n$/, "").split(/\r?\n/).length - 1;
+      const clipped = content.length > excerpt.length || start > 1 || end < total;
+      const state = dirtyPaths.has(path) ? "含未保存修改" : "磁盘版本";
+      handoffToAi(buildCodeDiagnostic({
+        title: `代码审阅：${getFileName(path)}`,
+        summary: `${path} · L${start}–${end} · ${state}${clipped ? " · 仅节选" : ""}`,
+        filePath: path,
+        excerpt,
+        metadata: { language, startLine: String(start), endLine: String(end) },
+        suggestedPromptZh: `请审查 ${path} 第 ${start}–${end} 行的潜在缺陷与边界情况，并给出改进建议。`,
+      }));
     },
     [buffers, windowDataMap, dirtyPaths, handoffToAi]
   );
@@ -1568,82 +1839,118 @@ export function CodeDiffWorkspace() {
     [activeFilePath, handoffToAi]
   );
 
-  const renderEmptyPaneState = (paneId: EditorPaneId) => (
-    <div
-      className="flex-1 flex items-center justify-center p-8 overflow-y-auto rw-scroll"
-      onMouseDown={() => setFocusedPane(paneId)}
-    >
+  const openReview = useCallback((source: ReviewSource, target: EditorPaneId) => {
+    const id = "review:" + JSON.stringify(source);
+    const name = source.kind === "working" ? "全部变更" :
+      source.kind === "commit" ? source.oid.slice(0, 8) :
+      source.kind === "compare" ? source.label : "快照 " + source.refName.split("/").pop();
+    setMaximizedGitView(null);
+    setFocusedPane(target);
+    setPanes((prev) => {
+      const pane = prev[target];
+      const tab: PaneTab = { id, name, path: "", kind: "review", review: source };
+      const tabs = pane.tabs.some((t) => t.id === id) ? pane.tabs : [...pane.tabs, tab];
+      return { ...prev, [target]: { ...pane, tabs, activeTabId: id, activeSymbol: null } };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!pendingReview || !isWorkspaceVisible) return;
+    setPendingReview(null);
+    if (pendingReview.workspace !== workspacePath) return;
+    setReviewFilter("");
+    setSidebarOpen(true);
+    setSidebarMode("changes");
+    setBottomDockPanel(null);
+    setGitDiffNonce((v) => v + 1);
+    openReview(pendingReview.refName ? { kind: "checkpoint", refName: pendingReview.refName } :
+      { kind: "working" }, focusedPane);
+  }, [pendingReview, isWorkspaceVisible, setPendingReview, workspacePath, setSidebarOpen, openReview, focusedPane]);
+
+  const renderEmptyPaneState = (paneId: EditorPaneId) => {
+    const resume = [...new Set([...dirtyPaths, ...recentPaths])].slice(0, 6);
+    const first = review.queue[0];
+    return (
       <div
-        className="max-w-[460px] w-full rounded-[var(--radius-lg)] border p-6 text-center space-y-4"
-        style={{
-          backgroundColor: "var(--bg-elevated)",
-          borderColor: "var(--border-subtle)",
-          boxShadow: "var(--shadow-card)",
-        }}
+        className="flex-1 min-h-0 overflow-y-auto rw-scroll flex p-5"
+        onMouseDown={() => setFocusedPane(paneId)}
       >
-        <div
-          className="w-11 h-11 rounded-[var(--radius-md)] mx-auto flex items-center justify-center border"
-          style={{
-            backgroundColor: "var(--bg-panel)",
-            borderColor: "var(--border-default)",
-          }}
-        >
-          {isTauri ? (
-            <FileCode2 className="w-5 h-5 text-[var(--accent-primary)]" />
-          ) : (
-            <Terminal className="w-5 h-5 text-[var(--accent-primary)]" />
+        <div className="m-auto min-w-0 w-full max-w-[520px] space-y-5">
+          <div className="flex items-center gap-3">
+            <FileCode2 className="w-7 h-7 shrink-0 text-[var(--accent-primary)]" />
+            <div className="min-w-0">
+              <h3 className="text-title font-semibold truncate" title={workspacePath}>
+                {workspaceName || "代码与差异"}
+              </h3>
+              <div className="flex items-center gap-2 mt-1 text-footnote text-[var(--text-muted)]">
+                {gitStatus && (
+                  <span className="inline-flex items-center gap-1 min-w-0 font-mono-code">
+                    <GitBranch className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{gitStatus.branch || "HEAD"}</span>
+                  </span>
+                )}
+                {hasWorkspace && isTauri && <span className="shrink-0">已载入 {totalTreeFiles.toLocaleString()} 个文件</span>}
+                {!isTauri && !gitStatus && <span>浏览器预览支持粘贴文本比对，本地文件请在桌面端打开</span>}
+              </div>
+            </div>
+          </div>
+          {gitStatus && (
+            <div className="flex items-center flex-wrap gap-2 border-y border-[var(--border-subtle)] py-3 text-footnote">
+              <span className="text-[var(--status-ok)]">{review.totalStaged} 已暂存</span>
+              <span className="text-[var(--text-secondary)] mr-auto">{review.totalUnstaged} 未暂存</span>
+              {review.conflicts > 0 && (
+                <button className="rw-btn text-[var(--status-err)]" onClick={() => setBottomDockPanel("conflicts")}>
+                  处理 {review.conflicts} 个冲突
+                </button>
+              )}
+              {first && (
+                <button className="rw-btn rw-btn-primary" onClick={() => {
+                  setSidebarOpen(true);
+                  setSidebarMode("changes");
+                  openGitDiffTab({ mode: "working", ...first }, paneId);
+                }}>
+                  <GitCompareArrows className="w-3.5 h-3.5" />
+                  {reviewFilter.trim() ? "审阅筛选结果" : "开始审阅"}
+                </button>
+              )}
+              <button className="rw-btn" onClick={() => setBottomDockPanel("history")}>提交历史</button>
+            </div>
           )}
-        </div>
-        <div className="space-y-1.5">
-          <h3 className="m-0 text-title font-semibold text-[var(--text-primary)]">
-            {isTauri ? "统一代码编辑与差异工作台" : "本地文件索引需桌面端运行"}
-          </h3>
-          <p className="m-0 text-footnote text-[var(--text-muted)] leading-relaxed">
-            {isTauri
-              ? `工作区「${workspaceName}」已索引 ${totalTreeFiles.toLocaleString()} 个文件。打开任意文件即可直接语法高亮编辑（>2 MB 自动切换 Mmap 只读浏览）。`
-              : "浏览器预览模式无法访问本地磁盘文件，可直接使用自定义粘贴 Diff 工作台。"}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {isTauri && (
-            <>
-              <button
-                type="button"
-                onClick={() => setQuickOpenOpen(true)}
-                className="rw-btn rw-btn-primary text-footnote"
-              >
-                <Search className="w-3.5 h-3.5" />
-                快速打开 ({formatShortcut("code.quickOpen")})
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setFindModal({ open: true, mode: "search", initialScopePath: null })
-                }
-                className="rw-btn text-footnote"
-              >
-                全文搜索 ({formatShortcut("code.findInFiles")})
-              </button>
-            </>
+          <div className="flex flex-wrap gap-2">
+            {isTauri && (
+              <>
+                <button type="button" onClick={() => setQuickOpenOpen(true)} className="rw-btn text-footnote">
+                  <Search className="w-3.5 h-3.5" />
+                  快速打开 <kbd className="text-[var(--text-muted)]">{formatShortcut("code.quickOpen")}</kbd>
+                </button>
+                <button type="button" onClick={() => setFindModal({ open: true, mode: "search", initialScopePath: null })} className="rw-btn text-footnote">
+                  全文搜索 <kbd className="text-[var(--text-muted)]">{formatShortcut("code.findInFiles")}</kbd>
+                </button>
+              </>
+            )}
+            <button type="button" className="rw-btn text-footnote"
+              onClick={() => openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: "文本比对", paneId })}>
+              <GitCompareArrows className="w-3.5 h-3.5" />新建差异比对
+            </button>
+          </div>
+          {resume.length > 0 && (
+            <section>
+              <h4 className="mb-1 text-caption text-[var(--text-muted)] font-medium">继续编辑</h4>
+              {resume.map((path) => (
+                <button key={path} type="button" title={path} onClick={() => openFile(path, { paneId })}
+                  className="w-full flex items-center gap-2 text-left h-8 px-2 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] cursor-pointer">
+                  <FileTypeIcon path={path} />
+                  <span className="text-footnote font-mono-code truncate">{getFileName(path)}</span>
+                  <span className="flex-1 min-w-0 truncate text-caption text-[var(--text-muted)]">{getPathDirname(path)}</span>
+                  {dirtyPaths.has(path) && <span className="shrink-0 text-caption text-[var(--status-warn)]">未保存</span>}
+                </button>
+              ))}
+            </section>
           )}
-          <button
-            type="button"
-            onClick={() =>
-              openDiffTab(
-                { kind: "paste", text: "" },
-                { kind: "paste", text: "" },
-                { title: "文本比对", paneId }
-              )
-            }
-            className="rw-btn text-footnote"
-          >
-            <GitCompareArrows className="w-3.5 h-3.5" />
-            新建差异比对
-          </button>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderPane = (paneId: EditorPaneId) => {
     const pane = panes[paneId];
@@ -1651,6 +1958,7 @@ export function CodeDiffWorkspace() {
     const isFocused = focusedPane === paneId;
     const vpKey = activeTab ? `${paneId}:${activeTab.id}` : "";
     const vp = (vpKey && viewports[vpKey]) || DEFAULT_VIEWPORT;
+    const change = activeTab && changesByPath.get(activeTab.path);
     const activeBuf = activeTab?.kind === "file" ? buffers[activeTab.path] : undefined;
     const activeWin = activeTab?.kind === "file" ? windowDataMap[activeTab.path] : null;
 
@@ -1780,7 +2088,7 @@ export function CodeDiffWorkspace() {
                 pane.activeTabId !== tabId
               ) {
                 const prevTab = pane.tabs.find((t) => t.id === pane.activeTabId);
-                if (prevTab?.kind === "file" && dirtyPaths.has(prevTab.path)) {
+                if (prevTab && dirtyPaths.has(editableTabPath(prevTab) ?? "")) {
                   void handleSaveFile(prevTab.path, { silent: true });
                 }
               }
@@ -1809,34 +2117,97 @@ export function CodeDiffWorkspace() {
 
         {!activeTab ? (
           renderEmptyPaneState(paneId)
-        ) : activeTab.kind === "git_diff" && activeTab.gitDiff ? (
-          <GitDiffEditorTab
-            workspacePath={workspacePath}
-            repoRoot={gitStatus?.repoRoot}
-            branchName={gitStatus?.branch}
-            meta={activeTab.gitDiff}
-            diffNonce={gitDiffNonce}
-            isActive={isWorkspaceVisible && isFocused && !maximizedGitView}
-            onOpenSourceFile={(path, opts) =>
-              openFile(path, {
-                line: opts?.line,
-                splitRight: opts?.splitRight,
-                paneId: opts?.splitRight ? undefined : paneId,
-              })
-            }
-            onAfterWorkingMutation={async (changedPath) => {
-              await refreshGitStatus();
-              setGitDiffNonce((n) => n + 1);
-              if (buffers[changedPath]) {
-                void loadFullBuffer(changedPath, true);
-              }
-            }}
-            onOpenFileHistory={(fp, tab) =>
-              setHistoryModal({ open: true, filePath: fp, tab })
-            }
-            onHandoffDiffToAi={handoffToAi}
-            onNotify={notify}
+        ) : activeTab.kind === "review" && activeTab.review ? (
+          <ReviewStream
+            paneId={paneId}
+            key={workspacePath + activeTab.id}
+            source={activeTab.review}
+            review={review}
+            nonce={gitDiffNonce}
+            resolvePath={(path) => resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path)}
+            dirty={dirtyRepoPaths}
+            unsaved={dirtyPaths.size > 0 || Object.values(savingPaths).some(Boolean)}
+            onOpenDiff={(meta) => openGitDiffTab(meta, paneId)}
+            onOpenFile={(path, line) => openFile(
+              resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path), { paneId, line }
+            )}
+            onRefresh={handleAfterGitMutation}
           />
+        ) : activeTab.kind === "git_diff" && activeTab.gitDiff ? (
+          (() => {
+            const diffMeta = activeTab.gitDiff;
+            const resolvedDiffPath = resolveRepoFileToTabPath(
+              workspacePath,
+              gitStatus?.repoRoot,
+              diffMeta.filePath
+            );
+            const position = review.queue.findIndex((entry) =>
+              entry.filePath === diffMeta.filePath && entry.staged === Boolean(diffMeta.staged)
+            );
+            return (
+              <GitDiffEditorTab
+                reviewIndex={position}
+                reviewCount={review.queue.length}
+                onNavigate={(index) => {
+                  const entry = review.queue[index];
+                  if (entry) openGitDiffTab({ mode: "working", ...entry }, paneId);
+                }}
+                savingDraft={Boolean(savingPaths[resolvedDiffPath])}
+                justSaved={Boolean(justSavedPaths[resolvedDiffPath])}
+                onSaveDraft={(silent) => handleSaveFile(resolvedDiffPath, { silent })}
+                deleted={changesByPath.get(resolvedDiffPath)?.unstagedStatus === "D"}
+                workspacePath={workspacePath}
+                repoRoot={gitStatus?.repoRoot}
+                branchName={gitStatus?.branch}
+                meta={diffMeta}
+                diffNonce={gitDiffNonce}
+                isActive={isWorkspaceVisible && isFocused && !maximizedGitView}
+                liveBuffer={buffers[resolvedDiffPath]}
+                onLiveBufferChange={(nextContent, diskContent) => {
+                  setBuffers((prev) => {
+                    // 即便从未打开过源码标签，差异编辑也必须进入工作区共享缓冲区。
+                    const cur = prev[resolvedDiffPath];
+                    if (cur?.readOnly || cur?.loading) return prev;
+                    return {
+                      ...prev,
+                      [resolvedDiffPath]: {
+                        path: resolvedDiffPath,
+                        language: inferLanguageTag(resolvedDiffPath),
+                        fileSize: cur?.fileSize ?? new Blob([diskContent]).size,
+                        totalLines: cur?.totalLines ?? diskContent.split("\n").length,
+                        loaded: true,
+                        loading: false,
+                        blockedReason: null,
+                        savedContent: cur && cur.draftContent !== cur.savedContent ? cur.savedContent : diskContent,
+                        draftContent: nextContent,
+                      },
+                    };
+                  });
+                  scheduleAutoSave(resolvedDiffPath);
+                }}
+                onOpenSourceFile={(path, opts) =>
+                  openFile(resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, path), {
+                    line: opts?.line,
+                    splitRight: opts?.splitRight,
+                    paneId: opts?.splitRight ? undefined : paneId,
+                  })
+                }
+                onSwitchToWorkingDiff={() =>
+                  openGitDiffTab({
+                    mode: "working",
+                    filePath: diffMeta.filePath,
+                    staged: false,
+                  })
+                }
+                onAfterWorkingMutation={(path) => handleAfterGitMutation([path])}
+                onOpenFileHistory={(fp, tab) =>
+                  setHistoryModal({ open: true, filePath: fp, tab })
+                }
+                onHandoffDiffToAi={(diagnostic) => handoffToAi({ ...diagnostic, filePath: resolvedDiffPath })}
+                onNotify={notify}
+              />
+            );
+          })()
         ) : activeTab.kind === "diff" && activeTab.diff ? (
           <DiffWorkbenchPane
             ref={(el) => {
@@ -1972,6 +2343,17 @@ export function CodeDiffWorkspace() {
             }
           >
             <LazyMonacoCodeEditor
+              paneId={paneId}
+              reviewActions={change && !change.isConflicted ? {
+                working: !!change.unstagedStatus || change.isUntracked,
+                staged: !!change.stagedStatus,
+                open: (staged) => {
+                  setSidebarMode("changes");
+                  setReviewFilter("");
+                  setSidebarOpen(true);
+                  openGitDiffTab({ mode: "working", filePath: change.path, staged }, paneId);
+                },
+              } : undefined}
               ref={(el) => {
                 editorRefs.current[paneId] = el;
               }}
@@ -1986,7 +2368,7 @@ export function CodeDiffWorkspace() {
               onChangeDraft={(nextText) => {
                 setBuffers((prev) => {
                   const cur = prev[activeTab.path];
-                  if (!cur) return prev;
+                  if (!cur || !cur.loaded || cur.readOnly) return prev;
                   return {
                     ...prev,
                     [activeTab.path]: { ...cur, draftContent: nextText },
@@ -2072,7 +2454,7 @@ export function CodeDiffWorkspace() {
               onAskAiSelection={(payload) => {
                 const diag = buildCodeDiagnostic({
                   title: `选区询问：${getFileName(payload.path)} (L${payload.startLine}-L${payload.endLine})`,
-                  summary: `${payload.path} · 第 ${payload.startLine}–${payload.endLine} 行（${payload.language}）`,
+                  summary: `${payload.path} · 第 ${payload.startLine}–${payload.endLine} 行（${payload.language}）${payload.truncated ? " · 已截断" : ""}`,
                   filePath: payload.path,
                   excerpt: payload.excerpt,
                   metadata: {
@@ -2093,69 +2475,64 @@ export function CodeDiffWorkspace() {
   };
 
   const openGitDiffTab = useCallback(
-    (meta: GitDiffTabMeta) => {
+    (meta: GitDiffTabMeta, targetPane: EditorPaneId = focusedPane) => {
       setMaximizedGitView(null);
-      const targetPane: EditorPaneId = focusedPane;
-      const isWorking = meta.mode === "working";
-      const tabId = isWorking
-        ? `gitdiff:working:${meta.filePath}`
-        : `gitdiff:commit-preview`;
-      const tabName = getFileName(meta.filePath);
-
+      setFocusedPane(targetPane);
+      const tabPath = resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, meta.filePath);
+      const tabId = `gitdiff:${meta.mode}:${meta.commitOid ?? (meta.staged ? "index" : "disk")}:${meta.filePath}`;
       setPanes((prev) => {
         const cur = prev[targetPane];
-        const existingIdx = cur.tabs.findIndex((t) =>
-          isWorking
-            ? t.id === tabId
-            : t.id === tabId && !t.pinned
-        );
-
-        let nextTabId = tabId;
-        if (!isWorking && existingIdx < 0 && cur.tabs.some((t) => t.id === tabId && t.pinned)) {
-          nextTabId = `gitdiff:commit:${meta.commitShortOid ?? "c"}:${meta.filePath}`;
-        }
-
+        const slot = previewSlot(cur.tabs, meta, dirtyPaths);
+        const existing = cur.tabs[slot];
         const nextTab: PaneTab = {
-          id: nextTabId,
+          id: tabId,
           kind: "git_diff",
-          path: meta.filePath,
-          name: tabName,
+          path: tabPath,
+          name: getFileName(meta.filePath),
           language: inferLanguageTag(meta.filePath),
           gitDiff: meta,
+          pinned: existing?.pinned,
         };
-
-        const exactIdx = cur.tabs.findIndex((t) => t.id === nextTabId);
-        const nextTabs =
-          exactIdx >= 0
-            ? cur.tabs.map((t, i) => (i === exactIdx ? { ...nextTab, pinned: t.pinned } : t))
-            : sortPinnedFirst([...cur.tabs, nextTab]);
-
+        const tabs = [...cur.tabs];
+        tabs[slot < 0 ? tabs.length : slot] = nextTab;
         return {
           ...prev,
-          [targetPane]: {
-            ...cur,
-            tabs: nextTabs,
-            activeTabId: nextTabId,
-          },
+          [targetPane]: { ...cur, tabs, activeTabId: tabId, activeSymbol: null },
         };
       });
     },
-    [focusedPane]
+    [focusedPane, dirtyPaths, gitStatus?.repoRoot, workspacePath]
   );
 
+  // 整份文件暂存或取消暂存后，预览跟随到另一组，同一文件的固定版本保持不动。
+  useEffect(() => {
+    if (!isWorkspaceVisible || maximizedGitView || !gitStatus || focusedTab?.pinned || focusedTab?.gitDiff?.mode !== "working") return;
+    const { filePath, staged } = focusedTab.gitDiff;
+    const path = resolveRepoFileToTabPath(workspacePath, gitStatus.repoRoot, filePath);
+    if (dirtyPaths.has(path)) return;
+    const change = changesByPath.get(path);
+    if (!change || change.isConflicted) return;
+    const working = !!change.unstagedStatus || change.isUntracked;
+    if (staged ? (!change.stagedStatus && working) : (!working && change.stagedStatus)) {
+      openGitDiffTab({ mode: "working", filePath, staged: !staged });
+    }
+  }, [changesByPath, dirtyPaths, focusedTab, gitStatus, isWorkspaceVisible, maximizedGitView, openGitDiffTab, workspacePath]);
+
   const handleAfterGitMutation = useCallback(
-    async (changedPaths?: string[]) => {
+    async (changedPaths?: string[], refreshTree = false) => {
       await refreshGitStatus();
       setGitDiffNonce((n) => n + 1);
       if (changedPaths && changedPaths.length > 0) {
+        if (refreshTree || changedPaths.length > 1) void loadTree();
         for (const p of changedPaths) {
-          if (buffers[p]) void loadFullBuffer(p, true);
+          const tabPath = resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, p);
+          if (buffersRef.current[tabPath]) void loadFullBuffer(tabPath, true);
         }
       } else {
         void loadTree();
       }
     },
-    [buffers, loadFullBuffer, loadTree, refreshGitStatus]
+    [gitStatus?.repoRoot, workspacePath, loadFullBuffer, loadTree, refreshGitStatus]
   );
 
   const activeGitDiffMeta =
@@ -2230,15 +2607,22 @@ export function CodeDiffWorkspace() {
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+      {preview?.files && isWorkspaceVisible && (
+        <div className="fixed inset-0 z-[80] bg-black/40 flex items-center justify-center">
+          <AiPatchReview key={pendingPatch?.text} files={preview.files} onClose={() => setPendingPatch(null)} onApply={applyPatch} />
+        </div>
+      )}
       {/* Unified Left Sidebar: Project Explorer/Changes OR Standalone Open Files */}
-      {sidebarOpen && !maximizedGitView && (
-        <aside
-          className="w-[280px] shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
-          style={{
-            backgroundColor: "var(--bg-panel)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
+      <aside
+        className="shrink-0 border-r flex flex-col min-h-0 overflow-hidden"
+        style={{
+          display: sidebarOpen && !maximizedGitView ? "flex" : "none",
+          width: sidebarWidth,
+          maxWidth: "min(50%, 560px)",
+          backgroundColor: "var(--bg-panel)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
           {!hasWorkspace ? (
             <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               <div
@@ -2434,7 +2818,7 @@ export function CodeDiffWorkspace() {
                   ) {
                     loadingDirsRef.current.add(norm);
                     void riffwaveApi
-                      .listDirectory(workspacePath, norm, false)
+                      .listDirectory(workspacePath, norm, true)
                       .then((loaded) => {
                         setTree((prev) => patchTreeChildren(prev, norm, loaded));
                       })
@@ -2450,12 +2834,20 @@ export function CodeDiffWorkspace() {
               onCollapseAll={() => setExpandedDirs({})}
               onExpandAll={() => {
                 const next: Record<string, boolean> = {};
-                for (const dir of collectDirPaths(tree)) {
-                  next[dir.replace(/\\/g, "/")] = true;
-                }
+                const collectNonIgnored = (nodes: FileTreeNode[]) => {
+                  for (const n of nodes) {
+                    if (n.isDir && !n.ignored) {
+                      next[n.path.replace(/\\/g, "/")] = true;
+                      if (n.children) collectNonIgnored(n.children);
+                    }
+                  }
+                };
+                collectNonIgnored(tree);
                 setExpandedDirs(next);
               }}
-              activePath={activeFilePath}
+              activePath={locatableActivePath}
+              locateTargetPath={locatableActivePath}
+              onLocateActiveFile={handleLocateActiveFile}
               dirtyPaths={dirtyPaths}
               gitStatusMap={gitStatusMap}
               agentEditingPaths={agentEditingPaths}
@@ -2498,8 +2890,15 @@ export function CodeDiffWorkspace() {
                 notify("info", `已复制${label}`, text);
               }}
             />
-          ) : (
+          ) : null}
+          <div className={sidebarMode === "changes" ? "flex flex-col flex-1 min-h-0" : "hidden"}>
             <GitChangesSidebar
+              key={JSON.stringify([workspacePath, gitStatus?.repoRoot, gitStatus?.branch])}
+              review={review}
+              onReview={() => openReview({ kind: "working" }, focusedPane)}
+              dirtyPaths={dirtyRepoPaths}
+              filterText={reviewFilter}
+              setFilterText={setReviewFilter}
               workspacePath={workspacePath}
               gitStatus={gitStatus}
               activeDiffPath={
@@ -2512,7 +2911,10 @@ export function CodeDiffWorkspace() {
                 openGitDiffTab({ mode: "working", filePath, staged })
               }
               onOpenSourceFile={(filePath, opts) =>
-                openFile(filePath, { splitRight: opts?.splitRight })
+                openFile(
+                  resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, filePath),
+                  { splitRight: opts?.splitRight }
+                )
               }
               onOpenFileHistory={(fp, tab) =>
                 setHistoryModal({ open: true, filePath: fp, tab })
@@ -2521,10 +2923,43 @@ export function CodeDiffWorkspace() {
               onAfterGitMutation={handleAfterGitMutation}
               onNotify={notify}
             />
-          )}
+          </div>
             </>
           )}
-        </aside>
+      </aside>
+      {sidebarOpen && !maximizedGitView && (
+        <div
+          role="separator"
+          aria-label="调整侧栏宽度"
+          aria-orientation="vertical"
+          aria-valuenow={sidebarWidth}
+          aria-valuemin={240}
+          aria-valuemax={560}
+          tabIndex={0}
+          title="拖动调整侧栏宽度，双击复位"
+          className="relative z-10 w-1 -mx-0.5 shrink-0 cursor-col-resize touch-none hover:bg-[var(--accent-primary)] focus-visible:bg-[var(--accent-primary)]"
+          onPointerDown={(e) => {
+            resizeStart.current = { x: e.clientX, width: sidebarWidth };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+            const { x, width } = resizeStart.current;
+            setSidebarWidth(Math.max(240, Math.min(560, width + e.clientX - x)));
+          }}
+          onPointerUp={() => localStorage.setItem("rw.code.sidebarWidth", String(sidebarWidth))}
+          onDoubleClick={() => {
+            setSidebarWidth(312);
+            localStorage.removeItem("rw.code.sidebarWidth");
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            const next = Math.max(240, Math.min(560, sidebarWidth + (e.key === "ArrowLeft" ? -16 : 16)));
+            setSidebarWidth(next);
+            localStorage.setItem("rw.code.sidebarWidth", String(next));
+          }}
+        />
       )}
 
       {/* Main Unified Code + Diff + Bottom Git Dock Stage */}
@@ -2550,7 +2985,7 @@ export function CodeDiffWorkspace() {
                 全屏 Git 工作台模式 · 随时可返回代码主视图
               </span>
             </div>
-            <GitProWorkspace initialSubView={maximizedGitView} isVisible={isWorkspaceVisible} />
+            <GitProWorkspace initialRebaseBase={rebaseBase} initialSubView={maximizedGitView} isVisible={isWorkspaceVisible} />
           </div>
         ) : (
           <>
@@ -2606,6 +3041,7 @@ export function CodeDiffWorkspace() {
                 workspacePath={workspacePath}
                 gitStatus={gitStatus}
                 checkpointsCount={checkpoints.length}
+                onReview={(source) => openReview(source, focusedPane)}
                 activePanel={bottomDockPanel}
                 onChangePanel={setBottomDockPanel}
                 activeCommitFileKey={activeCommitFileKey}
@@ -2619,8 +3055,13 @@ export function CodeDiffWorkspace() {
                     parentOid: commit.parents[0],
                   })
                 }
-                onOpenSourceFile={(filePath) => openFile(filePath)}
-                onMaximizeGitView={(view) => {
+                onOpenSourceFile={(filePath) =>
+                  openFile(
+                    resolveRepoFileToTabPath(workspacePath, gitStatus?.repoRoot, filePath)
+                  )
+                }
+                onMaximizeGitView={(view, base) => {
+                  setRebaseBase(base);
                   setBottomDockPanel(null);
                   setMaximizedGitView(view);
                 }}
@@ -2639,9 +3080,12 @@ export function CodeDiffWorkspace() {
         filePath={historyModal.filePath}
         initialTab={historyModal.tab}
         onClose={() => setHistoryModal((m) => ({ ...m, open: false }))}
-        onJumpToCommit={() => {
-          setHistoryModal((m) => ({ ...m, open: false }));
-          setBottomDockPanel("history");
+        onJumpToCommit={(oid) => {
+          if (!oid || /^0+$/.test(oid)) {
+            openReview({ kind: "working" }, focusedPane);
+            return;
+          }
+          openReview({ kind: "commit", oid, parent: oid + "^", subject: historyModal.filePath }, focusedPane);
         }}
       />
 
@@ -2681,7 +3125,8 @@ export function CodeDiffWorkspace() {
           openFile(path, {
             line: opts?.line,
             col: opts?.col,
-            splitRight: opts?.splitRight,
+            splitRight: opts?.splitRight && focusedPane === "left",
+            paneId: opts?.splitRight && focusedPane === "right" ? "left" : focusedPane,
           })
         }
       />

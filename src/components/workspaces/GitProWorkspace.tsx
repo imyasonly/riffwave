@@ -26,6 +26,7 @@ import { WorktreesView } from "./git-pro/WorktreesView";
 interface GitProWorkspaceProps {
   isVisible?: boolean;
   initialSubView?: GitSubView;
+  initialRebaseBase?: string;
   embeddedSubView?: GitSubView;
   hideToolbar?: boolean;
 }
@@ -46,11 +47,14 @@ const DEFAULT_FILTERS: CommitGraphFilterState = {
 export function GitProWorkspace({
   isVisible = true,
   initialSubView,
+  initialRebaseBase,
   embeddedSubView,
   hideToolbar = false,
 }: GitProWorkspaceProps) {
   const {
     workspacePath,
+    setActiveTab,
+    setPendingReview,
     setWorkspacePath,
     gitStatus,
     refreshGitStatus,
@@ -102,7 +106,7 @@ export function GitProWorkspace({
   const [loadingConflict, setLoadingConflict] = useState(false);
 
   // Interactive Rebase state
-  const [ontoRef, setOntoRef] = useState<string>("HEAD~5");
+  const [ontoRef, setOntoRef] = useState<string>(initialRebaseBase ?? "HEAD~5");
   const [rebaseItems, setRebaseItems] = useState<RebaseTodoItem[]>([]);
   const [loadingRebase, setLoadingRebase] = useState(false);
 
@@ -298,8 +302,10 @@ export function GitProWorkspace({
     }
   }, [conflictedFiles, selectedConflictPath]);
 
+  const conflictRequest = useRef(0);
   const loadConflict = useCallback(
     async (filePath: string) => {
+      const request = ++conflictRequest.current;
       if (!filePath || !workspacePath.trim()) {
         setConflictFile(null);
         return;
@@ -307,12 +313,13 @@ export function GitProWorkspace({
       setLoadingConflict(true);
       try {
         const cf = await riffwaveApi.gitGetConflict(workspacePath, filePath);
-        setConflictFile(cf);
+        if (request === conflictRequest.current) setConflictFile(cf);
       } catch (err) {
+        if (request !== conflictRequest.current) return;
         setConflictFile(null);
         notify("error", "加载三方冲突失败", err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingConflict(false);
+        if (request === conflictRequest.current) setLoadingConflict(false);
       }
     },
     [notify, workspacePath]
@@ -321,23 +328,18 @@ export function GitProWorkspace({
   useEffect(() => {
     if (subView !== "conflicts" || !selectedConflictPath || !gitStatus) return;
     void loadConflict(selectedConflictPath);
+    return () => { conflictRequest.current++; };
   }, [gitStatus, loadConflict, selectedConflictPath, subView]);
 
-  // Interactive Rebase
-  useEffect(() => {
-    if (!gitStatus) return;
-    const otherLocal = gitStatus.branches.find((b) => !b.isRemote && b.name !== gitStatus.branch);
-    if (!ontoRef || ontoRef === gitStatus.branch) {
-      setOntoRef(otherLocal?.name ?? "HEAD~5");
-    }
-  }, [gitStatus, ontoRef]);
-
+  const planRequest = useRef(0);
+  const originalQueue = useRef<string[]>([]);
   const ontoRefLatest = useRef(ontoRef);
   ontoRefLatest.current = ontoRef;
   const rebaseLoadedForRef = useRef<string | null>(null);
 
   const loadRebasePlan = useCallback(
     async (explicitRef?: string) => {
+      const generation = ++planRequest.current;
       if (!gitStatus || !workspacePath.trim()) {
         setRebaseItems([]);
         return;
@@ -350,13 +352,16 @@ export function GitProWorkspace({
       setLoadingRebase(true);
       try {
         const items = await riffwaveApi.gitRebasePlan(workspacePath, target);
+        if (generation !== planRequest.current) return;
+        originalQueue.current = items.map((item) => item.oid);
         setRebaseItems(items);
         rebaseLoadedForRef.current = `${workspacePath}::${target}`;
       } catch (err) {
+        if (generation !== planRequest.current) return;
         setRebaseItems([]);
         notify("warn", "加载 Rebase 计划失败", err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingRebase(false);
+        if (generation === planRequest.current) setLoadingRebase(false);
       }
     },
     [gitStatus, notify, workspacePath]
@@ -1139,7 +1144,13 @@ export function GitProWorkspace({
 
   const handleMarkConflictResolved = async (filePath: string, mergedContent: string): Promise<boolean> => {
     try {
-      await riffwaveApi.gitResolveConflict(workspacePath, filePath, mergedContent);
+      const current = await riffwaveApi.gitGetConflict(workspacePath, filePath);
+      if (!conflictFile || current.path !== conflictFile.path || current.mergedText !== conflictFile.mergedText ||
+          current.oursText !== conflictFile.oursText || current.baseText !== conflictFile.baseText || current.theirsText !== conflictFile.theirsText) {
+        await loadConflict(selectedConflictPath);
+        throw new Error("冲突内容已经变化，请重新检查后再保存");
+      }
+      await riffwaveApi.gitResolveConflict(workspacePath, filePath, mergedContent, conflictFile.mergedText);
       await refreshGitStatus();
       setDiffNonce((n) => n + 1);
       notify("success", "冲突已解决并暂存", filePath);
@@ -1152,7 +1163,14 @@ export function GitProWorkspace({
 
   const handleExecuteRebase = async () => {
     try {
-      await createQuickCheckpoint(`交互式 Rebase (${ontoRef}) 前自动存档`);
+      if (loadingRebase || !rebaseItems.length || rebaseLoadedForRef.current !== `${workspacePath}::${ontoRef.trim()}`) {
+        throw new Error("目标基线已变化，请重新加载计划");
+      }
+      const fresh = await riffwaveApi.gitRebasePlan(workspacePath, ontoRef);
+      if (fresh.length !== originalQueue.current.length || fresh.some((item, i) => item.oid !== originalQueue.current[i])) {
+        throw new Error("提交历史已变化，请重新加载计划");
+      }
+      await riffwaveApi.gitCreateCheckpoint(workspacePath, `交互式 Rebase (${ontoRef}) 前自动存档`);
       const msg = await riffwaveApi.gitRunInteractiveRebase(workspacePath, ontoRef, rebaseItems);
       await Promise.all([refreshGitStatus(), refreshCheckpoints()]);
       await loadRebasePlan(ontoRef);
@@ -1180,15 +1198,9 @@ export function GitProWorkspace({
     return riffwaveApi.gitDiffCheckpoint(workspacePath, refName);
   };
 
-  const handleRestoreCheckpoint = async (refName: string) => {
-    try {
-      const msg = await riffwaveApi.gitRestoreCheckpoint(workspacePath, refName);
-      await Promise.all([refreshGitStatus(), refreshCheckpoints()]);
-      setDiffNonce((n) => n + 1);
-      notify("success", "工作区已无损恢复", msg);
-    } catch (err) {
-      notify("error", "恢复安全存档失败", err instanceof Error ? err.message : String(err));
-    }
+  const handleRestoreCheckpoint = (refName: string) => {
+    setPendingReview({ workspace: workspacePath, refName });
+    setActiveTab("code");
   };
 
   const handleDeleteCheckpoint = async (refName: string) => {
@@ -1338,11 +1350,11 @@ export function GitProWorkspace({
           )}
 
           {subView === "conflicts" && (
-            <ConflictSolverView
+            <ConflictSolverView key={workspacePath}
               conflictedFiles={conflictedFiles}
               selectedConflictPath={selectedConflictPath}
               onSelectConflictPath={setSelectedConflictPath}
-              conflictFile={conflictFile}
+              conflictFile={conflictFile?.path === selectedConflictPath ? conflictFile : null}
               loading={loadingConflict}
               onAiResolve={handleAiResolveConflict}
               onMarkResolved={handleMarkConflictResolved}
@@ -1355,7 +1367,13 @@ export function GitProWorkspace({
               workspacePath={workspacePath}
               gitStatus={gitStatus}
               ontoRef={ontoRef}
-              onOntoRefChange={setOntoRef}
+              onOntoRefChange={(value) => {
+                planRequest.current++;
+                rebaseLoadedForRef.current = null;
+                setLoadingRebase(false);
+                setRebaseItems([]);
+                setOntoRef(value);
+              }}
               items={rebaseItems}
               onItemsChange={setRebaseItems}
               loading={loadingRebase}

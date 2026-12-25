@@ -1,14 +1,17 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { SegmentedControl, Skeleton } from "@/components/ui";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Skeleton } from "@/components/ui";
 import type { MonacoDiffViewHandle } from "./MonacoDiffView";
 
 const LazyMonacoDiffView = lazy(() =>
   import("./MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
 );
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   ExternalLink,
   History,
@@ -21,15 +24,12 @@ import {
   WrapText,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { DiagnosticContext, GitFileDiff } from "@/types/riffwave";
-import {
-  DiffViewerCanvas,
-  type DiffBlockNavInfo,
-  type DiffViewerHandle,
-} from "../git-pro/DiffViewerCanvas";
+import { type DiffBlockNavInfo } from "../git-pro/DiffViewerCanvas";
 import { splitFilePath, type DiffDisplayOptions, type DiffViewMode } from "../git-pro/types";
-import type { GitDiffTabMeta } from "./types";
+import type { EditorBufferState, GitDiffTabMeta } from "./types";
 
 interface GitDiffEditorTabProps {
   workspacePath: string;
@@ -38,64 +38,88 @@ interface GitDiffEditorTabProps {
   meta: GitDiffTabMeta;
   diffNonce: number;
   isActive?: boolean;
+  liveBuffer?: EditorBufferState;
+  onLiveBufferChange: (next: string, disk: string) => void;
+  savingDraft: boolean;
+  justSaved: boolean;
+  onSaveDraft: (silent: boolean) => Promise<void>;
+  deleted: boolean;
+  reviewIndex: number;
+  reviewCount: number;
+  onNavigate: (index: number) => void;
   onOpenSourceFile: (path: string, opts?: { line?: number; splitRight?: boolean }) => void;
+  onSwitchToWorkingDiff?: () => void;
   onAfterWorkingMutation: (changedFilePath: string) => Promise<void>;
   onOpenFileHistory?: (filePath: string, tab: "history" | "blame") => void;
   onHandoffDiffToAi?: (diag: DiagnosticContext) => void;
   onNotify: (tone: "info" | "success" | "warn" | "error", title: string, detail?: string) => void;
 }
 
-export function GitDiffEditorTab({
+function useReviewDisplay() {
+  const { preferences } = useWorkbench();
+  const [diffMode, setDiffMode] = useState<DiffViewMode>(preferences.defaultDiffMode);
+  const [softWrap, setSoftWrap] = useState(preferences.defaultDiffWrap);
+  const [diffOptions, setDiffOptions] = useState<DiffDisplayOptions>({
+    ignoreWhitespace: false,
+    contextLines: preferences.defaultDiffContext,
+  });
+  return { diffMode, setDiffMode, softWrap, setSoftWrap, diffOptions, setDiffOptions };
+}
+
+export function GitDiffEditorTab(props: GitDiffEditorTabProps) {
+  const display = useReviewDisplay();
+  const { meta, workspacePath } = props;
+  // 切换文件时沿用显示偏好，每个版本独立挂载，避免迟到的数据串到下一份差异。
+  const version = JSON.stringify([workspacePath, meta.mode, meta.commitOid, meta.filePath, meta.staged]);
+  return <GitDiffContent key={version} {...props} display={display} />;
+}
+
+function GitDiffContent({
+  display,
   workspacePath,
   repoRoot,
   branchName = "HEAD",
   meta,
   diffNonce,
   isActive = true,
+  liveBuffer,
+  onLiveBufferChange,
+  savingDraft,
+  justSaved,
+  onSaveDraft,
+  deleted,
+  reviewIndex,
+  reviewCount,
+  onNavigate,
   onOpenSourceFile,
+  onSwitchToWorkingDiff,
   onAfterWorkingMutation,
   onOpenFileHistory,
   onHandoffDiffToAi,
   onNotify,
-}: GitDiffEditorTabProps) {
+}: GitDiffEditorTabProps & { display: ReturnType<typeof useReviewDisplay> }) {
   const { preferences } = useWorkbench();
+  const { tr } = useI18n();
   const effectiveRoot = repoRoot || workspacePath;
   const [diff, setDiff] = useState<GitFileDiff | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [hasIndex, setHasIndex] = useState(false);
   const [localNonce, setLocalNonce] = useState(0);
   const [busyAction, setBusyAction] = useState(false);
-
-  const [diffMode, setDiffMode] = useState<DiffViewMode>(preferences.defaultDiffMode);
-  const [softWrap, setSoftWrap] = useState(preferences.defaultDiffWrap);
-  const [engineMode, setEngineMode] = useState<"hunks" | "monaco">("monaco");
-  const [diffOptions, setDiffOptions] = useState<DiffDisplayOptions>({
-    ignoreWhitespace: false,
-    contextLines: preferences.defaultDiffContext,
-  });
+  const { diffMode, setDiffMode, softWrap, setSoftWrap, diffOptions, setDiffOptions } = display;
 
   const [origContent, setOrigContent] = useState("");
   const [savedDiskContent, setSavedDiskContent] = useState("");
-  const [draftContent, setDraftContent] = useState("");
-  const [loadingTexts, setLoadingTexts] = useState(false);
-  const [fileDeletedOnDisk, setFileDeletedOnDisk] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [justSaved, setJustSaved] = useState(false);
-
+  const [stagedDiskInfo, setStagedDiskInfo] = useState<{
+    exists: boolean;
+    content: string;
+    lineCount: number;
+  } | null>(null);
+  const [restoringFromStaged, setRestoringFromStaged] = useState(false);
   const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
-  const loadedKeyRef = useRef("");
-  const justSavedTimerRef = useRef<number | null>(null);
-  const autoSaveTimerRef = useRef<number | null>(null);
-  const draftRef = useRef({
-    content: "",
-    saved: "",
-    deleted: false,
-    saving: false,
-    isWorkingEditable: false,
-    root: "",
-    filePath: "",
-  });
 
-  const diffViewerRef = useRef<DiffViewerHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
@@ -105,221 +129,97 @@ export function GitDiffEditorTab({
   const isWorking = meta.mode === "working";
   const isStaged = Boolean(meta.staged);
   const modelKey = `${effectiveRoot}::${meta.mode}::${meta.commitOid ?? ""}::${meta.filePath}::${isStaged ? "staged" : "working"}`;
-  const canEdit =
-    engineMode === "monaco" &&
-    isWorking &&
-    !isStaged &&
-    !diff?.isBinary &&
-    !fileDeletedOnDisk;
-  const isDirty = canEdit && draftContent !== savedDiskContent;
-
-  draftRef.current = {
-    content: draftContent,
-    saved: savedDiskContent,
-    deleted: fileDeletedOnDisk,
-    saving: savingDraft,
-    isWorkingEditable: isWorking && !isStaged && !diff?.isBinary && !fileDeletedOnDisk,
-    root: effectiveRoot,
-    filePath: meta.filePath,
-  };
-
-  useEffect(() => {
-    return () => {
-      if (justSavedTimerRef.current !== null) window.clearTimeout(justSavedTimerRef.current);
-      if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!workspacePath.trim() || !meta.filePath) return;
-    let cancelled = false;
-    setLoading(true);
-
-    const promise =
-      meta.mode === "working"
-        ? riffwaveApi.gitFileDiff(workspacePath, meta.filePath, Boolean(meta.staged), diffOptions)
-        : riffwaveApi.gitCommitFileDiff(
-            workspacePath,
-            meta.commitOid ?? "HEAD",
-            meta.filePath,
-            diffOptions
-          );
-
-    promise
-      .then((res) => {
-        if (!cancelled) setDiff(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setDiff(null);
-          onNotify("warn", "读取 Git Diff 失败", err instanceof Error ? err.message : String(err));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    diffNonce,
-    diffOptions,
-    localNonce,
-    meta.commitOid,
-    meta.filePath,
-    meta.mode,
-    meta.staged,
-    onNotify,
-    workspacePath,
-  ]);
-
-  const reloadAfterMutation = useCallback(async () => {
-    setLocalNonce((n) => n + 1);
-    await onAfterWorkingMutation(meta.filePath);
-  }, [meta.filePath, onAfterWorkingMutation]);
-
-  const handleSaveDraft = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      const snap = draftRef.current;
-      if (!snap.isWorkingEditable || !snap.root || !snap.filePath || snap.saving) return;
-      if (opts?.silent && snap.content === snap.saved) return;
-
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
-
-      setSavingDraft(true);
-      try {
-        await riffwaveApi.writeFileAtomic(snap.root, snap.filePath, snap.content);
-        setSavedDiskContent(snap.content);
-        setJustSaved(true);
-        if (justSavedTimerRef.current !== null) window.clearTimeout(justSavedTimerRef.current);
-        justSavedTimerRef.current = window.setTimeout(() => setJustSaved(false), 1200);
-        await reloadAfterMutation();
-        if (!opts?.silent) {
-          onNotify("success", "已保存修改", snap.filePath);
-        }
-      } catch (err) {
-        onNotify("error", "保存文件失败", err instanceof Error ? err.message : String(err));
-      } finally {
-        setSavingDraft(false);
-      }
-    },
-    [onNotify, reloadAfterMutation]
+  const bufferDirty = !!liveBuffer?.loaded && liveBuffer.draftContent !== liveBuffer.savedContent;
+  const isDirty = isWorking && !isStaged && bufferDirty;
+  const canEdit = isWorking && !isStaged && !!diff && !diff.isBinary && !deleted &&
+    !liveBuffer?.loading && !liveBuffer?.readOnly && !error;
+  const draftContent = isWorking && !isStaged && liveBuffer?.loaded && (isDirty || justSaved)
+    ? liveBuffer.draftContent
+    : savedDiskContent;
+  const mutationDisabled = busyAction || loading || !!error || isDirty || savingDraft;
+  const reloadAfterMutation = useCallback(
+    () => onAfterWorkingMutation(meta.filePath),
+    [meta.filePath, onAfterWorkingMutation]
   );
 
-  // Load real full-file contents for Monaco Diff view
+  // 先确认二进制状态，再按同一版本读取两侧文本，避免切换文件时显示上一份补丁。
   useEffect(() => {
-    if (!effectiveRoot.trim() || !meta.filePath || diff?.isBinary) {
-      loadedKeyRef.current = "";
-      setOrigContent("");
-      setSavedDiskContent("");
-      setDraftContent("");
-      setFileDeletedOnDisk(false);
-      return;
-    }
-    // Never overwrite user's active dirty draft when diff reloads in background
-    if (
-      loadedKeyRef.current === modelKey &&
-      draftRef.current.isWorkingEditable &&
-      draftRef.current.content !== draftRef.current.saved
-    ) {
-      return;
-    }
-
     let cancelled = false;
-    setLoadingTexts(true);
-
-    const run = async () => {
-      if (isWorking && !isStaged) {
-        const [origRes, diskRes] = await Promise.allSettled([
-          riffwaveApi.gitShowFile(effectiveRoot, "", meta.filePath),
-          riffwaveApi.readFullFileText(effectiveRoot, meta.filePath),
-        ]);
-        if (cancelled) return;
-        const orig = origRes.status === "fulfilled" && origRes.value !== null ? origRes.value : "";
-        if (diskRes.status === "fulfilled") {
-          const text = diskRes.value.content ?? "";
-          setOrigContent(orig);
-          setSavedDiskContent(text);
-          setDraftContent(text);
-          setFileDeletedOnDisk(false);
-        } else {
-          setOrigContent(orig);
-          setSavedDiskContent("");
-          setDraftContent("");
-          setFileDeletedOnDisk(true);
-        }
-      } else if (isWorking && isStaged) {
-        const [headRes, indexRes] = await Promise.allSettled([
-          riffwaveApi.gitShowFile(effectiveRoot, "HEAD", meta.filePath),
-          riffwaveApi.gitShowFile(effectiveRoot, "", meta.filePath),
-        ]);
-        if (cancelled) return;
-        const headText = headRes.status === "fulfilled" && headRes.value !== null ? headRes.value : "";
-        const indexText = indexRes.status === "fulfilled" && indexRes.value !== null ? indexRes.value : "";
-        setOrigContent(headText);
-        setSavedDiskContent(indexText);
-        setDraftContent(indexText);
-        setFileDeletedOnDisk(false);
-      } else {
-        const [origRes, modRes] = await Promise.allSettled([
-          meta.parentOid
-            ? riffwaveApi.gitShowFile(effectiveRoot, meta.parentOid, meta.filePath)
-            : Promise.resolve(null),
-          riffwaveApi.gitShowFile(effectiveRoot, meta.commitOid ?? "HEAD", meta.filePath),
-        ]);
-        if (cancelled) return;
-        const orig = origRes.status === "fulfilled" && origRes.value !== null ? origRes.value : "";
-        const mod = modRes.status === "fulfilled" && modRes.value !== null ? modRes.value : "";
-        setOrigContent(orig);
-        setSavedDiskContent(mod);
-        setDraftContent(mod);
-        setFileDeletedOnDisk(false);
+    const path = meta.filePath;
+    const show = (rev: string) => riffwaveApi.gitShowFile(effectiveRoot, rev, path);
+    const read = async () => {
+      setLoading(true);
+      setError("");
+      setConfirmRestore(false);
+      const patch = isWorking
+        ? await riffwaveApi.gitFileDiff(workspacePath, path, isStaged, diffOptions)
+        : await riffwaveApi.gitCommitFileDiff(workspacePath, meta.commitOid ?? "HEAD", path, diffOptions);
+      if (cancelled) return;
+      if (patch.isBinary) {
+        setDiff(patch);
+        setStagedDiskInfo(null);
+        return;
       }
-      loadedKeyRef.current = modelKey;
+      const disk = async () => (await riffwaveApi.readFullFileText(effectiveRoot, path)).content;
+      const [original, modified, working] = await Promise.all([
+        isWorking ? show(isStaged ? "HEAD" : "") : meta.parentOid ? show(meta.parentOid) : null,
+        isWorking ? isStaged ? show("") : deleted ? null : disk() : show(meta.commitOid ?? "HEAD"),
+        isWorking && isStaged && !deleted ? disk().catch(() => null) : null,
+      ]);
+      if (cancelled) return;
+      setDiff(patch);
+      setOrigContent(original ?? "");
+      setSavedDiskContent(modified ?? "");
+      setHasIndex(isStaged && modified !== null);
+      setStagedDiskInfo(isStaged && (deleted || working !== null) ? {
+        exists: !deleted,
+        content: working ?? "",
+        lineCount: working ? working.split("\n").length : 0,
+      } : null);
     };
-
-    void run().finally(() => {
-      if (!cancelled) setLoadingTexts(false);
+    void read().catch((err) => {
+      if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+    }).finally(() => {
+      if (!cancelled) setLoading(false);
     });
+    return () => { cancelled = true; };
+  }, [deleted, diffNonce, diffOptions, effectiveRoot, isStaged, isWorking, localNonce,
+    meta.commitOid, meta.filePath, meta.parentOid, workspacePath]);
 
+  // 仅对可见的干净工作区检查外部编辑，后台标签不反复读取整份文件。
+  useEffect(() => {
+    if (!isActive || !isWorking || loading || isDirty || savingDraft || diff?.isBinary || confirmRestore) return;
+    let cancelled = false;
+    let checking = false;
+    const refresh = () => setLocalNonce((n) => n + 1);
+    const check = async () => {
+      if (checking || document.hidden || error) return;
+      checking = true;
+      try {
+        const [index, disk] = await Promise.all([
+          riffwaveApi.gitShowFile(effectiveRoot, "", meta.filePath),
+          deleted ? null : riffwaveApi.readFullFileText(effectiveRoot, meta.filePath),
+        ]);
+        if (!cancelled && ((index ?? "") !== (isStaged ? savedDiskContent : origContent) ||
+          disk && disk.content !== (isStaged ? stagedDiskInfo?.content : savedDiskContent))) refresh();
+      } catch {
+        // 临时读取失败时保留当前内容，下次聚焦时重新获取。
+      } finally {
+        checking = false;
+      }
+    };
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(() => void check(), 5000);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
     };
-  }, [diff?.isBinary, diffNonce, effectiveRoot, isStaged, isWorking, localNonce, meta.commitOid, meta.filePath, meta.parentOid, modelKey]);
-
-  // Winc auto-save: afterDelay
-  useEffect(() => {
-    if (!isDirty || preferences.autoSave !== "afterDelay") return;
-    if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = window.setTimeout(() => {
-      void handleSaveDraft({ silent: true });
-    }, Math.max(250, preferences.autoSaveDelay || 1000));
-    return () => {
-      if (autoSaveTimerRef.current !== null) {
-        window.clearTimeout(autoSaveTimerRef.current);
-        autoSaveTimerRef.current = null;
-      }
-    };
-  }, [draftContent, handleSaveDraft, isDirty, preferences.autoSave, preferences.autoSaveDelay]);
-
-  // Winc auto-save: onWindowChange
-  useEffect(() => {
-    if (preferences.autoSave !== "onWindowChange") return;
-    const onBlur = () => {
-      if (draftRef.current.isWorkingEditable && draftRef.current.content !== draftRef.current.saved) {
-        void handleSaveDraft({ silent: true });
-      }
-    };
-    window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
-  }, [handleSaveDraft, preferences.autoSave]);
+  }, [confirmRestore, deleted, diff?.isBinary, effectiveRoot, error, isActive, isDirty, isStaged, isWorking,
+    loading, meta.filePath, origContent, savedDiskContent, savingDraft, stagedDiskInfo]);
 
   const handleToggleStageFile = async () => {
-    if (!isWorking || busyAction) return;
+    if (!isWorking || mutationDisabled) return;
     setBusyAction(true);
     try {
       if (isStaged) {
@@ -337,17 +237,7 @@ export function GitDiffEditorTab({
     }
   };
 
-  const handleStageHunk = async (hunkIdx: number) => {
-    try {
-      await riffwaveApi.gitStageHunk(workspacePath, meta.filePath, hunkIdx, isStaged, diffOptions);
-      await reloadAfterMutation();
-      onNotify("success", isStaged ? "已移出此块" : "已加入待提交区", `${meta.filePath} #${hunkIdx + 1}`);
-    } catch (err) {
-      onNotify("error", "区块操作失败", err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleStageLines = async (hunkIdx: number, lineIndices: number[]) => {
+  const handleStageLines = useCallback(async (hunkIdx: number, lineIndices: number[]) => {
     try {
       await riffwaveApi.gitStageLines(
         workspacePath,
@@ -360,39 +250,73 @@ export function GitDiffEditorTab({
       await reloadAfterMutation();
       onNotify(
         "success",
-        isStaged ? `已移出 ${lineIndices.length} 行` : `已暂存 ${lineIndices.length} 行`,
+        isStaged
+          ? tr(`已移出 ${lineIndices.length} 行`, `Unstaged ${lineIndices.length} lines`)
+          : tr(`已暂存 ${lineIndices.length} 行`, `Staged ${lineIndices.length} lines`),
         meta.filePath
       );
     } catch (err) {
-      onNotify("error", "按块暂存失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("按块暂存失败", "Line staging failed"), err instanceof Error ? err.message : String(err));
     }
-  };
+  }, [diffOptions, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr, workspacePath]);
 
-  const handleDiscardHunk = async (hunkIdx: number) => {
+  const handleStageHunk = useCallback(async (hunkIdx: number) => {
     try {
-      await riffwaveApi.gitDiscardHunk(workspacePath, meta.filePath, hunkIdx, diffOptions);
+      await riffwaveApi.gitStageHunk(workspacePath, meta.filePath, hunkIdx, isStaged, diffOptions);
       await reloadAfterMutation();
-      onNotify("warn", "已还原该差异块", `${meta.filePath} #${hunkIdx + 1}`);
-    } catch (err) {
-      onNotify("error", "还原差异块失败", err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleDiscardBlock = async (hunkIdx: number, lineIndices: number[]) => {
-    try {
-      await riffwaveApi.gitDiscardLines(
-        workspacePath,
-        meta.filePath,
-        hunkIdx,
-        lineIndices,
-        diffOptions
+      onNotify(
+        "success",
+        isStaged ? tr("已移出待提交区", "Unstaged hunk") : tr("已加入待提交区", "Staged hunk"),
+        `${meta.filePath} #${hunkIdx + 1}`
       );
-      await reloadAfterMutation();
-      onNotify("warn", "已用左侧旧代码替换右侧改动块", `${meta.filePath}（${lineIndices.length} 行）`);
     } catch (err) {
-      onNotify("error", "替换改动块失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("区块操作失败", "Hunk action failed"), err instanceof Error ? err.message : String(err));
     }
-  };
+  }, [diffOptions, isStaged, meta.filePath, onNotify, reloadAfterMutation, tr, workspacePath]);
+
+  const unifiedHunkActions = useMemo(
+    () =>
+      isWorking && reviewIndex >= 0 && !mutationDisabled && diff && !diff.isBinary && diff.hunks.length > 0
+        ? {
+            hunks: diff.hunks,
+            staged: isStaged,
+            onStageHunk: handleStageHunk,
+            onStageSelectedLines: handleStageLines,
+          }
+        : undefined,
+    [diff, handleStageHunk, handleStageLines, isStaged, isWorking, mutationDisabled, reviewIndex]
+  );
+
+  useEffect(() => {
+    if (!isActive || !isWorking || reviewCount < 2) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || !event.shiftKey || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+      if ((event.target as HTMLElement)?.closest("input, select, textarea:not(.inputarea)")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onNavigate(event.key === "ArrowDown" ? reviewIndex + 1 : reviewIndex - 1);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isActive, isWorking, onNavigate, reviewCount, reviewIndex]);
+
+  // Keyboard shortcuts: Alt+Up / Alt+Down or F7 / Shift+F7
+  useEffect(() => {
+    if (!isActive || diffBlockNav.total === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) return;
+      if ((e.altKey && e.key === "ArrowDown") || (e.key === "F7" && !e.shiftKey)) {
+        e.preventDefault();
+        monacoDiffRef.current?.jumpNext();
+      } else if ((e.altKey && e.key === "ArrowUp") || (e.key === "F7" && e.shiftKey)) {
+        e.preventDefault();
+        monacoDiffRef.current?.jumpPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [diffBlockNav.total, isActive]);
 
   const handleReviewWithAi = () => {
     if (!diff || !onHandoffDiffToAi) return;
@@ -420,6 +344,7 @@ export function GitDiffEditorTab({
       filePath: meta.filePath,
       metadata: {
         branch: branchName,
+        language: "diff",
         mode: meta.mode,
       },
       rawExcerpt: excerpt || "暂无文本 Diff 内容",
@@ -427,13 +352,72 @@ export function GitDiffEditorTab({
     });
   };
 
+  const indexLineCount = draftContent.length === 0 ? 0 : draftContent.split("\n").length;
+  const stagedDivergedFromDisk =
+    isWorking &&
+    isStaged &&
+    hasIndex && stagedDiskInfo !== null &&
+    (!stagedDiskInfo.exists || stagedDiskInfo.content.replace(/\r\n/g, "\n") !== draftContent.replace(/\r\n/g, "\n"));
+
+  const handleRestoreSourceFromStaged = useCallback(async () => {
+    if (!isWorking || !isStaged || restoringFromStaged || bufferDirty || !hasIndex || !stagedDiskInfo) return;
+    if (!confirmRestore) {
+      setConfirmRestore(true);
+      return;
+    }
+    setConfirmRestore(false);
+    setRestoringFromStaged(true);
+    try {
+      const currentIndex = await riffwaveApi.gitShowFile(effectiveRoot, "", meta.filePath);
+      if (currentIndex !== draftContent) throw new Error("暂存区已变化，请刷新后重试");
+      if (stagedDiskInfo.exists) {
+        const current = await riffwaveApi.readFullFileText(effectiveRoot, meta.filePath);
+        if (current.content !== stagedDiskInfo.content) throw new Error("源文件已变化，请刷新后重试");
+      }
+      await riffwaveApi.writeFileAtomic(effectiveRoot, meta.filePath, draftContent);
+      setStagedDiskInfo({
+        exists: true,
+        content: draftContent,
+        lineCount: draftContent.length === 0 ? 0 : draftContent.split("\n").length,
+      });
+      await reloadAfterMutation();
+      onNotify(
+        "success",
+        tr("已用暂存区恢复源文件", "Restored source file from staged index"),
+        meta.filePath
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        tr("恢复源文件失败", "Failed to restore source file"),
+        err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      setRestoringFromStaged(false);
+    }
+  }, [
+    draftContent,
+    effectiveRoot,
+    isStaged,
+    isWorking,
+    meta.filePath,
+    bufferDirty,
+    confirmRestore,
+    hasIndex,
+    stagedDiskInfo,
+    onNotify,
+    reloadAfterMutation,
+    restoringFromStaged,
+    tr,
+  ]);
+
   const { dir, name } = splitFilePath(meta.filePath);
   const targetSourceLine = diffBlockNav.activeLine ?? 1;
 
   const leftTitle = isWorking
     ? isStaged
       ? "HEAD（上次提交）"
-      : "暂存区 / HEAD（旧）"
+      : "暂存区"
     : meta.parentOid
       ? `父提交 ${meta.parentOid.slice(0, 7)}（修改前）`
       : "修改前 (Before)";
@@ -448,10 +432,26 @@ export function GitDiffEditorTab({
     <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
       {/* Compact Unified Diff Toolbar */}
       <div
-        className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0 select-none"
+        className="min-h-9 py-1 px-2 border-b flex items-center flex-wrap justify-between gap-1 shrink-0 select-none"
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-[1_1_280px] overflow-x-auto rw-scroll">
+          {isWorking && reviewIndex < 0 && !isDirty && (
+            <span className="text-caption shrink-0 text-[var(--text-muted)]">不在当前列表</span>
+          )}
+          {isWorking && reviewCount > 0 && (
+            <div className="flex items-center gap-1 shrink-0 text-caption font-mono-code text-[var(--text-secondary)]">
+              <button type="button" className="rw-btn rw-btn-ghost p-1" disabled={reviewIndex <= 0}
+                title="上一个文件 (Alt+Shift+↑)" onClick={() => onNavigate(reviewIndex - 1)}>
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="tabular-nums" title="当前筛选中的变更">{reviewIndex < 0 ? "–" : reviewIndex + 1}/{reviewCount}</span>
+              <button type="button" className="rw-btn rw-btn-ghost p-1" disabled={reviewIndex + 1 >= reviewCount}
+                title="下一个文件 (Alt+Shift+↓)" onClick={() => onNavigate(reviewIndex + 1)}>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           <span
             className="rw-badge text-micro shrink-0 font-mono-code"
             style={
@@ -470,19 +470,18 @@ export function GitDiffEditorTab({
               : `提交 ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}`}
           </span>
 
-          <div className="font-mono-code text-footnote truncate selectable" title={meta.filePath}>
-            {dir && <span className="text-[var(--text-muted)]">{dir}/</span>}
-            <span className="font-semibold text-[var(--text-primary)]">{name}</span>
+          <div className="font-mono-code text-footnote truncate selectable min-w-12" dir="rtl" title={meta.filePath}>
+            <bdi dir="ltr">{dir && <span className="text-[var(--text-muted)]">{dir}/</span>}<span className="font-semibold text-[var(--text-primary)]">{name}</span></bdi>
           </div>
 
-          {diff && !diff.isBinary && (
+          {diff && !diff.isBinary && !isDirty && !error && (
             <div className="flex items-center gap-1.5 font-mono-code text-caption tabular-nums shrink-0">
               <span className="text-[var(--status-ok)]">+{diff.additions}</span>
               <span className="text-[var(--status-err)]">-{diff.deletions}</span>
             </div>
           )}
 
-          {engineMode === "monaco" && isWorking && !diff?.isBinary && (
+          {isWorking && !diff?.isBinary && (
             isStaged ? (
               <span
                 className="rw-badge text-micro shrink-0"
@@ -501,7 +500,7 @@ export function GitDiffEditorTab({
                 <button
                   type="button"
                   disabled={savingDraft}
-                  onClick={() => void handleSaveDraft()}
+                  onClick={() => void onSaveDraft(false)}
                   className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
                   title="保存修改到磁盘 (Ctrl+S)"
                 >
@@ -511,7 +510,7 @@ export function GitDiffEditorTab({
                 <button
                   type="button"
                   disabled={savingDraft}
-                  onClick={() => setDraftContent(savedDiskContent)}
+                  onClick={() => onLiveBufferChange(savedDiskContent, savedDiskContent)}
                   className="rw-btn py-0.5 px-1.5 text-caption"
                   title="放弃未保存修改"
                 >
@@ -530,7 +529,7 @@ export function GitDiffEditorTab({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 max-w-full overflow-x-auto rw-scroll [&>*]:shrink-0">
           {/* ONE-CLICK LOCATE SOURCE FILE (Current Tab or Split Right!) */}
           <div
             className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
@@ -540,7 +539,10 @@ export function GitDiffEditorTab({
               type="button"
               onClick={() => onOpenSourceFile(meta.filePath, { line: targetSourceLine })}
               className="flex items-center gap-1 px-2 py-0.5 text-caption font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-              title={`在当前编辑器中打开源文件并定位到第 ${targetSourceLine} 行（也可双击任意代码行直接跳转）`}
+              title={tr(
+                `在当前编辑器中打开源文件并定位到第 ${targetSourceLine} 行（只读模式下双击任意行、编辑模式下双击行号或 Ctrl+双击也可跳转）`,
+                `Open source file at line ${targetSourceLine} (double-click any line in read-only mode, or line number / Ctrl+double-click in editable mode)`
+              )}
             >
               <ExternalLink className="w-3 h-3" />
               <span>定位源文件</span>
@@ -567,13 +569,9 @@ export function GitDiffEditorTab({
             >
               <button
                 type="button"
-                onClick={() =>
-                  engineMode === "monaco"
-                    ? monacoDiffRef.current?.jumpPrev()
-                    : diffViewerRef.current?.jumpPrev()
-                }
+                onClick={() => monacoDiffRef.current?.jumpPrev()}
                 className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                title="跳到上一处不同 (Alt+↑ / Shift+F7)"
+                title={tr("跳到上一处不同 (Alt+↑ / Shift+F7)", "Previous diff (Alt+↑ / Shift+F7)")}
               >
                 <ArrowUp className="w-3.5 h-3.5" />
               </button>
@@ -585,13 +583,9 @@ export function GitDiffEditorTab({
               </span>
               <button
                 type="button"
-                onClick={() =>
-                  engineMode === "monaco"
-                    ? monacoDiffRef.current?.jumpNext()
-                    : diffViewerRef.current?.jumpNext()
-                }
+                onClick={() => monacoDiffRef.current?.jumpNext()}
                 className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                title="跳到下一处不同 (Alt+↓ / F7)"
+                title={tr("跳到下一处不同 (Alt+↓ / F7)", "Next diff (Alt+↓ / F7)")}
               >
                 <ArrowDown className="w-3.5 h-3.5" />
               </button>
@@ -623,7 +617,7 @@ export function GitDiffEditorTab({
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                 : undefined
             }
-            title="忽略空白符差异 (-w)"
+            title="忽略行首尾空白，Git 补丁忽略所有空白 (-w)"
           >
             -w
           </button>
@@ -697,7 +691,8 @@ export function GitDiffEditorTab({
           {isWorking && (
             <button
               type="button"
-              disabled={busyAction}
+              disabled={mutationDisabled || reviewIndex < 0}
+              title={reviewIndex < 0 ? "当前版本不在变更列表内" : isDirty ? "请先保存修改，再暂存" : isStaged ? "取消暂存" : "暂存文件"}
               onClick={() => void handleToggleStageFile()}
               className="rw-btn py-0.5 px-2 text-caption"
             >
@@ -715,34 +710,73 @@ export function GitDiffEditorTab({
             </button>
           )}
 
-          {onHandoffDiffToAi && diff && !diff.isBinary && diff.hunks.length > 0 && (
+          {onHandoffDiffToAi && !mutationDisabled && diff && !diff.isBinary && diff.hunks.length > 0 && (
             <button
               type="button"
               onClick={handleReviewWithAi}
               className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
-              title="将此 Diff 交给 AI 审查"
+              title={tr("将此 Diff 交给 AI 审查", "Review this diff with AI")}
             >
               <Sparkles className="w-3 h-3" />
-              <span className="hidden xl:inline">AI 审查</span>
+              <span className="hidden xl:inline">{tr("AI 审查", "AI Review")}</span>
             </button>
           )}
-
-          <SegmentedControl<"hunks" | "monaco">
-            ariaLabel="Diff 渲染引擎"
-            value={engineMode}
-            onChange={(next) => {
-              if (next === "hunks" && isDirty) {
-                void handleSaveDraft({ silent: true });
-              }
-              setEngineMode(next);
-            }}
-            options={[
-              { id: "monaco", label: "Monaco" },
-              { id: "hunks", label: "块级" },
-            ]}
-          />
         </div>
       </div>
+
+      {/* Staged Index vs Working Disk Divergence Banner */}
+      {stagedDivergedFromDisk && stagedDiskInfo && (
+        <div
+          className="px-3 py-1.5 border-b text-caption flex flex-wrap items-center justify-between gap-1 shrink-0"
+          style={{
+            backgroundColor: "var(--status-warn-soft)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--status-warn)",
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              {!stagedDiskInfo.exists
+                ? tr(
+                    "工作区源文件在磁盘上不存在，与暂存区内容不一致",
+                    "Working file is missing on disk and differs from the staged index"
+                  )
+                : stagedDiskInfo.content.length === 0 && draftContent.length > 0
+                  ? tr(
+                      `工作区源文件当前为空（0 行），与暂存区（${indexLineCount} 行）不一致`,
+                      `Working file on disk is empty (0 lines), differing from staged index (${indexLineCount} lines)`
+                    )
+                  : tr(
+                      `工作区源文件（${stagedDiskInfo.lineCount} 行）与右侧暂存区（${indexLineCount} 行）内容不一致`,
+                      `Working file (${stagedDiskInfo.lineCount} lines) differs from staged index (${indexLineCount} lines)`
+                    )}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {stagedDiskInfo.exists && <button
+              type="button"
+              disabled={restoringFromStaged || mutationDisabled || bufferDirty}
+              title={bufferDirty ? "请先处理未保存的修改" : "将覆盖工作区中的未暂存修改"}
+              onClick={() => void handleRestoreSourceFromStaged()}
+              className="rw-btn py-0.5 px-2 text-caption font-medium"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{confirmRestore ? "确认覆盖未暂存修改" : tr("用暂存区恢复源文件", "Restore file from staged")}</span>
+            </button>}
+            {confirmRestore && <button type="button" className="rw-btn text-caption" onClick={() => setConfirmRestore(false)}>取消</button>}
+            {onSwitchToWorkingDiff && (
+              <button
+                type="button"
+                onClick={onSwitchToWorkingDiff}
+                className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
+              >
+                <span>{tr("查看工作区对比", "View working diff")}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Commit subject slim info line when viewing a historical commit diff */}
       {!isWorking && meta.commitSubject && (
@@ -755,10 +789,16 @@ export function GitDiffEditorTab({
         </div>
       )}
 
-      {/* Full-Height Diff Canvas */}
-      {engineMode === "monaco" && !diff?.isBinary ? (
+      {/* Full-Height Unified Diff Canvas (Monaco + Floating Hunk/Line Actions) */}
+      {error ? (
+        <div role="alert" className="m-auto p-6 text-center max-w-full space-y-3">
+          <p className="text-footnote text-[var(--status-err)] break-all">无法读取差异 · {error}</p>
+          <button type="button" className="rw-btn" onClick={() => setLocalNonce((n) => n + 1)}>重新加载</button>
+          <button type="button" className="rw-btn ml-2" onClick={() => onOpenSourceFile(meta.filePath)}>打开源文件</button>
+        </div>
+      ) : !diff?.isBinary ? (
         <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
-          {loadingTexts && loadedKeyRef.current !== modelKey ? (
+          {!diff ? (
             <div className="flex-1 p-4 space-y-2">
               <Skeleton height={14} width="60%" />
               <Skeleton height={14} width="80%" />
@@ -785,53 +825,34 @@ export function GitDiffEditorTab({
                 ignoreTrimWhitespace={Boolean(diffOptions.ignoreWhitespace)}
                 contextLines={diffOptions.contextLines}
                 readOnly={!canEdit}
-                onChangeModified={(next) => {
-                  setDraftContent(next);
-                  setJustSaved(false);
-                }}
-                onSave={() => void handleSaveDraft()}
+                leftTitle={leftTitle}
+                rightTitle={rightTitle}
+                hunkActions={unifiedHunkActions}
+                onChangeModified={(next) => onLiveBufferChange(next, savedDiskContent)}
+                onSave={() => { if (isDirty) void onSaveDraft(false); }}
                 onBlurEditor={() => {
-                  if (preferences.autoSave === "onFocusChange" && isDirty) {
-                    void handleSaveDraft({ silent: true });
-                  }
+                  if (preferences.autoSave === "onFocusChange" && isDirty) void onSaveDraft(true);
                 }}
                 onDiffStatsChange={setDiffBlockNav}
-                onDoubleClickLine={
-                  !canEdit
-                    ? (line) => onOpenSourceFile(meta.filePath, { line })
-                    : undefined
-                }
+                onDoubleClickLine={(line) => onOpenSourceFile(meta.filePath, { line })}
               />
             </Suspense>
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-auto rw-scroll p-3">
-          <DiffViewerCanvas
-            ref={diffViewerRef}
-            diff={diff}
-            loading={loading}
-            interactive={isWorking}
-            selectedStaged={isStaged}
-            viewMode={diffMode}
-            onViewModeChange={setDiffMode}
-            softWrap={softWrap}
-            onSoftWrapChange={setSoftWrap}
-            leftTitle={leftTitle}
-            rightTitle={rightTitle}
-            onStageHunk={isWorking ? handleStageHunk : undefined}
-            onStageLines={isWorking ? handleStageLines : undefined}
-            onDiscardHunk={isWorking && !isStaged ? handleDiscardHunk : undefined}
-            onDiscardBlock={isWorking && !isStaged ? handleDiscardBlock : undefined}
-            onDiffBlocksChange={setDiffBlockNav}
-            onDoubleClickLine={(line) => onOpenSourceFile(meta.filePath, { line })}
-            enableHotkeys={isActive}
-            emptyHint={
-              isWorking
-                ? "当前文件暂无可对比文本差异（或已全部还原/暂存）。"
-                : "该提交中此文件无文本差异块。"
-            }
-          />
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div
+            className="rounded-[var(--radius-md)] border p-6 text-center space-y-1.5 max-w-[420px]"
+            style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="text-body-sm font-medium text-[var(--text-primary)]">
+              {tr("二进制文件变更", "Binary file changed")}
+            </div>
+            <div className="text-footnote text-[var(--text-muted)]">
+              <code className="font-mono-code">{meta.filePath}</code>{" "}
+              {tr("为二进制文件，无法进行文本行级对比。", "is a binary file and cannot be diffed as text.")}
+            </div>
+          </div>
         </div>
       )}
     </div>

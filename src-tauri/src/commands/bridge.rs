@@ -105,6 +105,12 @@ pub fn entry_to_ui(entry: &DiagnosticEntry) -> UiDiagnosticContext {
         }
         DiagnosticContext::CodeSnippet(ctx) => {
             metadata.insert("file".to_string(), ctx.file_path.clone());
+            if let Some(start) = ctx.start_line {
+                metadata.insert("startLine".into(), start.to_string());
+            }
+            if let Some(end) = ctx.end_line {
+                metadata.insert("endLine".into(), end.to_string());
+            }
             if let Some(lang) = &ctx.language {
                 metadata.insert("language".to_string(), lang.clone());
             }
@@ -139,6 +145,8 @@ pub fn context_to_ui(ctx: DiagnosticContext) -> UiDiagnosticContext {
 }
 
 pub fn ui_to_context(ui: &UiDiagnosticContext) -> DiagnosticContext {
+    let line = |key: &str| ui.metadata.get(key)?.parse::<u32>().ok().filter(|&n| n > 0);
+    let start_line = line("startLine");
     match ui.source.as_str() {
         "git_conflict" => {
             let (ours_snippet, base_snippet, theirs_snippet) =
@@ -196,8 +204,8 @@ pub fn ui_to_context(ui: &UiDiagnosticContext) -> DiagnosticContext {
                 .clone()
                 .unwrap_or_else(|| "snippet".to_string()),
             language: ui.metadata.get("language").cloned(),
-            start_line: None,
-            end_line: None,
+            start_line,
+            end_line: line("endLine").filter(|&end| start_line.is_some_and(|start| end >= start)),
             snippet: ui.raw_excerpt.clone(),
             note: Some(ui.summary.clone()),
         }),
@@ -262,4 +270,30 @@ pub fn bridge_push_diagnostic(
     let ctx = ui_to_context(&diagnostic);
     let entry = state.hub.push_localized(ctx, PromptLocale::ZhCn);
     entry_to_ui(&entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_code_location_and_ignore_invalid_ranges() {
+        let entry = DiagnosticContext::CodeSnippet(CodeSnippetContext {
+            file_path: "src/main.ts".into(),
+            language: Some("diff".into()),
+            start_line: Some(12),
+            end_line: Some(16),
+            snippet: "+import x".into(),
+            note: None,
+        }).into_entry();
+        let mut ui = entry_to_ui(&entry);
+        let render = |data: &UiDiagnosticContext| {
+            ui_to_context(data).into_entry().to_agent_prompt_localized(PromptLocale::ZhCn)
+        };
+        assert!(render(&ui).contains("src/main.ts:12-16"));
+        ui.metadata.insert("endLine".into(), "9".into());
+        assert!(render(&ui).contains("`src/main.ts:12`"));
+        ui.metadata.insert("startLine".into(), "0".into());
+        assert!(render(&ui).contains("`src/main.ts`"));
+    }
 }

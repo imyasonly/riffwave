@@ -120,6 +120,27 @@ impl GitRepo {
         Ok(out)
     }
 
+    /// 仅在文件仍有冲突、磁盘文本与预览一致时写入融合结果并暂存。
+    /// 拒绝二进制、非 UTF-8、符号链接和文件已删除的情况，避免将它们覆盖成普通文本。
+    pub fn resolve_reviewed_conflict(&self, path: &str, expected: &str, resolved: &str) -> Result<()> {
+        let norm = normalize_git_path(path)?;
+        if !self.list_conflicted_paths()?.contains(&norm) {
+            return Err(GitError::NotConflicted(norm));
+        }
+        let full = self.resolve_repo_path(&norm)?;
+        if !std::fs::symlink_metadata(&full)?.is_file() {
+            return Err(GitError::InvalidOperation("仅支持融合普通文本文件".into()));
+        }
+        let bytes = std::fs::read(&full)?;
+        if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+            return Err(GitError::InvalidOperation("无法以 UTF-8 文本融合此文件".into()));
+        }
+        if bytes != expected.as_bytes() {
+            return Err(GitError::InvalidOperation("文件已变化，请刷新冲突预览".into()));
+        }
+        self.resolve_conflict(&norm, resolved)
+    }
+
     /// Writes resolved content to disk for `path` and marks it resolved via `git add`.
     pub fn resolve_conflict(&self, path: &str, resolved_content: &str) -> Result<()> {
         let norm = normalize_git_path(path)?;
@@ -130,7 +151,7 @@ impl GitRepo {
             }
         }
         std::fs::write(&full_path, resolved_content)?;
-        self.run_git(&["add", "--", &norm])?;
+        self.run_git(&["--literal-pathspecs", "add", "--", &norm])?;
         Ok(())
     }
 

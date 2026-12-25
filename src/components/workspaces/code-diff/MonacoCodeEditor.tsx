@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
 } from "react";
-import Editor from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import {
   ArrowLeft,
@@ -22,7 +21,9 @@ import {
   WrapText,
   X,
 } from "lucide-react";
-import { Kbd } from "@/components/ui";
+import { AiPatchReview } from "./AiPatchReview";
+import { applyInlinePatch, inlineBlocks, type FilePatch } from "./aiPatch";
+import { Skeleton } from "@/components/ui";
 import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath, splitFileForFs } from "@/lib/file-path";
 import { isImeComposing } from "@/lib/keyboard";
@@ -42,11 +43,13 @@ export interface AskAiSelectionPayload {
   path: string;
   startLine: number;
   endLine: number;
+  truncated: boolean;
   excerpt: string;
   language: string;
 }
 
 export interface MonacoCodeEditorProps {
+  paneId: "left" | "right";
   workspacePath: string;
   filePath: string;
   buffer: EditorBufferState | undefined;
@@ -58,6 +61,7 @@ export interface MonacoCodeEditorProps {
   onChangeDraft: (nextText: string) => void;
   onSave: () => void;
   onRevert: () => void;
+  reviewActions?: { staged: boolean; working: boolean; open: (staged: boolean) => void };
   onCompareWithSaved: () => void;
   onCompareWithGitHead: () => void;
   onOpenLocation: (path: string, opts?: { line?: number; col?: number }) => void;
@@ -102,7 +106,7 @@ function mapSymbolKind(kind: string): Monaco.languages.SymbolKind {
 function stripMarkdownFences(raw: string): string {
   const trimmed = raw.trim();
   const match = trimmed.match(/^```[\w#+.-]*\r?\n([\s\S]*?)\r?\n```$/);
-  return match ? match[1] : trimmed;
+  return match ? match[1] : raw.replace(/\r?\n$/, "");
 }
 
 const NAV_CONTROL_KEYWORDS = new Set([
@@ -154,9 +158,39 @@ function symbolKindBadge(kind: SymbolLocation["kind"]): { label: string; color: 
   }
 }
 
+// 只持久化光标与滚动偏移，不把源文件内容写入本地存储。
+const viewKey = "rw.editor.positions.v1";
+type Position = { lineNumber: number; column: number; top: number; left: number };
+const positions = new Map<string, Position>();
+try {
+  const stored: [string, Position][] = JSON.parse(localStorage.getItem(viewKey) || "[]");
+  for (const [key, pos] of stored.slice(-120)) {
+    if ([pos.lineNumber, pos.column, pos.top, pos.left].every(Number.isFinite)) positions.set(key, pos);
+  }
+} catch {
+  positions.clear();
+}
+
+function rememberPosition(key: string, editor: Monaco.editor.IStandaloneCodeEditor) {
+  const pos = editor.getPosition();
+  if (!pos) return;
+  positions.delete(key);
+  positions.set(key, { lineNumber: pos.lineNumber, column: pos.column, top: editor.getScrollTop(), left: editor.getScrollLeft() });
+  if (positions.size > 120) positions.delete(positions.keys().next().value!);
+  try {
+    localStorage.setItem(viewKey, JSON.stringify([...positions]));
+  } catch {
+    // 存储不可用时，本轮会话仍可从内存恢复。
+  }
+}
+
+// 恢复编辑器时，已消费的跳转请求不再覆盖保存的光标位置。
+const appliedJumps = new WeakSet<object>();
+
 export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEditorProps>(
   function MonacoCodeEditor(
     {
+      paneId,
       workspacePath,
       filePath,
       buffer,
@@ -167,6 +201,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       onChangeDraft,
       onSave,
       onRevert,
+      reviewActions,
       onCompareWithSaved,
       onCompareWithGitHead,
       onOpenLocation,
@@ -185,10 +220,16 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     ref
   ) {
     const { theme, themePreset, preferences, providers } = useWorkbench();
+    const containerRef = useRef<HTMLDivElement>(null);
+    const monacoRef = useRef<typeof Monaco | null>(null);
     const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
-    const disposablesRef = useRef<Monaco.IDisposable[]>([]);
+    const suppressEmitRef = useRef(false);
+    const viewStatesRef = useRef<Map<string, Monaco.editor.ICodeEditorViewState>>(new Map());
+    const activeUriRef = useRef<string | null>(null);
+    const loadedOnceRef = useRef<Set<string>>(new Set());
+    const pendingJumpRef = useRef<{ line: number; col?: number; token: number } | null>(jumpTarget);
+    pendingJumpRef.current = jumpTarget;
     const symbolsCacheRef = useRef<SymbolItem[]>([]);
-    const decorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
     const highlightDecRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
     const ctrlHoverDecRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
     const symbolPickerRef = useRef<HTMLDivElement>(null);
@@ -202,15 +243,28 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     const [inlineOpen, setInlineOpen] = useState(false);
     const [inlinePrompt, setInlinePrompt] = useState("");
     const [inlineBusy, setInlineBusy] = useState(false);
-    const [inlineReviewing, setInlineReviewing] = useState(false);
+    const [proposal, setProposal] = useState<{
+      file: FilePatch;
+      range: Monaco.IRange;
+      original: string;
+      model: Monaco.editor.ITextModel;
+      version: number;
+    } | null>(null);
+    const inlineRequest = useRef<string | null>(null);
+    const inlineVersion = useRef(0);
     const inlineRangeRef = useRef<Monaco.IRange | null>(null);
     const inlineInputRef = useRef<HTMLInputElement>(null);
 
     const language = buffer?.language || "text";
     const monacoLang = useMemo(() => mapToMonacoLanguage(filePath, language), [filePath, language]);
     const isReadOnly = Boolean(buffer?.readOnly || buffer?.blockedReason);
-    const draftText = buffer?.loaded ? buffer.draftContent : "";
-    const isDirty = Boolean(buffer?.loaded && !isReadOnly && buffer.draftContent !== buffer.savedContent);
+    const isBufferLoaded = Boolean(buffer?.loaded);
+    const draftText = isBufferLoaded ? buffer!.draftContent : "";
+    const isDirty = Boolean(isBufferLoaded && !isReadOnly && buffer!.draftContent !== buffer!.savedContent);
+    const uriString = useMemo(() => monacoApi.Uri.file(
+      (isAbsoluteFilePath(filePath) ? filePath : `${workspacePath}/${filePath}`).replace(/\\/g, "/")
+    ).toString(), [workspacePath, filePath]);
+    const positionKey = (uri: string) => `${paneId}:${uri}`;
 
     const readyProvider = useMemo(
       () =>
@@ -220,9 +274,51 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       [providers]
     );
 
-    // Keep latest callbacks in refs for Monaco event listeners & commands
+    const fontFamily = useMemo(
+      () => resolveComputedMonoFont(),
+      [preferences.codeFont, preferences.cjkFont]
+    );
+
+    const buildOptions = useMemo(
+      () => (): Monaco.editor.IStandaloneEditorConstructionOptions => ({
+        readOnly: isReadOnly || !isBufferLoaded,
+        contextmenu: false,
+        fontFamily,
+        fontSize: preferences.codeFontSize,
+        lineHeight: Math.round(preferences.codeFontSize * preferences.codeLineHeight),
+        fontWeight: String(preferences.codeFontWeight),
+        fontLigatures: preferences.codeLigatures,
+        stickyScroll: { enabled: true },
+        minimap: { enabled: true, renderCharacters: false, maxColumn: 80 },
+        smoothScrolling: true,
+        cursorSmoothCaretAnimation: "on",
+        bracketPairColorization: { enabled: true },
+        automaticLayout: true,
+        tabSize: preferences.tabSize,
+        insertSpaces: preferences.insertSpaces,
+        multiCursorModifier: "alt",
+        scrollBeyondLastLine: false,
+        padding: { top: 10, bottom: 16 },
+        renderLineHighlight: "line",
+        wordWrap: wordWrap ? "on" : "off",
+      }),
+      [
+        fontFamily,
+        isBufferLoaded,
+        isReadOnly,
+        preferences.codeFontSize,
+        preferences.codeFontWeight,
+        preferences.codeLigatures,
+        preferences.codeLineHeight,
+        preferences.insertSpaces,
+        preferences.tabSize,
+        wordWrap,
+      ]
+    );
+
     const latestRef = useRef({
       onSave,
+      onChangeDraft,
       onAskAiSelection,
       onOpenLocation,
       onBeforeJump,
@@ -233,12 +329,16 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       workspacePath,
       filePath,
       language,
+      isReadOnly,
+      isBufferLoaded,
       preferences,
-      inlineReviewing,
       lookupSymbol: null as null | ((mode: "definition" | "usages", override?: { position: Monaco.IPosition; word: string; qualifier: string | null }) => Promise<void>),
+      triggerAskAi: null as null | (() => void),
+      openInlineEdit: null as null | (() => void),
     });
     latestRef.current = {
       onSave,
+      onChangeDraft,
       onAskAiSelection,
       onOpenLocation,
       onBeforeJump,
@@ -249,26 +349,17 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       workspacePath,
       filePath,
       language,
+      isReadOnly,
+      isBufferLoaded,
       preferences,
-      inlineReviewing,
       lookupSymbol: latestRef.current.lookupSymbol,
+      triggerAskAi: latestRef.current.triggerAskAi,
+      openInlineEdit: latestRef.current.openInlineEdit,
     };
-
-    useEffect(() => {
-      initMonaco();
-      syncMonacoTheme(theme);
-    }, [theme, themePreset]);
-
-    useEffect(() => {
-      return () => {
-        for (const d of disposablesRef.current) d.dispose();
-        disposablesRef.current = [];
-      };
-    }, []);
 
     // Load symbols lazily in background for breadcrumb tracking
     useEffect(() => {
-      if (!buffer?.loaded || !draftText) {
+      if (!isBufferLoaded || !draftText) {
         symbolsCacheRef.current = [];
         onActiveSymbolChange?.(null);
         return;
@@ -288,7 +379,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         cancelled = true;
         window.clearTimeout(timer);
       };
-    }, [buffer?.loaded, draftText, language, onActiveSymbolChange]);
+    }, [isBufferLoaded, draftText, language, onActiveSymbolChange]);
 
     const triggerAskAi = useCallback(() => {
       const editor = editorRef.current;
@@ -298,41 +389,58 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         return;
       }
       const sel = editor.getSelection();
-      let startLine: number;
-      let endLine: number;
-      let excerpt: string;
-      if (sel && !sel.isEmpty()) {
-        startLine = sel.startLineNumber;
-        endLine = sel.endLineNumber;
-        excerpt = model.getValueInRange(sel);
-      } else {
-        const cur = editor.getPosition()?.lineNumber ?? 1;
-        startLine = Math.max(1, cur - 15);
-        endLine = Math.min(model.getLineCount(), cur + 25);
-        excerpt = model.getValueInRange({
-          startLineNumber: startLine,
-          startColumn: 1,
-          endLineNumber: endLine,
-          endColumn: model.getLineMaxColumn(endLine),
-        });
-      }
+      const selected = sel && !sel.isEmpty() ? sel : null;
+      const cursor = editor.getPosition()?.lineNumber ?? 1;
+      const startLine = selected?.startLineNumber ?? Math.max(1, cursor - 15);
+      const lastLine = selected?.endLineNumber ?? Math.min(model.getLineCount(), cursor + 25);
+      const from = { lineNumber: startLine, column: selected?.startColumn ?? 1 };
+      const to = { lineNumber: lastLine, column: selected?.endColumn ?? model.getLineMaxColumn(lastLine) };
+      // 先限定读取范围，避免全选大文件后为提问复制整个模型。
+      const limit = model.getOffsetAt(from) + 8000;
+      const truncated = model.getOffsetAt(to) > limit;
+      const end = truncated ? model.getPositionAt(limit) : to;
+      const excerpt = model.getValueInRange({
+        startLineNumber: startLine, startColumn: from.column,
+        endLineNumber: end.lineNumber, endColumn: end.column,
+      }).replace(/[\uD800-\uDBFF]$/, "");
       if (latestRef.current.onAskAiSelection) {
         latestRef.current.onAskAiSelection({
           path: latestRef.current.filePath,
           startLine,
-          endLine,
-          excerpt: excerpt.slice(0, 8000),
+          endLine: Math.max(startLine, end.lineNumber - (end.column === 1 ? 1 : 0)),
+          excerpt,
+          truncated,
           language: latestRef.current.language,
         });
       } else {
         onHandoffToAi();
       }
     }, [onHandoffToAi]);
+    latestRef.current.triggerAskAi = triggerAskAi;
+
+    const cancelInline = useCallback(() => {
+      const id = inlineRequest.current;
+      inlineRequest.current = null;
+      if (id) void riffwaveApi.cancelAiSession(id).catch(() => undefined);
+      setInlineBusy(false);
+      setInlineOpen(false);
+      setProposal(null);
+    }, []);
+
+    useEffect(() => {
+      cancelInline();
+      return () => {
+        const id = inlineRequest.current;
+        inlineRequest.current = null;
+        if (id) void riffwaveApi.cancelAiSession(id).catch(() => undefined);
+      };
+    }, [uriString, cancelInline]);
 
     const openInlineEdit = useCallback(() => {
       const editor = editorRef.current;
       const model = editor?.getModel();
-      if (!editor || !model || isReadOnly) return;
+      if (!editor || !model || isReadOnly || !isBufferLoaded || inlineRequest.current || proposal) return;
+      inlineVersion.current = model.getVersionId();
       const sel = editor.getSelection();
       if (sel && !sel.isEmpty()) {
         inlineRangeRef.current = sel;
@@ -348,20 +456,23 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       setInlinePrompt("");
       setInlineOpen(true);
       requestAnimationFrame(() => inlineInputRef.current?.focus());
-    }, [isReadOnly]);
+    }, [isBufferLoaded, isReadOnly, proposal]);
+    latestRef.current.openInlineEdit = openInlineEdit;
 
-    const acceptInlineEdit = useCallback(() => {
-      decorationsRef.current?.clear();
-      setInlineReviewing(false);
-      editorRef.current?.focus();
-    }, []);
-
-    const rejectInlineEdit = useCallback(() => {
-      decorationsRef.current?.clear();
-      setInlineReviewing(false);
-      editorRef.current?.trigger("rw-inline-ai", "undo", null);
-      editorRef.current?.focus();
-    }, []);
+    const applyInline = ([file]: FilePatch[]) => {
+      const editor = editorRef.current;
+      if (!proposal || !editor || isReadOnly || editor.getModel() !== proposal.model ||
+          proposal.model.getVersionId() !== proposal.version) {
+        throw new Error("原文件已编辑，请关闭预览并重新生成");
+      }
+      const text = applyInlinePatch(proposal.original, file.blocks);
+      editor.pushUndoStop();
+      if (!editor.executeEdits("rw-inline-ai", [{ range: proposal.range, text, forceMoveMarkers: true }])) {
+        throw new Error("编辑器无法应用选中部分");
+      }
+      editor.pushUndoStop();
+      editor.focus();
+    };
 
     const submitInlineEdit = useCallback(async () => {
       const editor = editorRef.current;
@@ -374,6 +485,15 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         return;
       }
 
+      const version = model.getVersionId();
+      if (version !== inlineVersion.current) {
+        onNotify("warn", "代码已变化，请重新选择要修改的内容");
+        return;
+      }
+      if (model.getValueLengthInRange(range) > 64000) {
+        onNotify("warn", "选区超过 64000 字符，请缩小修改范围");
+        return;
+      }
       const selectedText = model.getValueInRange(range);
       const contextStart = Math.max(1, range.startLineNumber - 10);
       const contextEnd = Math.min(model.getLineCount(), range.endLineNumber + 10);
@@ -384,11 +504,13 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         endColumn: model.getLineMaxColumn(contextEnd),
       });
 
+      const sessionId = `inline-${crypto.randomUUID()}`;
+      inlineRequest.current = sessionId;
       setInlineBusy(true);
       try {
         const res = await riffwaveApi.sendAiPrompt({
           workspacePath,
-          sessionId: `inline-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          sessionId,
           engineId: "direct_chat",
           providerId: readyProvider.id,
           model: readyProvider.defaultModel,
@@ -400,66 +522,50 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           prompt: `File: ${filePath} (${language})\n\nInstruction: ${instruction}\n\nTarget snippet to replace:\n${selectedText}\n\nSurrounding context (read-only reference):\n${surrounding}`,
         });
 
-        const replacement = stripMarkdownFences(res.reply);
-        if (!replacement && selectedText) {
-          onNotify("warn", "AI 未返回有效替换代码");
+        if (inlineRequest.current !== sessionId) return;
+        const raw = stripMarkdownFences(res.reply);
+        if (!raw.trim() || raw.length > 128000) {
+          onNotify("warn", "AI 返回的代码为空或过长，请缩小选区重试");
           return;
         }
-
-        editor.executeEdits("rw-inline-ai", [
-          { range, text: replacement, forceMoveMarkers: true },
-        ]);
-        const newEndLine = range.startLineNumber + replacement.split("\n").length - 1;
-        decorationsRef.current?.set([
-          {
-            range: {
-              startLineNumber: range.startLineNumber,
-              startColumn: 1,
-              endLineNumber: newEndLine,
-              endColumn: 1,
-            },
-            options: {
-              isWholeLine: true,
-              className: "rw-monaco-ai-add",
-            },
-          },
-        ]);
+        const replacement = raw.replace(/\r?\n/g, model.getEOL()) +
+          (selectedText.endsWith("\n") && !raw.endsWith("\n") ? model.getEOL() : "");
+        if (replacement === selectedText) {
+          onNotify("info", "选中代码没有变化");
+          return;
+        }
+        const diff = await riffwaveApi.computeWordDiff(selectedText, replacement, { contextLines: 1 });
+        if (inlineRequest.current !== sessionId) return;
+        if (editor.getModel() !== model || model.getVersionId() !== version) {
+          setInlineOpen(false);
+          onNotify("warn", "生成期间代码已变化，请重新选择");
+          return;
+        }
+        setProposal({
+          model, version, range, original: selectedText,
+          file: { path: filePath, firstLine: range.startLineNumber, blocks: inlineBlocks(selectedText, replacement, diff) },
+        });
         setInlineOpen(false);
-        setInlineReviewing(true);
-        editor.focus();
       } catch (err) {
-        onNotify("error", "内联 AI 编辑失败", err instanceof Error ? err.message : String(err));
+        if (inlineRequest.current === sessionId) onNotify("error", "内联 AI 编辑失败", err instanceof Error ? err.message : String(err));
       } finally {
-        setInlineBusy(false);
+        if (inlineRequest.current === sessionId) {
+          inlineRequest.current = null;
+          setInlineBusy(false);
+        }
       }
     }, [filePath, inlineBusy, inlinePrompt, language, onNotify, readyProvider, workspacePath]);
 
-    // Accept (Tab) / Reject (Esc) shortcuts while inline AI review bar is open
-    useEffect(() => {
-      if (!inlineReviewing) return;
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === "Tab") {
-          e.preventDefault();
-          acceptInlineEdit();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          rejectInlineEdit();
-        }
-      };
-      window.addEventListener("keydown", onKey, true);
-      return () => window.removeEventListener("keydown", onKey, true);
-    }, [acceptInlineEdit, inlineReviewing, rejectInlineEdit]);
-
     const runFormat = useCallback(async () => {
       const editor = editorRef.current;
-      if (!editor || isReadOnly || formatting) return;
+      if (!editor || isReadOnly || !isBufferLoaded || formatting) return;
       setFormatting(true);
       try {
         await editor.getAction("editor.action.formatDocument")?.run();
       } finally {
         setFormatting(false);
       }
-    }, [formatting, isReadOnly]);
+    }, [formatting, isBufferLoaded, isReadOnly]);
 
     const lookupSymbol = useCallback(
       async (
@@ -525,7 +631,6 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           qualifier
         );
 
-        // IDEA convention: Ctrl+Click directly on a declaration jumps to its usages
         if (defs.length === 1 && defs[0].path === filePath && defs[0].line === pos.lineNumber) {
           const usages = await riffwaveApi.findSymbolUsages(workspacePath, symbol, 120);
           const others = usages.filter(
@@ -642,9 +747,11 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         save: () => latestRef.current.onSave(),
         jumpToLine: (line: number, col?: number) => {
           const editor = editorRef.current;
-          if (!editor) return;
-          editor.setPosition({ lineNumber: Math.max(1, line), column: Math.max(1, col ?? 1) });
-          editor.revealLineInCenter(Math.max(1, line));
+          const model = editor?.getModel();
+          if (!editor || !model) return;
+          const safeLine = Math.min(model.getLineCount(), Math.max(1, line));
+          editor.setPosition({ lineNumber: safeLine, column: Math.max(1, col ?? 1) });
+          editor.revealLineInCenter(safeLine);
           editor.focus();
         },
         focus: () => editorRef.current?.focus(),
@@ -652,18 +759,377 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       [lookupSymbol, runFormat]
     );
 
-    // Respond to jumpTarget / highlightLine props
+    // Mount standalone Monaco Editor directly (eliminates @monaco-editor/react blank-file race forever!)
+    useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+
+      const m = initMonaco();
+      monacoRef.current = m;
+      syncMonacoTheme(theme);
+
+      const editor = m.editor.create(el, { ...buildOptions(), model: null });
+      editorRef.current = editor;
+      highlightDecRef.current = editor.createDecorationsCollection();
+      ctrlHoverDecRef.current = editor.createDecorationsCollection();
+
+      const disposables: Monaco.IDisposable[] = [];
+
+      disposables.push(
+        editor.onDidChangeModelContent(() => {
+          if (suppressEmitRef.current || latestRef.current.isReadOnly || !latestRef.current.isBufferLoaded) {
+            return;
+          }
+          const model = editor.getModel();
+          if (model && model.uri.toString() === activeUriRef.current) {
+            latestRef.current.onChangeDraft(model.getValue());
+          }
+        })
+      );
+
+      // Keybindings inside Monaco (no built-in context menu!)
+      editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => latestRef.current.onSave());
+      editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyL, () => latestRef.current.triggerAskAi?.());
+      editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyI, () => latestRef.current.openInlineEdit?.());
+      editor.addCommand(m.KeyCode.F12, () => void latestRef.current.lookupSymbol?.("definition"));
+      editor.addCommand(m.KeyMod.Shift | m.KeyCode.F12, () => void latestRef.current.lookupSymbol?.("usages"));
+
+      // IDEA-style Ctrl/Cmd + Hover underline link
+      disposables.push(
+        editor.onMouseMove((e) => {
+          const docModel = editor.getModel();
+          if (!docModel || !(e.event.ctrlKey || e.event.metaKey) || e.event.altKey || !e.target.position) {
+            ctrlHoverDecRef.current?.clear();
+            return;
+          }
+          const word = docModel.getWordAtPosition(e.target.position);
+          if (!word || !isNavigableWord(word.word)) {
+            ctrlHoverDecRef.current?.clear();
+            return;
+          }
+          ctrlHoverDecRef.current?.set([
+            {
+              range: {
+                startLineNumber: e.target.position.lineNumber,
+                startColumn: word.startColumn,
+                endLineNumber: e.target.position.lineNumber,
+                endColumn: word.endColumn,
+              },
+              options: { inlineClassName: "rw-ctrl-hover-link" },
+            },
+          ]);
+        })
+      );
+
+      disposables.push(editor.onMouseLeave(() => ctrlHoverDecRef.current?.clear()));
+
+      // IDEA-style Ctrl/Cmd + Left Click Go to Definition / Usages
+      disposables.push(
+        editor.onMouseDown((e) => {
+          const docModel = editor.getModel();
+          if (
+            !docModel ||
+            !(e.event.ctrlKey || e.event.metaKey) ||
+            e.event.altKey ||
+            !e.event.leftButton ||
+            !e.target.position
+          ) {
+            return;
+          }
+          const word = docModel.getWordAtPosition(e.target.position);
+          if (!word || !isNavigableWord(word.word)) return;
+          e.event.preventDefault();
+          e.event.stopPropagation();
+          ctrlHoverDecRef.current?.clear();
+          const qualifier = extractQualifierBeforeWord(
+            docModel.getLineContent(e.target.position.lineNumber),
+            word.startColumn
+          );
+          void latestRef.current.lookupSymbol?.("definition", {
+            position: e.target.position,
+            word: word.word,
+            qualifier,
+          });
+        })
+      );
+
+      // Cursor position + active symbol reporting
+      disposables.push(
+        editor.onDidChangeCursorPosition((ev) => {
+          const docModel = editor.getModel();
+          if (!docModel) return;
+          latestRef.current.onCursorReport?.({
+            line: ev.position.lineNumber,
+            col: ev.position.column,
+            totalLines: docModel.getLineCount(),
+            eol: docModel.getEOL() === "\r\n" ? "CRLF" : "LF",
+          });
+          let current: SymbolItem | null = null;
+          for (const s of symbolsCacheRef.current) {
+            if (s.line <= ev.position.lineNumber) current = s;
+          }
+          latestRef.current.onActiveSymbolChange?.(current?.name ?? null);
+        })
+      );
+
+      // Blur hook for onFocusChange auto-save
+      disposables.push(
+        editor.onDidBlurEditorText(() => {
+          latestRef.current.onBlurEditor?.();
+        })
+      );
+
+      const ro = new ResizeObserver(() => editor.layout());
+      ro.observe(el);
+
+      return () => {
+        ro.disconnect();
+        for (const d of disposables) d.dispose();
+        const currentModel = editor.getModel();
+        if (activeUriRef.current) {
+          rememberPosition(positionKey(activeUriRef.current), editor);
+          const vs = editor.saveViewState();
+          if (vs) viewStatesRef.current.set(activeUriRef.current, vs);
+        }
+        editor.setModel(null);
+        editor.dispose();
+        // Only dispose the model if no other live editor instance (e.g. split pane) holds it
+        if (currentModel && !currentModel.isDisposed()) {
+          const stillUsed = m.editor
+            .getEditors()
+            .some((other) => other !== editor && other.getModel() === currentModel);
+          if (!stillUsed) {
+            currentModel.dispose();
+          }
+        }
+        editorRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Register outline & formatting providers per active language
+    useEffect(() => {
+      const m = monacoRef.current;
+      if (!m) return;
+      const symDisp = m.languages.registerDocumentSymbolProvider(monacoLang, {
+        async provideDocumentSymbols(docModel: Monaco.editor.ITextModel) {
+          if (docModel.uri.toString() !== activeUriRef.current) return [];
+          const syms = await riffwaveApi
+            .getFileSymbols(docModel.getValue(), latestRef.current.language)
+            .catch(() => []);
+          return syms.map((s) => ({
+            name: s.name,
+            detail: s.detail ?? "",
+            kind: mapSymbolKind(s.kind),
+            tags: [],
+            range: {
+              startLineNumber: Math.max(1, s.line),
+              startColumn: Math.max(1, s.col || 1),
+              endLineNumber: Math.max(1, s.line),
+              endColumn: docModel.getLineMaxColumn(Math.max(1, s.line)),
+            },
+            selectionRange: {
+              startLineNumber: Math.max(1, s.line),
+              startColumn: Math.max(1, s.col || 1),
+              endLineNumber: Math.max(1, s.line),
+              endColumn: Math.max(1, (s.col || 1) + s.name.length),
+            },
+          }));
+        },
+      });
+      const fmtDisp = m.languages.registerDocumentFormattingEditProvider(monacoLang, {
+        async provideDocumentFormattingEdits(docModel: Monaco.editor.ITextModel) {
+          if (docModel.uri.toString() !== activeUriRef.current) return [];
+          try {
+            const { root, rel } = splitFileForFs(
+              latestRef.current.workspacePath,
+              latestRef.current.filePath
+            );
+            const res = await riffwaveApi.formatDocument(
+              root,
+              rel,
+              docModel.getValue(),
+              latestRef.current.language,
+              resolveFormatOptionsForLanguage(
+                latestRef.current.preferences,
+                latestRef.current.language
+              )
+            );
+            if (!res.changed) return [];
+            latestRef.current.onNotify("success", "已完成格式化", res.formatter);
+            return [
+              {
+                range: docModel.getFullModelRange(),
+                text: res.formatted,
+              },
+            ];
+          } catch (err) {
+            latestRef.current.onNotify(
+              "warn",
+              "格式化失败",
+              err instanceof Error ? err.message : String(err)
+            );
+            return [];
+          }
+        },
+      });
+      return () => {
+        symDisp.dispose();
+        fmtDisp.dispose();
+      };
+    }, [monacoLang]);
+
+    // Theme sync
+    useEffect(() => {
+      syncMonacoTheme(theme);
+    }, [theme, themePreset]);
+
+    // Options sync
+    useEffect(() => {
+      editorRef.current?.updateOptions(buildOptions());
+    }, [buildOptions]);
+
+    // Model + content sync (ALWAYS guarantees freshly loaded buffer paints cleanly!)
     useEffect(() => {
       const editor = editorRef.current;
-      if (!editor || !jumpTarget) return;
-      editor.setPosition({ lineNumber: Math.max(1, jumpTarget.line), column: Math.max(1, jumpTarget.col ?? 1) });
-      editor.revealLineInCenter(Math.max(1, jumpTarget.line));
-    }, [jumpTarget]);
+      const m = monacoRef.current;
+      if (!editor || !m || !isBufferLoaded) return;
+
+      const uri = m.Uri.parse(uriString);
+      let model = m.editor.getModel(uri);
+      const isNewModel = !model;
+      if (!model) {
+        model = m.editor.createModel(draftText, monacoLang, uri);
+        loadedOnceRef.current.add(uriString);
+      }
+
+      if (editor.getModel() !== model) {
+        if (activeUriRef.current && activeUriRef.current !== uriString) {
+          rememberPosition(positionKey(activeUriRef.current), editor);
+          const prevState = editor.saveViewState();
+          if (prevState) viewStatesRef.current.set(activeUriRef.current, prevState);
+        }
+        suppressEmitRef.current = true;
+        try {
+          editor.setModel(model);
+        } finally {
+          suppressEmitRef.current = false;
+        }
+        activeUriRef.current = uriString;
+        const hasPendingJump =
+          pendingJumpRef.current !== null &&
+          !appliedJumps.has(pendingJumpRef.current);
+        const savedView = viewStatesRef.current.get(uriString);
+        editor.layout();
+        if (!hasPendingJump) {
+          const pos = positions.get(positionKey(uriString));
+          if (savedView) editor.restoreViewState(savedView);
+          else if (pos) {
+            editor.setPosition(model.validatePosition(pos));
+            editor.setScrollPosition({ scrollTop: pos.top, scrollLeft: pos.left }, m.editor.ScrollType.Immediate);
+          }
+        }
+      }
+
+      if (model.getLanguageId() !== monacoLang) {
+        m.editor.setModelLanguage(model, monacoLang);
+      }
+
+      if (!isNewModel && model.getValue() !== draftText) {
+        suppressEmitRef.current = true;
+        try {
+          const wasEmpty = model.getValue() === "";
+          const shouldHardReset =
+            isReadOnly ||
+            wasEmpty ||
+            !loadedOnceRef.current.has(uriString);
+          if (shouldHardReset) {
+            model.setValue(draftText);
+            loadedOnceRef.current.add(uriString);
+            if (wasEmpty) {
+              editor.layout();
+            }
+          } else {
+            editor.pushUndoStop();
+            editor.executeEdits("riffwave-sync", [
+              {
+                range: model.getFullModelRange(),
+                text: draftText,
+                forceMoveMarkers: true,
+              },
+            ]);
+            editor.pushUndoStop();
+          }
+        } finally {
+          suppressEmitRef.current = false;
+        }
+      }
+    }, [draftText, isBufferLoaded, isReadOnly, monacoLang, uriString]);
+
+    useEffect(() => {
+      const save = () => {
+        if (editorRef.current && activeUriRef.current) rememberPosition(positionKey(activeUriRef.current), editorRef.current);
+      };
+      window.addEventListener("pagehide", save);
+      return () => window.removeEventListener("pagehide", save);
+    }, [paneId]);
+
+    // Respond to jumpTarget once buffer is actually loaded into the model!
+    useEffect(() => {
+      const editor = editorRef.current;
+      const m = monacoRef.current;
+      const model = editor?.getModel();
+      if (
+        !editor ||
+        !m ||
+        !model ||
+        !isBufferLoaded ||
+        !jumpTarget ||
+        model.uri.toString() !== uriString
+      ) {
+        return;
+      }
+      if (appliedJumps.has(jumpTarget)) return;
+      appliedJumps.add(jumpTarget);
+
+      const safeLine = Math.min(model.getLineCount(), Math.max(1, jumpTarget.line));
+      const safeCol = Math.max(1, jumpTarget.col ?? 1);
+      editor.layout();
+      editor.setPosition({ lineNumber: safeLine, column: safeCol });
+      editor.revealLineInCenter(safeLine, m.editor.ScrollType.Immediate);
+      editor.focus();
+
+      const rafId = requestAnimationFrame(() => {
+        if (editorRef.current === editor && editor.getModel() === model) {
+          editor.layout();
+          editor.revealLineInCenter(safeLine, m.editor.ScrollType.Immediate);
+        }
+      });
+      const timerId = window.setTimeout(() => {
+        if (editorRef.current === editor && editor.getModel() === model) {
+          editor.layout();
+          editor.revealLineInCenter(safeLine, m.editor.ScrollType.Immediate);
+        }
+      }, 60);
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        window.clearTimeout(timerId);
+      };
+    }, [draftText, isBufferLoaded, jumpTarget, uriString]);
 
     useEffect(() => {
       const col = highlightDecRef.current;
+      const model = editorRef.current?.getModel();
       if (!col) return;
-      if (!highlightLine) {
+      if (
+        !highlightLine ||
+        !isBufferLoaded ||
+        !model ||
+        model.getValueLength() === 0 ||
+        highlightLine < 1 ||
+        highlightLine > model.getLineCount()
+      ) {
         col.clear();
         return;
       }
@@ -673,47 +1139,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           options: { isWholeLine: true, className: "rw-monaco-ai-add" },
         },
       ]);
-    }, [highlightLine]);
-
-    const fontFamily = useMemo(
-      () => resolveComputedMonoFont(),
-      [preferences.codeFont, preferences.cjkFont]
-    );
-
-    const options = useMemo<Monaco.editor.IStandaloneEditorConstructionOptions>(
-      () => ({
-        readOnly: isReadOnly,
-        fontFamily,
-        fontSize: preferences.codeFontSize,
-        lineHeight: Math.round(preferences.codeFontSize * preferences.codeLineHeight),
-        fontWeight: String(preferences.codeFontWeight),
-        fontLigatures: preferences.codeLigatures,
-        stickyScroll: { enabled: true },
-        minimap: { enabled: true, renderCharacters: false, maxColumn: 80 },
-        smoothScrolling: true,
-        cursorSmoothCaretAnimation: "on",
-        bracketPairColorization: { enabled: true },
-        automaticLayout: true,
-        tabSize: preferences.tabSize,
-        insertSpaces: preferences.insertSpaces,
-        multiCursorModifier: "alt",
-        scrollBeyondLastLine: false,
-        padding: { top: 10, bottom: 16 },
-        renderLineHighlight: "line",
-        wordWrap: wordWrap ? "on" : "off",
-      }),
-      [
-        fontFamily,
-        isReadOnly,
-        preferences.codeFontSize,
-        preferences.codeFontWeight,
-        preferences.codeLigatures,
-        preferences.codeLineHeight,
-        preferences.insertSpaces,
-        preferences.tabSize,
-        wordWrap,
-      ]
-    );
+    }, [draftText, highlightLine, isBufferLoaded, uriString]);
 
     return (
       <div
@@ -723,10 +1149,10 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       >
         {/* Slim Editor Action Toolbar */}
         <div
-          className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0 select-none"
+          className="min-h-9 py-1 px-2 border-b flex flex-wrap items-center justify-between gap-1 shrink-0 select-none"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="flex items-center gap-1.5 min-w-0 text-caption font-mono-code text-[var(--text-muted)]">
+          <div className="flex flex-[1_1_260px] overflow-x-auto rw-scroll items-center gap-1.5 min-w-0 text-caption font-mono-code text-[var(--text-muted)]">
             <div className="flex items-center gap-0.5 mr-1 shrink-0">
               <button
                 type="button"
@@ -749,7 +1175,21 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-            <span className="uppercase text-[var(--text-secondary)]">{language}</span>
+            <span className="truncate text-[var(--text-secondary)]" title={filePath} dir="rtl">
+              <bdi dir="ltr">{filePath}</bdi>
+            </span>
+            {reviewActions && (
+              <div className="flex shrink-0 items-center gap-1">
+                {reviewActions.staged && (
+                  <button type="button" className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-ok)]"
+                    onClick={() => reviewActions.open(true)} title="查看 HEAD 与暂存区的差异">已暂存</button>
+                )}
+                {reviewActions.working && (
+                  <button type="button" className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-warn)]"
+                    onClick={() => reviewActions.open(false)} title="查看暂存区与工作区的差异">工作区</button>
+                )}
+              </div>
+            )}
             {isDirty && (
               <span className="inline-flex items-center gap-1 text-[var(--accent-primary)]">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />
@@ -759,7 +1199,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             {isReadOnly && <span>只读</span>}
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 max-w-full overflow-x-auto rw-scroll [&>*]:shrink-0">
             <button
               type="button"
               onClick={() => setWordWrap((v) => !v)}
@@ -864,7 +1304,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  setInlineOpen(false);
+                  cancelInline();
                   editorRef.current?.focus();
                 } else if (e.key === "Enter" && !isImeComposing(e)) {
                   e.preventDefault();
@@ -885,7 +1325,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             <button
               type="button"
               onClick={() => {
-                setInlineOpen(false);
+                cancelInline();
                 editorRef.current?.focus();
               }}
               className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -896,34 +1336,11 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           </div>
         )}
 
-        {/* Inline AI Diff Review Bar (Tab Accept / Esc Reject) */}
-        {inlineReviewing && (
-          <div
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 rounded-full border px-3.5 py-1.5 flex items-center gap-2.5 rw-popover-up"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-default)",
-              boxShadow: "var(--shadow-popover)",
-            }}
-          >
-            <span className="text-footnote font-medium text-[var(--text-primary)]">AI 修改已应用</span>
-            <button
-              type="button"
-              onClick={acceptInlineEdit}
-              className="rw-btn rw-btn-primary py-0.5 px-2.5 text-caption rounded-full"
-            >
-              <span>接受</span>
-              <Kbd>Tab</Kbd>
-            </button>
-            <button
-              type="button"
-              onClick={rejectInlineEdit}
-              className="rw-btn rw-btn-danger py-0.5 px-2.5 text-caption rounded-full"
-            >
-              <span>拒绝</span>
-              <Kbd>Esc</Kbd>
-            </button>
-          </div>
+        {proposal && proposal.file.path === filePath && (
+          <AiPatchReview inline files={[proposal.file]} onApply={applyInline} onClose={() => {
+            setProposal(null);
+            editorRef.current?.focus();
+          }} />
         )}
 
         {/* Multi-hit Definition / References Popover (IDEA Style) */}
@@ -1009,244 +1426,21 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           </div>
         )}
 
-        {/* Monaco Editor Surface */}
-        <div className="flex-1 min-h-0 min-w-0">
-          <Editor
-            path={`file:///${filePath.replace(/\\/g, "/").replace(/^\/+/, "")}`}
-            value={draftText}
-            language={monacoLang}
-            theme="rw"
-            options={options}
-            onChange={(val) => {
-              if (!isReadOnly && val !== undefined) onChangeDraft(val);
-            }}
-            onMount={(editor, m) => {
-              editorRef.current = editor;
-              syncMonacoTheme(theme);
-              decorationsRef.current = editor.createDecorationsCollection();
-              highlightDecRef.current = editor.createDecorationsCollection();
-              ctrlHoverDecRef.current = editor.createDecorationsCollection();
-
-              for (const d of disposablesRef.current) d.dispose();
-              disposablesRef.current = [];
-
-              const model = editor.getModel();
-              const targetUriStr = model?.uri.toString();
-
-              // Keybindings inside Monaco
-              editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => {
-                latestRef.current.onSave();
-              });
-              editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyL, () => {
-                triggerAskAi();
-              });
-              editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyI, () => {
-                openInlineEdit();
-              });
-              editor.addCommand(m.KeyCode.F12, () => {
-                void latestRef.current.lookupSymbol?.("definition");
-              });
-              editor.addCommand(m.KeyMod.Shift | m.KeyCode.F12, () => {
-                void latestRef.current.lookupSymbol?.("usages");
-              });
-
-              // IDEA-style Ctrl/Cmd + Hover underline link
-              disposablesRef.current.push(
-                editor.onMouseMove((e) => {
-                  const docModel = editor.getModel();
-                  if (!docModel || !(e.event.ctrlKey || e.event.metaKey) || e.event.altKey || !e.target.position) {
-                    ctrlHoverDecRef.current?.clear();
-                    return;
-                  }
-                  const word = docModel.getWordAtPosition(e.target.position);
-                  if (!word || !isNavigableWord(word.word)) {
-                    ctrlHoverDecRef.current?.clear();
-                    return;
-                  }
-                  ctrlHoverDecRef.current?.set([
-                    {
-                      range: {
-                        startLineNumber: e.target.position.lineNumber,
-                        startColumn: word.startColumn,
-                        endLineNumber: e.target.position.lineNumber,
-                        endColumn: word.endColumn,
-                      },
-                      options: {
-                        inlineClassName: "rw-ctrl-hover-link",
-                      },
-                    },
-                  ]);
-                })
-              );
-
-              disposablesRef.current.push(
-                editor.onMouseLeave(() => {
-                  ctrlHoverDecRef.current?.clear();
-                })
-              );
-
-              // IDEA-style Ctrl/Cmd + Left Click Go to Definition / Usages
-              disposablesRef.current.push(
-                editor.onMouseDown((e) => {
-                  const docModel = editor.getModel();
-                  if (
-                    !docModel ||
-                    !(e.event.ctrlKey || e.event.metaKey) ||
-                    e.event.altKey ||
-                    !e.event.leftButton ||
-                    !e.target.position
-                  ) {
-                    return;
-                  }
-                  const word = docModel.getWordAtPosition(e.target.position);
-                  if (!word || !isNavigableWord(word.word)) return;
-                  e.event.preventDefault();
-                  e.event.stopPropagation();
-                  ctrlHoverDecRef.current?.clear();
-                  const qualifier = extractQualifierBeforeWord(
-                    docModel.getLineContent(e.target.position.lineNumber),
-                    word.startColumn
-                  );
-                  void latestRef.current.lookupSymbol?.("definition", {
-                    position: e.target.position,
-                    word: word.word,
-                    qualifier,
-                  });
-                })
-              );
-
-              // Context menu actions: Go to Definition / Find Usages / Ask AI
-              disposablesRef.current.push(
-                editor.addAction({
-                  id: "rw.goToDefinition",
-                  label: "转到定义 / 声明 (Ctrl+左键)",
-                  contextMenuGroupId: "navigation",
-                  contextMenuOrder: 1.0,
-                  run: () => void latestRef.current.lookupSymbol?.("definition"),
-                })
-              );
-              disposablesRef.current.push(
-                editor.addAction({
-                  id: "rw.findUsages",
-                  label: "查找所有引用",
-                  contextMenuGroupId: "navigation",
-                  contextMenuOrder: 1.1,
-                  run: () => void latestRef.current.lookupSymbol?.("usages"),
-                })
-              );
-              disposablesRef.current.push(
-                editor.addAction({
-                  id: "rw.askAiSelection",
-                  label: "✨ 询问 AI（选区）",
-                  contextMenuGroupId: "navigation",
-                  contextMenuOrder: 1.5,
-                  keybindings: [m.KeyMod.CtrlCmd | m.KeyCode.KeyL],
-                  run: () => triggerAskAi(),
-                })
-              );
-
-              // DocumentSymbolProvider (Quick Outline)
-              disposablesRef.current.push(
-                m.languages.registerDocumentSymbolProvider(monacoLang, {
-                  async provideDocumentSymbols(docModel: Monaco.editor.ITextModel) {
-                    if (docModel.uri.toString() !== targetUriStr) return [];
-                    const syms = await riffwaveApi
-                      .getFileSymbols(docModel.getValue(), latestRef.current.language)
-                      .catch(() => []);
-                    return syms.map((s) => ({
-                      name: s.name,
-                      detail: s.detail ?? "",
-                      kind: mapSymbolKind(s.kind),
-                      tags: [],
-                      range: {
-                        startLineNumber: Math.max(1, s.line),
-                        startColumn: Math.max(1, s.col || 1),
-                        endLineNumber: Math.max(1, s.line),
-                        endColumn: docModel.getLineMaxColumn(Math.max(1, s.line)),
-                      },
-                      selectionRange: {
-                        startLineNumber: Math.max(1, s.line),
-                        startColumn: Math.max(1, s.col || 1),
-                        endLineNumber: Math.max(1, s.line),
-                        endColumn: Math.max(1, (s.col || 1) + s.name.length),
-                      },
-                    }));
-                  },
-                })
-              );
-
-              // DocumentFormattingEditProvider (Format Document)
-              disposablesRef.current.push(
-                m.languages.registerDocumentFormattingEditProvider(monacoLang, {
-                  async provideDocumentFormattingEdits(docModel: Monaco.editor.ITextModel) {
-                    if (docModel.uri.toString() !== targetUriStr) return [];
-                    try {
-                      const { root, rel } = splitFileForFs(
-                        latestRef.current.workspacePath,
-                        latestRef.current.filePath
-                      );
-                      const res = await riffwaveApi.formatDocument(
-                        root,
-                        rel,
-                        docModel.getValue(),
-                        latestRef.current.language,
-                        resolveFormatOptionsForLanguage(
-                          latestRef.current.preferences,
-                          latestRef.current.language
-                        )
-                      );
-                      if (!res.changed) return [];
-                      latestRef.current.onNotify("success", "已完成格式化", res.formatter);
-                      return [
-                        {
-                          range: docModel.getFullModelRange(),
-                          text: res.formatted,
-                        },
-                      ];
-                    } catch (err) {
-                      latestRef.current.onNotify(
-                        "warn",
-                        "格式化失败",
-                        err instanceof Error ? err.message : String(err)
-                      );
-                      return [];
-                    }
-                  },
-                })
-              );
-
-              // Cursor position + active symbol reporting
-              disposablesRef.current.push(
-                editor.onDidChangeCursorPosition((ev) => {
-                  const docModel = editor.getModel();
-                  if (!docModel) return;
-                  latestRef.current.onCursorReport?.({
-                    line: ev.position.lineNumber,
-                    col: ev.position.column,
-                    totalLines: docModel.getLineCount(),
-                    eol: docModel.getEOL() === "\r\n" ? "CRLF" : "LF",
-                  });
-                  let current: SymbolItem | null = null;
-                  for (const s of symbolsCacheRef.current) {
-                    if (s.line <= ev.position.lineNumber) current = s;
-                  }
-                  latestRef.current.onActiveSymbolChange?.(current?.name ?? null);
-                })
-              );
-
-              // Blur hook for onFocusChange auto-save
-              disposablesRef.current.push(
-                editor.onDidBlurEditorText(() => {
-                  latestRef.current.onBlurEditor?.();
-                })
-              );
-
-              if (jumpTarget) {
-                editor.setPosition({ lineNumber: Math.max(1, jumpTarget.line), column: Math.max(1, jumpTarget.col ?? 1) });
-                editor.revealLineInCenter(Math.max(1, jumpTarget.line));
-              }
-            }}
-          />
+        {/* Standalone Monaco Editor Surface */}
+        <div className="relative flex-1 min-h-0 min-w-0">
+          <div ref={containerRef} className="w-full h-full" />
+          {!isBufferLoaded && !buffer?.blockedReason && (
+            <div
+              className="absolute inset-0 p-4 space-y-2.5 z-10"
+              style={{ backgroundColor: "var(--bg-canvas)" }}
+            >
+              <Skeleton height={14} width="35%" />
+              <Skeleton height={14} width="72%" />
+              <Skeleton height={14} width="58%" />
+              <Skeleton height={14} width="84%" />
+              <Skeleton height={14} width="46%" />
+            </div>
+          )}
         </div>
       </div>
     );

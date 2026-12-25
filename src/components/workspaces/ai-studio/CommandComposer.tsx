@@ -31,7 +31,8 @@ import { useWorkbench } from "@/context/WorkbenchContext";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { SLASH_COMMANDS, loadRecentModels, pushRecentModel } from "./storage";
-import type { AgentTodoItem, AttachedContextChip, FileTreeNode, PermissionMode } from "@/types/riffwave";
+import { parseCodeLink } from "@/lib/code-location";
+import type { DiagnosticContext, AgentTodoItem, AttachedContextChip, FileTreeNode, PermissionMode } from "@/types/riffwave";
 
 const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; desc: string }> = [
   { id: "read_only", label: "只读", desc: "仅允许浏览/搜索/只读命令，禁止改写文件" },
@@ -41,6 +42,8 @@ const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; desc: strin
 ];
 
 interface CommandComposerProps {
+  diagnostic?: DiagnosticContext;
+  onClearDiagnostic: () => void;
   prompt: string;
   onPromptChange: (val: string) => void;
   sending: boolean;
@@ -101,6 +104,8 @@ function flattenFiles(nodes: FileTreeNode[], out: string[] = []): string[] {
 }
 
 export function CommandComposer({
+  diagnostic,
+  onClearDiagnostic,
   prompt,
   onPromptChange,
   sending,
@@ -141,6 +146,7 @@ export function CommandComposer({
 }: CommandComposerProps) {
   const {
     workspacePath,
+    openCodeLocation,
     hasWorkspace,
     providers,
     clis,
@@ -166,6 +172,13 @@ export function CommandComposer({
 
   const dockRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const source = diagnostic?.filePath && parseCodeLink(diagnostic.filePath, workspacePath);
+  const sourceLine = Number(diagnostic?.metadata?.startLine);
+  const appendSuggestion = (text: string) => {
+    if (!prompt.trimEnd().endsWith(text)) onPromptChange([prompt.trimEnd(), text].filter(Boolean).join("\n"));
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
 
   // Auto-grow textarea smoothly
   useEffect(() => {
@@ -385,12 +398,18 @@ export function CommandComposer({
     setOpenMenu(null);
     setFileFilter("");
     if (attachments.some((a) => a.path === relPath)) return;
+    if (/(^|\s)@$/.test(prompt)) onPromptChange(prompt.slice(0, -1));
     let snippet = "";
     try {
       const win = await riffwaveApi.readFileWindow(workspacePath, relPath, 1, 80);
+      if (win.isBinary || !win.lines.length) {
+        notify("warn", "无法引用二进制或空文件", relPath);
+        return;
+      }
       snippet = win.lines.join("\n");
     } catch {
-      snippet = "";
+      notify("warn", "引用文件失败", relPath);
+      return;
     }
     onAddAttachment({
       id: `file-${relPath}`,
@@ -399,10 +418,6 @@ export function CommandComposer({
       path: relPath,
       content: snippet,
     });
-    // Strip trailing bare "@" trigger if present
-    if (/(^|\s)@$/.test(prompt)) {
-      onPromptChange(prompt.replace(/@$/, ""));
-    }
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
@@ -1131,6 +1146,45 @@ export function CommandComposer({
                 <X className="w-2.5 h-2.5" />
               </button>
             )}
+          </div>
+        )}
+
+        {diagnostic && (
+          <div key={diagnostic.id} className="mx-2.5 mt-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-inset)] text-footnote">
+            <div className="flex items-center gap-2 px-2.5 py-1.5">
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
+              <strong className="truncate flex-1" title={diagnostic.title}>{diagnostic.title}</strong>
+              {source && <button type="button" className="rw-btn shrink-0 text-caption"
+                title="定位到当前工作区文件，历史版本行号可能不同"
+                onClick={() => openCodeLocation({ ...source, line: Number.isSafeInteger(sourceLine) && sourceLine > 0 ? sourceLine : source.line })}>
+                回到源码
+              </button>}
+              <button type="button" className="rw-btn p-1" aria-label="移除上下文" title="移除上下文" onClick={onClearDiagnostic}>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <details className="px-2.5 pb-1 text-[var(--text-secondary)]">
+              <summary className="truncate cursor-pointer" title={diagnostic.summary}>预览 · {diagnostic.summary}</summary>
+              <pre className="mt-1 max-h-[18vh] overflow-auto rw-scroll font-mono-code text-caption whitespace-pre-wrap break-all">{diagnostic.rawExcerpt}</pre>
+            </details>
+            <div className="flex flex-wrap gap-1 px-2 pb-1.5">
+              {diagnostic.suggestedPromptZh && (
+                <button type="button" className="rw-btn text-caption text-[var(--accent-primary)]"
+                  title={diagnostic.suggestedPromptZh} onClick={() => appendSuggestion(diagnostic.suggestedPromptZh)}>
+                  使用建议
+                </button>
+              )}
+              {diagnostic.source === "code_snippet" && <>
+                <button type="button" className="rw-btn text-caption"
+                  onClick={() => appendSuggestion("请只给出可预览的修改建议，不要写文件。把涉及的现有文件合并在一个 diff 代码块中，使用标准 unified diff，包含 --- a/路径、+++ b/路径、准确的 @@ 行号和上下文。")}>
+                  建议补丁
+                </button>
+                <button type="button" className="rw-btn text-caption"
+                  onClick={() => appendSuggestion("请解释这段代码的执行流程、关键约束和边界情况。")}>解释代码</button>
+                <button type="button" className="rw-btn text-caption"
+                  onClick={() => appendSuggestion("请针对这段代码给出覆盖正常流程、边界和失败场景的测试用例及断言。")}>设计测试</button>
+              </>}
+            </div>
           </div>
         )}
 

@@ -1,3 +1,4 @@
+import { GitFileList } from "./GitFileList";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -631,33 +632,35 @@ export function InteractiveRebaseView({
                         </div>
                       ) : (
                         <>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {previewFiles.map((f) => {
-                              const badge = statusBadgeStyle(f.status);
-                              const active = previewSelectedFile === f.path;
-                              return (
-                                <button
-                                  key={f.path}
-                                  type="button"
-                                  onClick={() => setPreviewSelectedFile(f.path)}
-                                  className="px-2 py-1 rounded-[var(--radius-sm)] border font-mono-code text-caption flex items-center gap-1.5 cursor-pointer"
-                                  style={{
-                                    backgroundColor: active ? "var(--bg-selected)" : "var(--bg-panel)",
-                                    borderColor: active ? "var(--border-strong)" : "var(--border-subtle)",
-                                  }}
-                                >
-                                  <span
-                                    className="px-1 rounded text-micro font-semibold"
-                                    style={{ backgroundColor: badge.bg, color: badge.fg }}
+                          <div className="max-h-44 overflow-y-auto rw-scroll space-y-0.5">
+                            <GitFileList files={previewFiles} activePath={previewSelectedFile}>
+                              {(f, tree) => {
+                                const badge = statusBadgeStyle(f.status);
+                                const active = previewSelectedFile === f.path;
+                                return (
+                                  <button
+                                    key={f.path}
+                                    type="button"
+                                    onClick={() => setPreviewSelectedFile(f.path)}
+                                    className="max-w-full px-2 py-1 rounded-[var(--radius-sm)] border font-mono-code text-caption flex items-center gap-1.5 cursor-pointer"
+                                    style={{
+                                      backgroundColor: active ? "var(--bg-selected)" : "var(--bg-panel)",
+                                      borderColor: active ? "var(--border-strong)" : "var(--border-subtle)",
+                                    }}
                                   >
-                                    {badge.label}
-                                  </span>
-                                  <span>{f.path}</span>
-                                  <span className="text-[var(--status-ok)]">+{f.additions}</span>
-                                  <span className="text-[var(--status-err)]">-{f.deletions}</span>
-                                </button>
-                              );
-                            })}
+                                    <span
+                                      className="px-1 rounded text-micro font-semibold"
+                                      style={{ backgroundColor: badge.bg, color: badge.fg }}
+                                    >
+                                      {badge.label}
+                                    </span>
+                                    <span className="truncate">{tree ? f.path.split(/[\\/]/).pop() : f.path}</span>
+                                    <span className="text-[var(--status-ok)]">+{f.additions}</span>
+                                    <span className="text-[var(--status-err)]">-{f.deletions}</span>
+                                  </button>
+                                );
+                              }}
+                            </GitFileList>
                           </div>
                           {previewDiff && (
                             <div className="max-h-[320px] overflow-auto rw-scroll">

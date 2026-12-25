@@ -14,7 +14,8 @@ export function CheckpointDrawer() {
     checkpointDrawerOpen,
     setCheckpointDrawerOpen,
     createQuickCheckpoint,
-    refreshGitStatus,
+    setPendingReview,
+    setActiveTab,
     notify,
   } = useWorkbench();
 
@@ -22,8 +23,6 @@ export function CheckpointDrawer() {
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<ShadowCheckpointDto | null>(null);
   const [diffText, setDiffText] = useState<string | null>(null);
-  const [restoringRef, setRestoringRef] = useState<string | null>(null);
-  const [confirmRestoreRef, setConfirmRestoreRef] = useState<string | null>(null);
   const [deletingRef, setDeletingRef] = useState<string | null>(null);
   const [confirmDeleteRef, setConfirmDeleteRef] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
@@ -51,18 +50,10 @@ export function CheckpointDrawer() {
     }
   };
 
-  const handleRestore = async (chk: ShadowCheckpointDto) => {
-    setRestoringRef(chk.refName);
-    setConfirmRestoreRef(null);
-    try {
-      const msg = await riffwaveApi.gitRestoreCheckpoint(workspacePath, chk.refName);
-      await refreshGitStatus();
-      notify("success", "已恢复至安全存档", msg);
-    } catch (err) {
-      notify("error", "恢复存档失败", err instanceof Error ? err.message : String(err));
-    } finally {
-      setRestoringRef(null);
-    }
+  const handleReview = (refName: string) => {
+    setPendingReview({ workspace: workspacePath, refName });
+    setActiveTab("code");
+    setCheckpointDrawerOpen(false);
   };
 
   const handleDelete = async (chk: ShadowCheckpointDto) => {
@@ -218,7 +209,6 @@ export function CheckpointDrawer() {
           ) : (
             checkpoints.map((chk) => {
               const isSelected = selected?.refName === chk.refName;
-              const confirming = confirmRestoreRef === chk.refName;
               return (
                 <div
                   key={chk.refName}
@@ -251,35 +241,10 @@ export function CheckpointDrawer() {
                       <FileDiff className="w-3 h-3" />
                       比对差异
                     </button>
-                    {confirming ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void handleRestore(chk)}
-                          disabled={restoringRef === chk.refName}
-                          className="rw-btn rw-btn-danger text-footnote py-1 px-2.5"
-                        >
-                          确认覆盖工作区
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRestoreRef(null)}
-                          className="rw-btn rw-btn-ghost text-footnote py-1 px-2"
-                        >
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRestoreRef(chk.refName)}
-                        disabled={restoringRef === chk.refName}
-                        className="rw-btn rw-btn-teal text-footnote py-1 px-2"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        {restoringRef === chk.refName ? "恢复中..." : "无损恢复"}
-                      </button>
-                    )}
+                    <button type="button" onClick={() => handleReview(chk.refName)}
+                      className="rw-btn rw-btn-teal text-footnote py-1 px-2">
+                      <RotateCcw className="w-3 h-3" />审阅与恢复
+                    </button>
 
                     {confirmDeleteRef === chk.refName ? (
                       <div className="flex items-center gap-1 ml-auto">

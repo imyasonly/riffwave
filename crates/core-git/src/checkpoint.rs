@@ -198,6 +198,49 @@ impl GitRepo {
         Ok(parse_unified_diff(&raw))
     }
 
+    /// 以快照树与当前磁盘树生成审阅版本。版本只用于比对，不能作为 Git 参数传入。
+    /// 包含未跟踪文件，快照不存在或读取失败时终止。
+    pub fn review_checkpoint(&self, reference: &str) -> Result<(String, Vec<FileDiff>)> {
+        let base = self.resolve_checkpoint_tree(reference)?;
+        let tmp = TempDir::new()?;
+        let current = self.snapshot_worktree_to_tree(&tmp.path().join("review.index"))?;
+        let raw = self.run_git(&[
+            "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
+            "--no-renames", "--no-color", "-U3", &base, &current,
+        ])?;
+        Ok((format!("{base}:{current}"), parse_unified_diff(&raw)))
+    }
+
+    /// 撤回指定版本中选定的代码块，未指定目标时还原整个工作区。
+    /// 若审阅后磁盘内容变化或存在冲突则拒绝操作。成功后返回操作前备份引用。
+    pub fn undo_checkpoint_review(
+        &self,
+        reference: &str,
+        version: &str,
+        target: Option<(&str, usize)>,
+    ) -> Result<String> {
+        if !self.list_conflicted_paths()?.is_empty() {
+            return Err(GitError::InvalidOperation("请先解决合并冲突".into()));
+        }
+        let base = self.resolve_checkpoint_tree(reference)?;
+        let tmp = TempDir::new()?;
+        let current = self.snapshot_worktree_to_tree(&tmp.path().join("verify.index"))?;
+        let changed = || GitError::InvalidOperation("工作区或快照已变化，请刷新后重新审阅".into());
+        if format!("{base}:{current}") != version {
+            return Err(changed());
+        }
+        let backup = self.create_checkpoint("审阅撤回前的自动备份")?;
+        if backup.tree_oid != current || self.resolve_checkpoint_tree(reference)? != base {
+            return Err(changed());
+        }
+        if let Some((path, index)) = target {
+            self.reverse_review_hunk(&base, &current, path, index)?;
+        } else {
+            self.restore_checkpoint(reference)?;
+        }
+        Ok(backup.ref_name)
+    }
+
     /// Losslessly restores the working tree to match `ref_name`:
     /// - Restores every file present in the checkpoint tree (exact content & mode)
     /// - Removes non-ignored files added after the checkpoint

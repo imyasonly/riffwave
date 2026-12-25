@@ -1,5 +1,6 @@
+import { GitFileList, GitTreeToggle, useGitFileOrder } from "./GitFileList";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SegmentedControl, Skeleton } from "@/components/ui";
+import { Skeleton } from "@/components/ui";
 import type { MonacoDiffViewHandle } from "../code-diff/MonacoDiffView";
 
 const LazyMonacoDiffView = lazy(() =>
@@ -59,7 +60,7 @@ import type {
   GitTagInfo,
   GraphCommitNode,
 } from "@/types/riffwave";
-import { DiffViewerCanvas, type DiffBlockNavInfo, type DiffViewerHandle } from "./DiffViewerCanvas";
+import { type DiffBlockNavInfo } from "./DiffViewerCanvas";
 import {
   GRAPH_LANE_COLORS,
   splitFilePath,
@@ -240,14 +241,12 @@ export function CommitGraphView({
   const [resizing, setResizing] = useState<"leftCol" | "filesH" | null>(null);
   const resizeStartRef = useRef<{ x: number; y: number; size: number } | null>(null);
 
-  const diffViewerRef = useRef<DiffViewerHandle>(null);
   const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
     activeLine: null,
   });
-  const [diffEngine, setDiffEngine] = useState<"monaco" | "hunks">("monaco");
   const [monacoLeftText, setMonacoLeftText] = useState("");
   const [monacoRightText, setMonacoRightText] = useState("");
   const [loadingMonacoTexts, setLoadingMonacoTexts] = useState(false);
@@ -288,7 +287,7 @@ export function CommitGraphView({
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string>("");
   const [selectedFileDiff, setSelectedFileDiff] = useState<GitFileDiff | null>(null);
-  const [loadingDiff, setLoadingDiff] = useState(false);
+  const [, setLoadingDiff] = useState(false);
   const [diffMode, setDiffMode] = useState<DiffViewMode>("split");
 
   const actionDialogRef = useRef<HTMLDialogElement>(null);
@@ -547,7 +546,6 @@ export function CommitGraphView({
   // Load real left & right full texts when Monaco diff mode is active
   useEffect(() => {
     if (
-      diffEngine !== "monaco" ||
       !repoRoot ||
       !selectedDiffFile ||
       (!effectiveCompare && !selectedCommit) ||
@@ -602,7 +600,7 @@ export function CommitGraphView({
     return () => {
       cancelled = true;
     };
-  }, [diffEngine, effectiveCompare, monacoModelKey, repoRoot, selectedCommit, selectedDiffFile, selectedFileDiff?.isBinary]);
+  }, [effectiveCompare, monacoModelKey, repoRoot, selectedCommit, selectedDiffFile, selectedFileDiff?.isBinary]);
 
   const { maxLane, indexByKey } = useMemo(() => {
     let max = 0;
@@ -626,15 +624,13 @@ export function CommitGraphView({
     return changedFiles.filter((f) => f.path.toLowerCase().includes(q));
   }, [changedFiles, fileSearch]);
 
-  const currentFileIdx = useMemo(
-    () => changedFiles.findIndex((f) => f.path === selectedDiffFile),
-    [changedFiles, selectedDiffFile]
-  );
-
+  const navigableFiles = useGitFileOrder(visibleChangedFiles);
+  const currentFileIdx = navigableFiles.findIndex((f) => f.path === selectedDiffFile);
   const stepSelectedFile = (delta: -1 | 1) => {
-    if (changedFiles.length === 0) return;
-    const nextIdx = (currentFileIdx + delta + changedFiles.length) % changedFiles.length;
-    setSelectedDiffFile(changedFiles[nextIdx].path);
+    const count = navigableFiles.length;
+    if (!count) return;
+    const start = currentFileIdx < 0 && delta < 0 ? 0 : currentFileIdx;
+    setSelectedDiffFile(navigableFiles[(start + delta + count) % count].path);
   };
 
   const refQuery = refSearch.trim().toLowerCase();
@@ -1705,6 +1701,7 @@ export function CommitGraphView({
                     )}
                     <span>本次修改的文件 ({changedFiles.length})</span>
                   </button>
+                  {filesDrawerOpen && <GitTreeToggle />}
                   {filesDrawerOpen && changedFiles.length > 5 && (
                     <input
                       type="text"
@@ -1727,67 +1724,69 @@ export function CommitGraphView({
                         {fileSearch ? "无匹配文件" : "无变更文件"}
                       </div>
                     ) : (
-                      visibleChangedFiles.map((cf) => {
-                        const active = selectedDiffFile === cf.path;
-                        const badge = statusBadgeStyle(cf.status);
-                        const { dir, name } = splitFilePath(cf.path);
-                        return (
-                          <button
-                            key={cf.path}
-                            type="button"
-                            onClick={() => setSelectedDiffFile(cf.path)}
-                            onDoubleClick={() => {
-                              setSelectedDiffFile(cf.path);
-                              setFullscreenDiffOpen(true);
-                            }}
-                            className="w-full text-left px-2 py-1 rounded-[var(--radius-sm)] border flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{
-                              backgroundColor: active ? "var(--bg-selected)" : "transparent",
-                              borderColor: active ? "var(--border-default)" : "transparent",
-                            }}
-                            title={`单击在右侧对比，双击全屏打开\n${cf.oldPath ? `${cf.oldPath} → ${cf.path}` : cf.path}`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                              <span
-                                className="w-[16px] h-[16px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
-                                style={{ backgroundColor: badge.bg, color: badge.fg }}
-                              >
-                                {badge.label}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="font-mono-code text-footnote truncate leading-tight"
-                                  style={{
-                                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                                    fontWeight: active ? 600 : 400,
-                                  }}
+                      <GitFileList files={visibleChangedFiles} controls={false} filter={fileSearch} activePath={selectedDiffFile}>
+                        {(cf, tree) => {
+                          const active = selectedDiffFile === cf.path;
+                          const badge = statusBadgeStyle(cf.status);
+                          const { dir, name } = splitFilePath(cf.path);
+                          return (
+                            <button
+                              key={cf.path}
+                              type="button"
+                              onClick={() => setSelectedDiffFile(cf.path)}
+                              onDoubleClick={() => {
+                                setSelectedDiffFile(cf.path);
+                                setFullscreenDiffOpen(true);
+                              }}
+                              className="w-full text-left px-2 py-1 rounded-[var(--radius-sm)] border flex items-center justify-between gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)]"
+                              style={{
+                                backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                                borderColor: active ? "var(--border-default)" : "transparent",
+                              }}
+                              aria-label={cf.path}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                <span
+                                  className="w-[16px] h-[16px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
+                                  style={{ backgroundColor: badge.bg, color: badge.fg }}
                                 >
-                                  {name}
-                                </div>
-                                {dir && (
-                                  <div className="font-mono-code text-micro text-[var(--text-muted)] truncate leading-tight">
-                                    {dir}
+                                  {badge.label}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="font-mono-code text-footnote truncate leading-tight"
+                                    style={{
+                                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                                      fontWeight: active ? 600 : 400,
+                                    }}
+                                  >
+                                    {name}
                                   </div>
+                                  {!tree && dir && (
+                                    <div className="font-mono-code text-micro text-[var(--text-muted)] truncate leading-tight">
+                                      {dir}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
+                                {cf.isBinary ? (
+                                  <span className="text-[var(--text-muted)]">BIN</span>
+                                ) : (
+                                  <>
+                                    {cf.additions > 0 && (
+                                      <span style={{ color: "var(--status-ok)" }}>+{cf.additions}</span>
+                                    )}
+                                    {cf.deletions > 0 && (
+                                      <span style={{ color: "var(--status-err)" }}>-{cf.deletions}</span>
+                                    )}
+                                  </>
                                 )}
                               </div>
-                            </div>
-                            <div className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
-                              {cf.isBinary ? (
-                                <span className="text-[var(--text-muted)]">BIN</span>
-                              ) : (
-                                <>
-                                  {cf.additions > 0 && (
-                                    <span style={{ color: "var(--status-ok)" }}>+{cf.additions}</span>
-                                  )}
-                                  {cf.deletions > 0 && (
-                                    <span style={{ color: "var(--status-err)" }}>-{cf.deletions}</span>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })
+                            </button>
+                          );
+                        }}
+                      </GitFileList>
                     )}
                   </div>
                 )}
@@ -1942,7 +1941,7 @@ export function CommitGraphView({
               style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
             >
               <div className="flex items-center gap-2 min-w-0">
-                {changedFiles.length > 1 && (
+                {navigableFiles.length > 1 && (
                   <div
                     className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
                     style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-panel)" }}
@@ -1959,7 +1958,7 @@ export function CommitGraphView({
                       className="px-1.5 font-mono-code text-caption text-[var(--text-muted)] tabular-nums border-x"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      {currentFileIdx >= 0 ? currentFileIdx + 1 : 0}/{changedFiles.length}
+                      {currentFileIdx >= 0 ? currentFileIdx + 1 : 0}/{navigableFiles.length}
                     </span>
                     <button
                       type="button"
@@ -2007,18 +2006,8 @@ export function CommitGraphView({
                 )}
               </div>
 
-              {/* Right Diff Controls: Engine + ↑/↓ Diff Jump + Wrap + -w + Context + Split/Unified + History/Blame/Fullscreen */}
+              {/* Right Diff Controls: ↑/↓ Diff Jump + Wrap + -w + Context + Split/Unified + History/Blame/Fullscreen */}
               <div className="flex items-center gap-1.5 shrink-0">
-                <SegmentedControl<"monaco" | "hunks">
-                  ariaLabel="Diff 渲染引擎"
-                  value={diffEngine}
-                  onChange={setDiffEngine}
-                  options={[
-                    { id: "monaco", label: "Monaco" },
-                    { id: "hunks", label: "块级" },
-                  ]}
-                />
-
                 {/* Winc / Rebased ↑ ↓ Jump to Previous / Next Diff Change Block */}
                 {diffBlockNav.total > 0 && (
                   <div
@@ -2028,11 +2017,7 @@ export function CommitGraphView({
                   >
                     <button
                       type="button"
-                      onClick={() =>
-                        diffEngine === "monaco"
-                          ? monacoDiffRef.current?.jumpPrev()
-                          : diffViewerRef.current?.jumpPrev()
-                      }
+                      onClick={() => monacoDiffRef.current?.jumpPrev()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
                       title="跳到上一处不同 (Alt+↑ / Shift+F7)"
                     >
@@ -2046,11 +2031,7 @@ export function CommitGraphView({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        diffEngine === "monaco"
-                          ? monacoDiffRef.current?.jumpNext()
-                          : diffViewerRef.current?.jumpNext()
-                      }
+                      onClick={() => monacoDiffRef.current?.jumpNext()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
                       title="跳到下一处不同 (Alt+↓ / F7)"
                     >
@@ -2172,8 +2153,8 @@ export function CommitGraphView({
               </div>
             </div>
 
-            {/* 3. PURE FULL-HEIGHT SIDE-BY-SIDE DIFF CANVAS */}
-            {diffEngine === "monaco" && selectedDiffFile && !selectedFileDiff?.isBinary ? (
+            {/* 3. PURE FULL-HEIGHT UNIFIED MONACO DIFF CANVAS */}
+            {selectedDiffFile && !selectedFileDiff?.isBinary ? (
               <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
                 {loadingMonacoTexts && loadedMonacoKeyRef.current !== monacoModelKey ? (
                   <div className="flex-1 p-4 space-y-2">
@@ -2201,27 +2182,18 @@ export function CommitGraphView({
                       ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
                       contextLines={diffOptions.contextLines}
                       readOnly
+                      leftTitle={leftDiffLabel}
+                      rightTitle={rightDiffLabel}
                       onDiffStatsChange={setDiffBlockNav}
                     />
                   </Suspense>
                 )}
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-auto rw-scroll p-3">
-                <DiffViewerCanvas
-                  ref={diffViewerRef}
-                  diff={selectedFileDiff}
-                  loading={loadingDiff}
-                  viewMode={diffMode}
-                  onViewModeChange={setDiffMode}
-                  softWrap={softWrap}
-                  onSoftWrapChange={setSoftWrap}
-                  leftTitle={leftDiffLabel}
-                  rightTitle={rightDiffLabel}
-                  onDiffBlocksChange={setDiffBlockNav}
-                  enableHotkeys={isVisible && !fullscreenDiffOpen}
-                  emptyHint="选择左侧提交及修改文件，即可在此主视野进行左右并排对比。"
-                />
+              <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]">
+                {selectedFileDiff?.isBinary
+                  ? "二进制文件，无法进行文本行级对比。"
+                  : "选择左侧提交及修改文件，即可在此主视野进行左右并排对比。"}
               </div>
             )}
           </>
@@ -2293,49 +2265,51 @@ export function CommitGraphView({
                 变更文件 ({changedFiles.length})
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
-                {changedFiles.map((cf) => {
-                  const active = selectedDiffFile === cf.path;
-                  const badge = statusBadgeStyle(cf.status);
-                  const { dir, name } = splitFilePath(cf.path);
-                  return (
-                    <button
-                      key={cf.path}
-                      type="button"
-                      onClick={() => setSelectedDiffFile(cf.path)}
-                      className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
-                      style={{
-                        backgroundColor: active ? "var(--bg-selected)" : "transparent",
-                        borderColor: active ? "var(--border-default)" : "transparent",
-                      }}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-[17px] h-[17px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
-                          style={{ backgroundColor: badge.bg, color: badge.fg }}
-                        >
-                          {badge.label}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
-                            {name}
-                          </div>
-                          {dir && (
-                            <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
-                              {dir}
+                <GitFileList files={changedFiles} activePath={selectedDiffFile}>
+                  {(cf, tree) => {
+                    const active = selectedDiffFile === cf.path;
+                    const badge = statusBadgeStyle(cf.status);
+                    const { dir, name } = splitFilePath(cf.path);
+                    return (
+                      <button
+                        key={cf.path}
+                        type="button"
+                        onClick={() => setSelectedDiffFile(cf.path)}
+                        className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 cursor-pointer hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                          borderColor: active ? "var(--border-default)" : "transparent",
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-[17px] h-[17px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
+                            style={{ backgroundColor: badge.bg, color: badge.fg }}
+                          >
+                            {badge.label}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-mono-code text-footnote text-[var(--text-primary)] truncate">
+                              {name}
                             </div>
-                          )}
+                            {!tree && dir && (
+                              <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                                {dir}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
-                        +{cf.additions}/-{cf.deletions}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="font-mono-code text-micro tabular-nums shrink-0 text-[var(--text-muted)]">
+                          +{cf.additions}/-{cf.deletions}
+                        </span>
+                      </button>
+                    );
+                  }}
+                </GitFileList>
               </div>
             </aside>
 
-            {diffEngine === "monaco" && selectedDiffFile && !selectedFileDiff?.isBinary ? (
+            {selectedDiffFile && !selectedFileDiff?.isBinary ? (
               <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
                 <Suspense
                   fallback={
@@ -2355,21 +2329,14 @@ export function CommitGraphView({
                     ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
                     contextLines={diffOptions.contextLines}
                     readOnly
+                    leftTitle={leftDiffLabel}
+                    rightTitle={rightDiffLabel}
                   />
                 </Suspense>
               </div>
             ) : (
-              <div className="flex-1 min-w-0 overflow-auto rw-scroll p-4" style={{ backgroundColor: "var(--bg-canvas)" }}>
-                <DiffViewerCanvas
-                  diff={selectedFileDiff}
-                  loading={loadingDiff}
-                  viewMode={diffMode}
-                  onViewModeChange={setDiffMode}
-                  softWrap={softWrap}
-                  onSoftWrapChange={setSoftWrap}
-                  leftTitle={leftDiffLabel}
-                  rightTitle={rightDiffLabel}
-                />
+              <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-canvas)" }}>
+                二进制文件或暂无文本差异。
               </div>
             )}
           </div>

@@ -36,7 +36,7 @@ export interface QuickOpenModalProps {
 }
 
 interface ParsedQuery {
-  mode: "file" | "line" | "symbol";
+  mode: "file" | "line" | "symbol" | "workspace" | "definitions" | "usages";
   text: string;
   line?: number;
   col?: number;
@@ -44,6 +44,9 @@ interface ParsedQuery {
 
 function parseQuickOpenQuery(raw: string): ParsedQuery {
   const trimmed = raw.trim();
+  if (trimmed.startsWith("#")) return { mode: "workspace", text: trimmed.slice(1).trim() };
+  if (trimmed.startsWith("=")) return { mode: "definitions", text: trimmed.slice(1).trim() };
+  if (trimmed.startsWith("?")) return { mode: "usages", text: trimmed.slice(1).trim() };
   if (trimmed.startsWith("@")) {
     return { mode: "symbol", text: trimmed.slice(1).trim() };
   }
@@ -266,7 +269,47 @@ export function QuickOpenModal({
     };
   }, [open, parsed.mode, activeFilePath, activeFileContent, activeFileLanguage, workspacePath, isTauri]);
 
+  const acrossFiles = parsed.mode === "workspace" || parsed.mode === "definitions" || parsed.mode === "usages";
+  const [locations, setLocations] = useState<{ path: string; name: string; line: number; col: number; detail?: string | null }[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  useEffect(() => {
+    setLocations([]);
+    setSearchError("");
+    setSearching(false);
+    if (!open || !acrossFiles || !parsed.text || !workspacePath) return;
+    let disposed = false;
+    let running = false;
+    const id = crypto.randomUUID();
+    setSearching(true);
+    const timer = window.setTimeout(async () => {
+      running = true;
+      try {
+        if (parsed.mode === "workspace") {
+          const results = await riffwaveApi.workspaceSymbols(workspacePath, parsed.text, id);
+          if (!disposed) setLocations(results.map(([path, symbol]) => ({ path, ...symbol })));
+        } else {
+          const results = parsed.mode === "definitions"
+            ? await riffwaveApi.findSymbolDefinitions(workspacePath, parsed.text, activeFilePath ?? undefined)
+            : await riffwaveApi.findSymbolUsages(workspacePath, parsed.text);
+          if (!disposed) setLocations(results.map((loc) => ({ ...loc, name: parsed.text, detail: loc.lineText.trim() })));
+        }
+      } catch (err) {
+        if (!disposed) setSearchError(err instanceof Error ? err.message : String(err));
+      } finally {
+        running = false;
+        if (!disposed) setSearching(false);
+      }
+    }, 240);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      if (running && parsed.mode === "workspace") void riffwaveApi.cancelSymbols(id).catch(() => {});
+    };
+  }, [open, acrossFiles, parsed.mode, parsed.text, workspacePath, activeFilePath]);
+
   const fileResults = useMemo<DisplayFileItem[]>(() => {
+    if (parsed.mode !== "file") return [];
     const recentSet = new Set(recentPaths);
     const byPath = new Map<string, WorkspaceFileEntry>();
     for (const f of files) byPath.set(f.path, f);
@@ -333,7 +376,7 @@ export function QuickOpenModal({
       .sort((a, b) => b.score - a.score)
       .slice(0, 60)
       .map((s) => s.item);
-  }, [files, recentPaths, parsed.text]);
+  }, [files, recentPaths, parsed.mode, parsed.text]);
 
   const symbolResults = useMemo(() => {
     if (parsed.mode !== "symbol") return [];
@@ -352,7 +395,7 @@ export function QuickOpenModal({
     return scored.sort((a, b) => b.score - a.score);
   }, [parsed.mode, parsed.text, symbols]);
 
-  const totalCount =
+  const totalCount = acrossFiles ? locations.length :
     parsed.mode === "symbol"
       ? symbolResults.length
       : parsed.mode === "line"
@@ -369,7 +412,15 @@ export function QuickOpenModal({
     activeItemRef.current?.scrollIntoView({ block: "nearest" });
   }, [selectedIndex]);
 
-  const activateSelection = (splitRight: boolean) => {
+  const activateSelection = (splitRight: boolean, index = selectedIndex) => {
+    if (acrossFiles) {
+      const result = locations[index];
+      if (result && !searching) {
+        onOpenFile(result.path, { line: result.line, col: result.col, splitRight });
+        onClose();
+      }
+      return;
+    }
     if (parsed.mode === "line") {
       if (activeFilePath && parsed.line) {
         onOpenFile(activeFilePath, { line: parsed.line, col: parsed.col, splitRight });
@@ -439,7 +490,7 @@ export function QuickOpenModal({
               activateSelection(e.ctrlKey || e.metaKey);
             }
           }}
-          placeholder="输入文件名快速跳转（支持 file:42 跳行，@ 跳转当前文件符号）"
+          placeholder="输入文件名或 file:42，# 搜索工作区符号"
           className="flex-1 bg-transparent border-0 text-body-sm font-mono-code text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
         />
         {query && (
@@ -462,7 +513,21 @@ export function QuickOpenModal({
 
       {/* Results List */}
       <div className="max-h-[400px] overflow-y-auto rw-scroll p-2 space-y-0.5">
-        {parsed.mode === "line" ? (
+        {acrossFiles ? (
+          searching ? <div className="flex items-center justify-center gap-2 py-5 text-footnote"><Loader2 className="w-4 h-4 animate-spin" />正在搜索工作区…</div> :
+          !locations.length ? <p className="py-4 text-center text-footnote text-[var(--text-muted)]">{searchError ||
+            (parsed.text ? "没有找到匹配项" : parsed.mode === "workspace" ? "输入部分符号名，搜索磁盘中的声明" : "输入完整符号名")}</p> :
+          locations.map((loc, i) => (
+            <button key={i} ref={selectedIndex === i ? activeItemRef : undefined}
+              className="flex flex-col w-full px-3 py-1.5 rounded text-left font-mono-code text-footnote hover:bg-[var(--bg-hover)]"
+              style={{ background: selectedIndex === i ? "var(--bg-selected)" : undefined }}
+              onMouseEnter={() => setSelectedIndex(i)} onClick={(e) => activateSelection(e.ctrlKey || e.metaKey, i)}>
+              <span className="flex gap-3 w-full"><strong className="text-[var(--accent-primary)] truncate">{loc.name}</strong>
+                <span className="ml-auto truncate" title={loc.path}>{loc.path}:{loc.line}:{loc.col}</span></span>
+              {loc.detail && <span className="text-caption text-[var(--text-muted)] truncate w-full">{loc.detail}</span>}
+            </button>
+          ))
+        ) : parsed.mode === "line" ? (
           activeFilePath && parsed.line ? (
             <button
               type="button"
@@ -636,7 +701,11 @@ export function QuickOpenModal({
         </div>
         <div className="flex items-center gap-2.5">
           <span>:行号</span>
-          <span>@符号</span>
+          {acrossFiles && <span>{locations.length}{locations.length >= 500 ? "+" : ""} 项</span>}
+          {([["@", "当前"], ["#", "全局"], ["=", "定义"], ["?", "引用"]] as const).map(([prefix, label]) => (
+            <button key={prefix} className="hover:text-[var(--accent-primary)]"
+              onClick={() => { setQuery(prefix + parsed.text); inputRef.current?.focus(); }}>{prefix}{label}</button>
+          ))}
         </div>
       </div>
     </dialog>

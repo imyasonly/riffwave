@@ -1,3 +1,4 @@
+import type { ReviewSource } from "./review";
 import type {
   DiagnosticContext,
   FileTreeNode,
@@ -29,7 +30,8 @@ export interface GitDiffTabMeta {
 
 export interface PaneTab {
   id: string;
-  kind: "file" | "diff" | "git_diff";
+  kind: "file" | "diff" | "git_diff" | "review";
+  review?: ReviewSource;
   /** Relative file path for `kind: "file"`, or target path for `kind: "diff" | "git_diff"` */
   path: string;
   name: string;

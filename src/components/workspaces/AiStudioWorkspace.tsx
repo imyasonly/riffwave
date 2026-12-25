@@ -24,6 +24,7 @@ import type {
   AiSessionThread,
   AttachedContextChip,
   ChatMessage,
+  DiagnosticContext,
   PendingApprovalDto,
   PendingQuestionDto,
   ToolCallRecord,
@@ -57,6 +58,16 @@ interface StreamEventPayload {
   agent_id?: string;
 }
 
+interface ThreadDraft {
+  text?: string;
+  attachments?: AttachedContextChip[];
+  diagnostic?: DiagnosticContext;
+  editing?: { id: string; original: ThreadDraft };
+}
+
+const emptyDraft: ThreadDraft = {};
+const emptyAttachments: AttachedContextChip[] = [];
+
 export function AiStudioWorkspace() {
   const {
     workspacePath,
@@ -71,7 +82,9 @@ export function AiStudioWorkspace() {
     refreshGatewayStatus,
     refreshGitStatus,
     refreshCheckpoints,
-    activeDiagnostic,
+    activeTab,
+    launchpadOpen,
+    activeDiagnostic: incomingDiagnostic,
     clearActiveDiagnostic,
     markAgentEditing,
     clearAgentEditing,
@@ -83,29 +96,36 @@ export function AiStudioWorkspace() {
     notify,
   } = useWorkbench();
 
+  const workspace = workspacePath.trim() || null;
   const [threads, setThreads] = useState<AiSessionThread[]>(() => {
     const existing = loadThreads();
-    if (existing.length > 0) return existing;
-    return [createEmptyThread(workspacePath || null)];
+    return existing.some((t) => t.workspacePath === workspace)
+      ? existing : [createEmptyThread(workspace), ...existing];
   });
+  const [activeThreadId, setActiveThreadId] = useState(() =>
+    threads.find((t) => t.workspacePath === workspace)!.id
+  );
 
-  const [activeThreadId, setActiveThreadId] = useState<string>(() => {
-    const initial = loadThreads();
-    const match = initial.find((t) =>
-      workspacePath ? t.workspacePath === workspacePath : t.workspacePath === null
-    );
-    return match?.id ?? initial[0]?.id ?? "";
-  });
-
-  const [prompt, setPrompt] = useState(() => {
-    const initial = loadThreads();
-    const match = initial.find((t) =>
-      workspacePath ? t.workspacePath === workspacePath : t.workspacePath === null
-    );
-    const tid = match?.id ?? initial[0]?.id ?? "";
-    return loadDrafts()[tid] ?? "";
-  });
-  const [attachments, setAttachments] = useState<AttachedContextChip[]>([]);
+  // 仅持久化输入文字。附件、选区和编辑前的草稿均按会话保存在内存中。
+  const [drafts, setDrafts] = useState<Record<string, ThreadDraft>>(() =>
+    Object.fromEntries(Object.entries(loadDrafts()).map(([id, text]) => [id, { text }]))
+  );
+  const draft = drafts[activeThreadId] ?? emptyDraft;
+  const { text: prompt = "", attachments = emptyAttachments, diagnostic: activeDiagnostic, editing } = draft;
+  const sentContexts = useRef(new Map<string, DiagnosticContext>());
+  const setPrompt = useCallback((text: string) => {
+    setDrafts((prev) => ({ ...prev, [activeThreadId]: { ...prev[activeThreadId], text } }));
+  }, [activeThreadId]);
+  const setAttachments = useCallback((update: (items: AttachedContextChip[]) => AttachedContextChip[]) => {
+    setDrafts((prev) => {
+      const current = prev[activeThreadId];
+      return { ...prev, [activeThreadId]: { ...current, attachments: update(current?.attachments ?? []) } };
+    });
+  }, [activeThreadId]);
+  const clearDiagnostic = useCallback(() => {
+    setDrafts((prev) => ({ ...prev, [activeThreadId]: { ...prev[activeThreadId], diagnostic: undefined } }));
+    if (incomingDiagnostic && incomingDiagnostic.id === activeDiagnostic?.id) clearActiveDiagnostic();
+  }, [activeThreadId, incomingDiagnostic, activeDiagnostic, clearActiveDiagnostic]);
   const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
   const sendingThreadRef = useRef<string | null>(null);
   sendingThreadRef.current = sendingThreadId;
@@ -219,28 +239,23 @@ export function AiStudioWorkspace() {
     setQuestionDraft("");
   }, []);
 
-  const prevWorkspaceRef = useRef<string>(workspacePath.trim());
-
-  // Sync activeThreadId cleanly whenever the user switches workspaces (still allowing browsing "All" threads)
+  const prevWorkspaceRef = useRef(workspace);
+  const lastHandoff = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const targetWs = workspacePath.trim() || null;
-    const workspaceChanged = prevWorkspaceRef.current !== (targetWs ?? "");
-    prevWorkspaceRef.current = targetWs ?? "";
-
-    setThreads((prev) => {
-      const current = prev.find((t) => t.id === activeThreadId);
-      if (current && !workspaceChanged) return prev;
-      if (current && current.workspacePath === targetWs) return prev;
-      const existingForWs = prev.find((t) => t.workspacePath === targetWs);
-      if (existingForWs) {
-        setActiveThreadId(existingForWs.id);
-        return prev;
-      }
-      const created = createEmptyThread(targetWs);
-      setActiveThreadId(created.id);
-      return [created, ...prev];
-    });
-  }, [activeThreadId, workspacePath]);
+    const changed = prevWorkspaceRef.current !== workspace;
+    prevWorkspaceRef.current = workspace;
+    const current = threads.find((t) => t.id === activeThreadId);
+    const incoming = incomingDiagnostic && incomingDiagnostic.id !== lastHandoff.current ? incomingDiagnostic : null;
+    if (current && !changed && !incoming) return;
+    const candidate = current?.workspacePath === workspace ? current : threads.find((t) => t.workspacePath === workspace);
+    const target = candidate ?? createEmptyThread(workspace);
+    if (!candidate) setThreads((prev) => [target, ...prev]);
+    if (target.id !== activeThreadId) setActiveThreadId(target.id);
+    if (incoming) {
+      lastHandoff.current = incoming.id;
+      setDrafts((prev) => ({ ...prev, [target.id]: { ...prev[target.id], diagnostic: incoming } }));
+    }
+  }, [activeThreadId, workspace, incomingDiagnostic, threads]);
 
   // Persist real threads to localStorage
   useEffect(() => {
@@ -424,6 +439,7 @@ export function AiStudioWorkspace() {
   );
 
   // Live generation state is strictly scoped to the thread that is actually running
+  const workspaceMatches = activeThread?.workspacePath === workspace;
   const sending = sendingThreadId !== null && sendingThreadId === activeThread?.id;
 
   const readyProviders = useMemo(
@@ -487,9 +503,6 @@ export function AiStudioWorkspace() {
     });
     setThreads((prev) => [fresh, ...prev]);
     setActiveThreadId(fresh.id);
-    setPrompt("");
-    setAttachments([]);
-    resetLiveRunState();
   }, [
     activeEngineId,
     activeThread?.permissionMode,
@@ -497,14 +510,13 @@ export function AiStudioWorkspace() {
     effectiveModel,
     effectiveProvider?.id,
     hasWorkspace,
-    resetLiveRunState,
     workspacePath,
   ]);
 
   // Persist per-thread draft text
   useEffect(() => {
-    if (activeThreadId) saveDraft(activeThreadId, prompt);
-  }, [activeThreadId, prompt]);
+    if (activeThreadId) saveDraft(activeThreadId, editing ? editing.original.text ?? "" : prompt);
+  }, [activeThreadId, editing, prompt]);
 
   // Listen for Omnibar thread selection events
   useEffect(() => {
@@ -512,7 +524,6 @@ export function AiStudioWorkspace() {
       const detail = (ev as CustomEvent<{ threadId?: string }>).detail;
       if (detail?.threadId) {
         setActiveThreadId(detail.threadId);
-        setPrompt(loadDrafts()[detail.threadId] ?? "");
       }
     };
     window.addEventListener("riffwave:select-thread", onSelect);
@@ -526,6 +537,7 @@ export function AiStudioWorkspace() {
 
   // Ctrl+N for instant New Thread inside AI Studio
   useEffect(() => {
+    if (activeTab !== "ai" || launchpadOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
@@ -534,11 +546,18 @@ export function AiStudioWorkspace() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleCreateThread]);
+  }, [activeTab, launchpadOpen, handleCreateThread]);
 
   const sendPromptInternal = useCallback(
-    async (textToSend: string, priorMessages: ChatMessage[], chips: AttachedContextChip[]) => {
-      if (!activeThread || !textToSend.trim()) return;
+    async (textToSend: string, priorMessages: ChatMessage[], chips: AttachedContextChip[], retry?: ChatMessage) => {
+      if (!activeThread || !workspaceMatches || !textToSend.trim()) return;
+      const diagnostic = retry
+        ? (retry.diagnosticId ? sentContexts.current.get(retry.diagnosticId) : undefined)
+        : activeDiagnostic;
+      if (retry?.diagnosticId && !diagnostic) {
+        notify("warn", "原始上下文已过期", "请从源码重新选择内容后提问。");
+        return;
+      }
       if (sendingThreadId) {
         if (sendingThreadId !== activeThread.id) {
           notify("warn", "另一个会话正在生成中", "请等待其完成或先切回该会话点击停止。");
@@ -547,13 +566,20 @@ export function AiStudioWorkspace() {
       }
       const runThreadId = activeThread.id;
 
+      // 历史记录只保存选区位置，避免把代码原文额外写入本地存储。
+      const savedChips = [...chips];
+      if (diagnostic?.source === "code_snippet" && diagnostic.filePath) {
+        const line = diagnostic.metadata?.startLine;
+        const label = diagnostic.filePath + (line ? `:${line}` : "");
+        savedChips.push({ id: diagnostic.id, kind: "diagnostic", label, path: label });
+      }
       const userMsg: ChatMessage = {
         id: `u-${Date.now()}`,
         role: "user",
         content: textToSend.trim(),
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-        diagnosticId: activeDiagnostic?.id,
-        attachments: chips.length > 0 ? chips : undefined,
+        diagnosticId: diagnostic?.id,
+        attachments: savedChips.length > 0 ? savedChips : undefined,
       };
 
       const nextMessages = [...priorMessages, userMsg];
@@ -567,8 +593,15 @@ export function AiStudioWorkspace() {
         title: nextTitle,
         messages: nextMessages,
       }));
-      setPrompt("");
-      setAttachments([]);
+      if (diagnostic) {
+        const cache = sentContexts.current;
+        cache.set(diagnostic.id, diagnostic);
+        if (cache.size > 20) cache.delete(cache.keys().next().value!);
+      }
+      if (!retry) {
+        setDrafts((prev) => ({ ...prev, [runThreadId]: editing?.original ?? emptyDraft }));
+        if (diagnostic && diagnostic.id === incomingDiagnostic?.id) clearActiveDiagnostic();
+      }
       setSendingThreadId(runThreadId);
       resetLiveRunState();
 
@@ -590,6 +623,11 @@ export function AiStudioWorkspace() {
       const isAcpEngine =
         activeEngineId.startsWith("acp:") || acpAgents.some((a) => a.id === activeEngineId);
       const isNativeOrDirect = ["native_agent", "direct", "direct_chat"].includes(activeEngineId);
+      // 外部 CLI 不读取 history 参数。分叉建立独立会话时提供有限的历史文本。
+      const forkHistory = activeThread.forkedFrom && !isNativeOrDirect &&
+        (!isAcpEngine || !activeThread.externalSessionId) && history.length
+        ? history.map((m) => `${m.role}: ${m.content}`).join("\n\n").slice(-24000)
+        : "";
       const baseTarget =
         activeEngineId === "native_agent"
           ? "RiffWave Agent"
@@ -610,7 +648,9 @@ export function AiStudioWorkspace() {
       try {
         const res = await riffwaveApi.sendAiPrompt({
           workspacePath: hasWorkspace ? workspacePath : "",
-          prompt: fullUserPrompt,
+          prompt: forkHistory
+            ? `以下为分叉前后的历史对话，仅供参考：\n${forkHistory}\n\n本轮用户请求：\n${fullUserPrompt}`
+            : fullUserPrompt,
           sessionId: activeThread.id,
           history,
           providerId: effectiveProvider?.id,
@@ -629,7 +669,7 @@ export function AiStudioWorkspace() {
           acpModel: activeThread.acpModel,
           acpEffort: activeThread.acpEffort,
           acpMode: activeThread.acpMode,
-          diagnostic: activeDiagnostic,
+          diagnostic: diagnostic ?? null,
         });
 
         const assistantMsg: ChatMessage = {
@@ -659,7 +699,6 @@ export function AiStudioWorkspace() {
           externalSessionId: res.externalSessionId ?? t.externalSessionId,
         }));
 
-        if (activeDiagnostic) clearActiveDiagnostic();
         void refreshGatewayStatus();
         if (hasWorkspace) {
           void refreshGitStatus();
@@ -695,6 +734,9 @@ export function AiStudioWorkspace() {
       acpAgents,
       acpOptionsMap,
       activeDiagnostic,
+      editing,
+      incomingDiagnostic,
+      workspaceMatches,
       activeEngineId,
       activeThread,
       clearActiveDiagnostic,
@@ -733,12 +775,12 @@ export function AiStudioWorkspace() {
 
   // Approval card keyboard shortcuts (Y: allow once, A: allow session, N: reject)
   useEffect(() => {
-    if (!pendingApproval) return;
+    if (!pendingApproval || activeTab !== "ai" || launchpadOpen || !sending || !workspaceMatches) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select" || target?.isContentEditable) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "y") {
         e.preventDefault();
@@ -753,7 +795,7 @@ export function AiStudioWorkspace() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleResolveApproval, pendingApproval, rejectDraft]);
+  }, [activeTab, launchpadOpen, sending, workspaceMatches, handleResolveApproval, pendingApproval, rejectDraft]);
 
   const handleAnswerQuestion = useCallback(async (answer: string) => {
     if (!pendingQuestion) return;
@@ -786,6 +828,29 @@ export function AiStudioWorkspace() {
     }
   };
 
+  const handleFork = useCallback((messageId: string) => {
+    const index = activeThread.messages.findIndex((m) => m.id === messageId);
+    if (index < 0) return;
+    const fresh = createEmptyThread(activeThread.workspacePath, activeThread);
+    // 不沿用外部会话、运行中审批和快照操作，分叉只复制该点之前的消息和模型偏好。
+    const fork: AiSessionThread = {
+      ...fresh,
+      title: `分叉 · ${activeThread.title}`,
+      forkedFrom: { threadId: activeThread.id, messageId },
+      systemPrompt: activeThread.systemPrompt,
+      temperature: activeThread.temperature,
+      maxTokens: activeThread.maxTokens,
+      autoCheckpoint: activeThread.autoCheckpoint,
+      acpModel: activeThread.acpModel,
+      acpEffort: activeThread.acpEffort,
+      acpMode: activeThread.acpMode,
+      messages: activeThread.messages.slice(0, index + 1).map((m) => ({ ...m, checkpointRef: undefined })),
+    };
+    setThreads((prev) => [fork, ...prev]);
+    setActiveThreadId(fork.id);
+    notify("success", "已创建独立会话", "原会话和工作区文件保持不变");
+  }, [activeThread, notify]);
+
   const handleRegenerate = useCallback((assistantMsgId: string) => {
     if (!activeThread || sending) return;
     const idx = activeThread.messages.findIndex((m) => m.id === assistantMsgId);
@@ -796,7 +861,7 @@ export function AiStudioWorkspace() {
     if (userIdx < 0) return;
     const targetUser = activeThread.messages[userIdx];
     const prior = activeThread.messages.slice(0, userIdx);
-    void sendPromptInternal(targetUser.content, prior, targetUser.attachments ?? []);
+    void sendPromptInternal(targetUser.content, prior, targetUser.attachments?.filter((chip) => chip.id !== targetUser.diagnosticId) ?? [], targetUser);
   }, [activeThread, sendPromptInternal, sending]);
 
   const handleEditMessage = useCallback((userMsgId: string) => {
@@ -804,13 +869,22 @@ export function AiStudioWorkspace() {
     const idx = activeThread.messages.findIndex((m) => m.id === userMsgId);
     if (idx < 0) return;
     const target = activeThread.messages[idx];
-    setPrompt(target.content);
-    setAttachments(target.attachments ?? []);
-    updateActiveThread((t) => ({
-      ...t,
-      messages: t.messages.slice(0, idx),
+    if (!workspaceMatches) return;
+    const diagnostic = target.diagnosticId ? sentContexts.current.get(target.diagnosticId) : undefined;
+    if (target.diagnosticId && !diagnostic) {
+      notify("warn", "原始上下文已过期", "请从源码重新选择内容后提问。");
+      return;
+    }
+    setDrafts((prev) => ({
+      ...prev,
+      [activeThread.id]: {
+        text: target.content,
+        attachments: target.attachments?.filter((chip) => chip.id !== target.diagnosticId),
+        diagnostic,
+        editing: { id: target.id, original: prev[activeThread.id]?.editing?.original ?? prev[activeThread.id] ?? emptyDraft },
+      },
     }));
-  }, [activeThread, sending, updateActiveThread]);
+  }, [activeThread, sending, workspaceMatches, notify]);
 
   const handleDeleteMessage = useCallback((msgId: string) => {
     updateActiveThread((t) => ({
@@ -836,13 +910,15 @@ export function AiStudioWorkspace() {
   const handleSendQuickPrompt = useCallback(
     (text: string) => {
       if (!activeThread) return;
-      if (text.endsWith("：") || text.endsWith("\n")) {
+      if (prompt || attachments.length) {
+        setPrompt([prompt, text].filter(Boolean).join("\n"));
+      } else if (text.endsWith("：") || text.endsWith("\n")) {
         setPrompt(text);
       } else {
         void sendPromptInternal(text, activeThread.messages, attachments);
       }
     },
-    [activeThread, attachments, sendPromptInternal]
+    [activeThread, attachments, sendPromptInternal, setPrompt, prompt]
   );
 
   const handleDeleteThread = useCallback(
@@ -856,18 +932,14 @@ export function AiStudioWorkspace() {
       }
       void riffwaveApi.closeAcpSession(id).catch(() => false);
 
+      const next = threads.find((t) => t.id !== id && t.workspacePath === workspace);
+      const fresh = !next && id === activeThreadId ? createEmptyThread(workspace) : undefined;
       setThreads((prev) => {
         const remaining = prev.filter((t) => t.id !== id);
-        if (remaining.length === 0) {
-          const fresh = createEmptyThread(workspacePath || null);
-          setActiveThreadId(fresh.id);
-          return [fresh];
-        }
-        if (id === activeThreadId) {
-          setActiveThreadId(remaining[0].id);
-        }
-        return remaining;
+        return fresh ? [fresh, ...remaining] : remaining;
       });
+      if (id === activeThreadId) setActiveThreadId((next ?? fresh)!.id);
+      if (incomingDiagnostic && drafts[id]?.diagnostic?.id === incomingDiagnostic.id) clearActiveDiagnostic();
 
       notify("info", `已删除会话「${target.title}」`, undefined, {
         durationMs: 5200,
@@ -885,7 +957,7 @@ export function AiStudioWorkspace() {
         },
       });
     },
-    [activeThreadId, notify, threads, workspacePath]
+    [activeThreadId, notify, threads, workspace, incomingDiagnostic, drafts, clearActiveDiagnostic]
   );
 
   const handleEditLastUserMessage = useCallback(() => {
@@ -917,6 +989,7 @@ export function AiStudioWorkspace() {
     e.preventDefault();
     dragDepthRef.current = 0;
     setDragOverStage(false);
+    if (!workspaceMatches) return;
     const files = Array.from(e.dataTransfer.files).slice(0, 6);
     for (const file of files) {
       if (file.size > 200 * 1024) {
@@ -943,7 +1016,7 @@ export function AiStudioWorkspace() {
   if (!activeThread) return null;
 
   const isFreshEmpty =
-    activeThread.messages.length === 0 && !sending && !activeDiagnostic;
+    workspaceMatches && activeThread.messages.length === 0 && !sending && !activeDiagnostic && !editing;
   const projectName = hasWorkspace
     ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
     : null;
@@ -963,17 +1036,30 @@ export function AiStudioWorkspace() {
 
   const changedCount = gitStatus?.files.length ?? 0;
 
-  const composerElement = (centered: boolean) => (
+  const editIndex = editing ? activeThread.messages.findIndex((m) => m.id === editing.id) : -1;
+  const composerElement = (centered: boolean) => !workspaceMatches ? (
+    <div className="p-4 text-center text-footnote text-[var(--text-secondary)]">
+      当前会话属于其他工作区，已暂停输入。
+      <button className="rw-btn ml-2" onClick={handleCreateThread}>在当前工作区新建会话</button>
+    </div>
+  ) : (
     <CommandComposer
+      key={activeThreadId}
+      diagnostic={activeDiagnostic}
+      onClearDiagnostic={clearDiagnostic}
       centered={centered}
       prompt={prompt}
       onPromptChange={setPrompt}
       sending={sending}
-      onSend={() => void sendPromptInternal(prompt, activeThread.messages, attachments)}
+      onSend={() => {
+        if (editing && editIndex < 0) return notify("warn", "原消息已不存在，请取消编辑");
+        void sendPromptInternal(prompt, editing ? activeThread.messages.slice(0, editIndex) : activeThread.messages, attachments);
+      }}
       onStop={() => void handleStop()}
       onClearThread={() => {
         void riffwaveApi.closeAcpSession(activeThread.id).catch(() => false);
-        saveDraft(activeThread.id, "");
+        setDrafts((prev) => ({ ...prev, [activeThread.id]: emptyDraft }));
+        if (incomingDiagnostic && incomingDiagnostic.id === activeDiagnostic?.id) clearActiveDiagnostic();
         updateActiveThread((t) => ({
           ...t,
           messages: [],
@@ -1065,7 +1151,7 @@ export function AiStudioWorkspace() {
       maxTokens={activeThread.maxTokens}
       onUpdateParams={(next) => updateActiveThread((t) => ({ ...t, ...next }))}
       attachments={attachments}
-      onAddAttachment={(chip) => setAttachments((prev) => [...prev, chip])}
+      onAddAttachment={(chip) => setAttachments((prev) => prev.some((c) => c.id === chip.id) ? prev : [...prev, chip])}
       onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((c) => c.id !== id))}
     />
   );
@@ -1080,7 +1166,6 @@ export function AiStudioWorkspace() {
           runningThreadId={sendingThreadId}
           onSelectThread={(id) => {
             setActiveThreadId(id);
-            setPrompt(loadDrafts()[id] ?? "");
             if (sendingThreadRef.current === null) resetLiveRunState();
           }}
           onCreateThread={handleCreateThread}
@@ -1277,8 +1362,9 @@ export function AiStudioWorkspace() {
               activeToolCalls={activeToolCalls}
               completedLiveCalls={completedLiveCalls}
               liveCheckpointRef={liveCheckpointRef}
-              activeDiagnostic={activeDiagnostic}
-              onClearDiagnostic={clearActiveDiagnostic}
+              key={`feed:${activeThreadId}`}
+              workspaceMatches={workspaceMatches}
+              onFork={handleFork}
               onRegenerate={handleRegenerate}
               onEditMessage={handleEditMessage}
               onDeleteMessage={handleDeleteMessage}
@@ -1286,7 +1372,7 @@ export function AiStudioWorkspace() {
             />
 
             {/* Pinned Approval & Question Slot (never scrolls out of sight!) */}
-            {(pendingApproval || pendingQuestion) && (
+            {sending && workspaceMatches && (pendingApproval || pendingQuestion) && (
               <div className="shrink-0 px-4 sm:px-8 pb-2">
                 <div className="max-w-[760px] mx-auto space-y-2">
                   {pendingApproval && (
@@ -1466,6 +1552,14 @@ export function AiStudioWorkspace() {
               </div>
             )}
 
+            {editing && workspaceMatches && (
+              <div className="shrink-0 px-4 pb-1 flex items-center justify-center gap-3 text-footnote text-[var(--text-secondary)]">
+                <span>正在编辑历史提问，发送后将替换这条消息及后续对话。</span>
+                <button className="rw-btn" onClick={() => setDrafts((prev) => ({
+                  ...prev, [activeThreadId]: editing.original,
+                }))}>取消编辑</button>
+              </div>
+            )}
             {composerElement(false)}
           </>
         )}

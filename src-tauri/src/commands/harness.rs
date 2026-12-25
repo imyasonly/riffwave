@@ -2117,6 +2117,15 @@ pub async fn harness_send_prompt(
                 build_provider_env(&cfg, provider_id.as_deref())
             };
 
+            // ACP 只接收单条文本，需将选区和变更块随本轮问题一起传入。
+            let prompt = match diag_ctx.as_ref() {
+                Some(context) => {
+                    let entry = context.clone().into_entry_localized(PromptLocale::ZhCn);
+                    let excerpt = entry.to_agent_prompt_localized(PromptLocale::ZhCn);
+                    format!("{excerpt}\n\n{prompt}")
+                }
+                None => prompt,
+            };
             let res = state
                 .acp
                 .send_turn(

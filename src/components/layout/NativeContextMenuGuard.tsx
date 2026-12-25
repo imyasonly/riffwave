@@ -48,7 +48,7 @@ export function NativeContextMenuGuard() {
         setCopyMenu(null);
         return;
       }
-      if (e.target instanceof Element && e.target.closest(".monaco-editor, .xterm")) {
+      if (e.target instanceof Element && e.target.closest(".xterm")) {
         setCopyMenu(null);
         return;
       }

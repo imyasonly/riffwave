@@ -1,5 +1,7 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use core_code::{
     build_file_tree, compute_text_diff_with_options, create_dir, create_file, delete_path,
@@ -15,12 +17,14 @@ use tauri::State;
 
 pub struct CodeEngineState {
     pub line_cache: Arc<LineIndexCache>,
+    symbol_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl Default for CodeEngineState {
     fn default() -> Self {
         Self {
             line_cache: Arc::new(LineIndexCache::new(64)),
+            symbol_jobs: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -243,76 +247,88 @@ pub struct UiWordDiffResult {
 }
 
 #[tauri::command]
-pub fn code_build_file_tree(
+pub async fn code_build_file_tree(
     workspace_path: String,
     include_ignored: bool,
     max_depth: Option<usize>,
 ) -> Result<Vec<UiFileTreeNode>, String> {
-    let options = TreeOptions {
-        max_depth: max_depth.or(Some(20)),
-        include_ignored,
-        include_hidden: true,
-        include_git_dir: false,
-        max_entries: Some(50_000),
-    };
-    let result = build_file_tree(Path::new(&workspace_path), &options).map_err(|e| e.to_string())?;
-    Ok(result.nodes.into_iter().map(UiFileTreeNode::from).collect())
+    tokio::task::spawn_blocking(move || {
+        let options = TreeOptions {
+            max_depth: max_depth.or(Some(20)),
+            include_ignored,
+            include_hidden: true,
+            include_git_dir: false,
+            lazy_ignored_dirs: include_ignored,
+            max_entries: Some(50_000),
+        };
+        let result =
+            build_file_tree(Path::new(&workspace_path), &options).map_err(|e| e.to_string())?;
+        Ok(result.nodes.into_iter().map(UiFileTreeNode::from).collect())
+    })
+    .await
+    .map_err(|e| format!("构建文件树任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn code_list_dir(
+pub async fn code_list_dir(
     workspace_path: String,
     relative_dir: String,
     include_ignored: bool,
 ) -> Result<Vec<UiFileTreeNode>, String> {
-    let options = TreeOptions {
-        include_ignored,
-        include_hidden: true,
-        include_git_dir: false,
-        ..TreeOptions::default()
-    };
-    let entries = list_directory(
-        Path::new(&workspace_path),
-        Some(Path::new(&relative_dir)),
-        &options,
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(entries
-        .into_iter()
-        .map(|e| UiFileTreeNode {
-            name: e.name,
-            path: e.path,
-            is_dir: e.is_dir,
-            size: e.size_bytes,
-            language: e.language,
-            ignored: e.is_ignored,
-            has_children: e.is_dir,
-            children: if e.is_dir { Some(Vec::new()) } else { None },
-        })
-        .collect())
+    tokio::task::spawn_blocking(move || {
+        let options = TreeOptions {
+            include_ignored,
+            include_hidden: true,
+            include_git_dir: false,
+            ..TreeOptions::default()
+        };
+        let entries = list_directory(
+            Path::new(&workspace_path),
+            Some(Path::new(&relative_dir)),
+            &options,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(entries
+            .into_iter()
+            .map(|e| UiFileTreeNode {
+                name: e.name,
+                path: e.path,
+                is_dir: e.is_dir,
+                size: e.size_bytes,
+                language: e.language,
+                ignored: e.is_ignored,
+                has_children: e.is_dir,
+                children: if e.is_dir { Some(Vec::new()) } else { None },
+            })
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("读取目录任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn code_list_files(
+pub async fn code_list_files(
     workspace_path: String,
     max_files: Option<usize>,
     include_ignored: Option<bool>,
 ) -> Result<Vec<UiFlatFileEntry>, String> {
-    let entries = list_workspace_files(
-        Path::new(&workspace_path),
-        max_files,
-        include_ignored.unwrap_or(false),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(entries
-        .into_iter()
-        .map(|e| UiFlatFileEntry {
-            path: e.path,
-            name: e.name,
-            size: e.size,
-            language: e.language,
-        })
-        .collect())
+    tauri::async_runtime::spawn_blocking(move || {
+        let entries = list_workspace_files(
+            Path::new(&workspace_path),
+            max_files,
+            include_ignored.unwrap_or(false),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(entries
+            .into_iter()
+            .map(|e| UiFlatFileEntry {
+                path: e.path,
+                name: e.name,
+                size: e.size,
+                language: e.language,
+            })
+            .collect())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -577,32 +593,66 @@ pub fn code_file_symbols(content: String, language: String) -> Vec<UiSymbolItem>
         .collect()
 }
 
+/// 只取消对应窗口发起的搜索，避免其他工作区的同名任务受到影响。
 #[tauri::command]
-pub fn code_find_definitions(
+pub fn code_cancel_symbols(window: tauri::Window, state: State<'_, CodeEngineState>, request_id: String) {
+    let key = format!("{}:{request_id}", window.label());
+    if let Ok(jobs) = state.symbol_jobs.lock() {
+        if let Some(flag) = jobs.get(&key) {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn code_workspace_symbols(
+    window: tauri::Window,
+    state: State<'_, CodeEngineState>,
+    workspace_path: String,
+    query: String,
+    request_id: String,
+) -> Result<Vec<(String, core_code::SymbolItem)>, String> {
+    let key = format!("{}:{request_id}", window.label());
+    let flag = Arc::new(AtomicBool::new(false));
+    state.symbol_jobs.lock().map_err(|e| e.to_string())?.insert(key.clone(), flag.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        core_code::symbols::workspace_symbols(Path::new(&workspace_path), &query, || flag.load(Ordering::Relaxed))
+            .map_err(|e| e.to_string())
+    }).await;
+    state.symbol_jobs.lock().map_err(|e| e.to_string())?.remove(&key);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn code_find_definitions(
     workspace_path: String,
     symbol: String,
     current_file: Option<String>,
     qualifier: Option<String>,
 ) -> Result<Vec<UiSymbolLocation>, String> {
-    let locations = find_symbol_definitions_with_context(
-        Path::new(&workspace_path),
-        &symbol,
-        current_file.as_deref().map(Path::new),
-        qualifier.as_deref(),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(map_symbol_locations(locations))
+    tauri::async_runtime::spawn_blocking(move || {
+        let locations = find_symbol_definitions_with_context(
+            Path::new(&workspace_path),
+            &symbol,
+            current_file.as_deref().map(Path::new),
+            qualifier.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(map_symbol_locations(locations))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn code_find_usages(
+pub async fn code_find_usages(
     workspace_path: String,
     symbol: String,
     max_results: Option<usize>,
 ) -> Result<Vec<UiSymbolLocation>, String> {
-    let locations = find_symbol_usages(Path::new(&workspace_path), &symbol, max_results)
-        .map_err(|e| e.to_string())?;
-    Ok(map_symbol_locations(locations))
+    tauri::async_runtime::spawn_blocking(move || {
+        let locations = find_symbol_usages(Path::new(&workspace_path), &symbol, max_results)
+            .map_err(|e| e.to_string())?;
+        Ok(map_symbol_locations(locations))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { GitFileList } from "./GitFileList";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -12,12 +13,14 @@ import type {
   ConflictFileDto,
   FileStatusEntry,
 } from "@/types/riffwave";
-import {
-  applyHunkChoicesToText,
-  countConflictMarkers,
-  splitFilePath,
-  type ConflictChoice,
-} from "./types";
+import { splitFilePath } from "./types";
+import { parseDraft, resolveDraft } from "./conflictDraft";
+
+interface Draft {
+  original: string;
+  text: string;
+  undo?: string;
+}
 
 interface ConflictSolverViewProps {
   conflictedFiles: FileStatusEntry[];
@@ -40,58 +43,28 @@ export function ConflictSolverView({
   onMarkResolved,
   onBackToChanges,
 }: ConflictSolverViewProps) {
-  const [mergedDraft, setMergedDraft] = useState("");
-  const [hunkChoices, setHunkChoices] = useState<Record<number, ConflictChoice>>({});
+  const [drafts, setDrafts] = useState<Map<string, Draft>>(new Map());
+  const editor = useRef<HTMLTextAreaElement>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [resolving, setResolving] = useState(false);
-  const [confirmWithMarkers, setConfirmWithMarkers] = useState(false);
-
-  // Sync draft whenever a new conflict file is loaded
-  useEffect(() => {
-    setMergedDraft(conflictFile?.mergedText ?? "");
-    setHunkChoices({});
-    setConfirmWithMarkers(false);
-  }, [conflictFile]);
-
-  const remainingMarkers = useMemo(() => countConflictMarkers(mergedDraft), [mergedDraft]);
-
-  const handleHunkChoice = (hunkIndex: number, choice: ConflictChoice) => {
-    if (!conflictFile) return;
-    const nextChoices = { ...hunkChoices, [hunkIndex]: choice };
-    setHunkChoices(nextChoices);
-    const rebuilt = applyHunkChoicesToText(
-      conflictFile.mergedText,
-      conflictFile.hunks,
-      nextChoices
-    );
-    setMergedDraft(rebuilt);
-    setConfirmWithMarkers(false);
+  const original = conflictFile?.mergedText ?? "";
+  const diskText = useMemo(() => original.replace(/\r\n/g, "\n"), [original]);
+  const draft = drafts.get(selectedConflictPath);
+  const mergedDraft = draft?.text ?? diskText;
+  const stale = !!draft && draft.original !== original;
+  const { blocks, broken } = useMemo(() => parseDraft(mergedDraft), [mergedDraft]);
+  const remainingMarkers = blocks.length + Number(broken);
+  const blocked = !conflictFile || resolving || loading || stale;
+  const update = (text: string, undo?: string) => {
+    setDrafts((prev) => new Map(prev).set(selectedConflictPath, { original, text, undo }));
   };
-
-  const handleApplyAll = (choice: ConflictChoice) => {
-    if (!conflictFile) return;
-    if (conflictFile.hunks.length > 0 && countConflictMarkers(conflictFile.mergedText) > 0) {
-      const next: Record<number, ConflictChoice> = {};
-      for (const h of conflictFile.hunks) {
-        next[h.index] = choice;
-      }
-      setHunkChoices(next);
-      setMergedDraft(applyHunkChoicesToText(conflictFile.mergedText, conflictFile.hunks, next));
-    } else if (choice === "ours") {
-      setMergedDraft(conflictFile.oursText);
-    } else if (choice === "theirs") {
-      setMergedDraft(conflictFile.theirsText);
-    } else {
-      setMergedDraft(`${conflictFile.oursText}\n${conflictFile.theirsText}`);
-    }
-    setConfirmWithMarkers(false);
-  };
-
-  const handleResetDraft = () => {
-    if (!conflictFile) return;
-    setHunkChoices({});
-    setMergedDraft(conflictFile.mergedText);
-    setConfirmWithMarkers(false);
+  const locate = (start: number, end: number) => {
+    const el = editor.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(start, end);
+    const row = mergedDraft.slice(0, start).split("\n").length;
+    el.scrollTop = Math.max(0, row - 3) * parseFloat(getComputedStyle(el).lineHeight);
   };
 
   const handleAiClick = async () => {
@@ -104,16 +77,18 @@ export function ConflictSolverView({
     }
   };
 
-  const handleResolveClick = async (force = false) => {
-    if (!conflictFile || resolving) return;
-    if (remainingMarkers > 0 && !force) {
-      setConfirmWithMarkers(true);
-      return;
-    }
+  const handleResolveClick = async () => {
+    if (!conflictFile || blocked || remainingMarkers) return;
     setResolving(true);
-    setConfirmWithMarkers(false);
     try {
-      await onMarkResolved(conflictFile.path, mergedDraft);
+      const content = original.includes("\r\n") ? mergedDraft.replace(/\n/g, "\r\n") : mergedDraft;
+      if (await onMarkResolved(conflictFile.path, content)) {
+        setDrafts((prev) => {
+          const next = new Map(prev);
+          next.delete(conflictFile.path);
+          return next;
+        });
+      }
     } finally {
       setResolving(false);
     }
@@ -190,70 +165,74 @@ export function ConflictSolverView({
     >
       {/* Top Conflict File Selector Strip + Primary Actions */}
       <div
-        className="px-3.5 py-2.5 border-b flex flex-col gap-2 shrink-0"
+        className="px-3 py-1.5 border-b flex flex-col gap-1 shrink-0 max-h-[55%] overflow-y-auto rw-scroll"
         style={{
           backgroundColor: "var(--bg-panel)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        {/* Row 1: Conflicted file selector pills */}
+        {/* 限制文件区高度，保留三方合并编辑空间。 */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          <div className="min-w-0 flex-1 max-h-40 overflow-y-auto rw-scroll space-y-0.5">
             <span className="inline-flex items-center gap-1.5 text-footnote font-semibold text-[var(--status-err)] mr-1 shrink-0">
               <GitMerge className="w-3.5 h-3.5" />
               冲突文件 ({conflictedFiles.length})
             </span>
-            {conflictedFiles.map((f) => {
-              const active = f.path === selectedConflictPath;
-              const { name } = splitFilePath(f.path);
-              return (
-                <button
-                  key={f.path}
-                  type="button"
-                  onClick={() => onSelectConflictPath(f.path)}
-                  className="px-2.5 py-1 rounded-[var(--radius-sm)] border font-mono-code text-footnote transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-                  style={{
-                    backgroundColor: active ? "var(--bg-selected)" : "var(--bg-inset)",
-                    borderColor: active ? "var(--border-strong)" : "var(--border-subtle)",
-                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                    fontWeight: active ? 600 : 400,
-                  }}
-                  title={f.path}
-                >
-                  {name}
-                </button>
-              );
-            })}
+            <GitFileList files={conflictedFiles} activePath={selectedConflictPath}>
+              {(f, tree) => {
+                const active = f.path === selectedConflictPath;
+                const { name } = splitFilePath(f.path);
+                return (
+                  <button
+                    key={f.path}
+                    type="button"
+                    onClick={() => onSelectConflictPath(f.path)}
+                    className="max-w-full truncate px-2.5 py-1 rounded-[var(--radius-sm)] border font-mono-code text-footnote transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: active ? "var(--bg-selected)" : "var(--bg-inset)",
+                      borderColor: active ? "var(--border-strong)" : "var(--border-subtle)",
+                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                      fontWeight: active ? 600 : 400,
+                    }}
+                    aria-label={f.path}
+                  >
+                    {tree ? name : f.path}
+                  </button>
+                );
+              }}
+            </GitFileList>
           </div>
 
           {/* Primary Action Buttons */}
           <div className="flex items-center gap-1.5 flex-wrap shrink-0">
             <button
               type="button"
-              disabled={!conflictFile}
-              onClick={() => handleApplyAll("ours")}
+              disabled={blocked || broken || !blocks.length}
+              onClick={() => update(resolveDraft(mergedDraft, "ours"), mergedDraft)}
               className="rw-btn py-1 px-2 text-footnote"
             >
               全部采用 Ours
             </button>
             <button
               type="button"
-              disabled={!conflictFile}
-              onClick={() => handleApplyAll("theirs")}
+              disabled={blocked || broken || !blocks.length}
+              onClick={() => update(resolveDraft(mergedDraft, "theirs"), mergedDraft)}
               className="rw-btn py-1 px-2 text-footnote"
             >
               全部采用 Theirs
             </button>
             <button
               type="button"
-              disabled={!conflictFile}
-              onClick={handleResetDraft}
+              disabled={!conflictFile || resolving || !draft}
+              onClick={() => update(diskText, mergedDraft)}
               className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
               title="重置融合区为磁盘当前冲突内容"
             >
               <RotateCcw className="w-3 h-3" />
-              重置
+              {stale ? "载入磁盘版本" : "重置"}
             </button>
+            <button className="rw-btn py-1 px-2 text-footnote" disabled={blocked || draft?.undo == null}
+              onClick={() => draft?.undo != null && update(draft.undo)}>撤销选择</button>
 
             <button
               type="button"
@@ -265,100 +244,35 @@ export function ConflictSolverView({
               <span>{aiBusy ? "整理上下文..." : "交给 AI 解释并融合冲突"}</span>
             </button>
 
-            {confirmWithMarkers ? (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={resolving}
-                  onClick={() => void handleResolveClick(true)}
-                  className="rw-btn rw-btn-danger py-1 px-2 text-footnote"
-                >
-                  仍有 {remainingMarkers} 处标记，确认暂存
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmWithMarkers(false)}
-                  className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
-                >
-                  取消
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={!conflictFile || resolving}
-                onClick={() => void handleResolveClick(false)}
-                className="rw-btn rw-btn-teal py-1 px-2.5 text-footnote"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>{resolving ? "保存中..." : "标记已解决并暂存"}</span>
-              </button>
-            )}
+            <button disabled={blocked || !!remainingMarkers}
+              onClick={() => void handleResolveClick()} className="rw-btn rw-btn-teal py-1 px-2.5 text-footnote">
+              <Check className="w-3.5 h-3.5" />
+              {resolving ? "保存中…" : "标记已解决并暂存"}
+            </button>
           </div>
         </div>
-
-        {/* Row 2: Per-Hunk Quick One-Click Resolver Strip */}
-        {conflictFile && conflictFile.hunks.length > 0 && (
-          <div
-            className="pt-2 border-t flex items-center gap-2 rw-scroll-x"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <span className="text-caption font-medium text-[var(--text-muted)] shrink-0">
-              逐块快速决策 ({conflictFile.hunks.length})：
-            </span>
-            {conflictFile.hunks.map((hunk, i) => {
-              const picked = hunkChoices[hunk.index];
-              return (
-                <div
-                  key={hunk.index}
-                  className="flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] border shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-inset)",
-                    borderColor: picked ? "var(--status-ok)" : "var(--border-subtle)",
-                  }}
-                >
-                  <span className="font-mono-code text-caption font-semibold text-[var(--text-secondary)] mr-0.5 tabular-nums">
-                    #{i + 1}
-                  </span>
-                  {(
-                    [
-                      { id: "ours", label: "采用 Ours" },
-                      { id: "theirs", label: "采用 Theirs" },
-                      { id: "both", label: "保留双方" },
-                    ] as const
-                  ).map((opt) => {
-                    const isPicked = picked === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => handleHunkChoice(hunk.index, opt.id)}
-                        className="px-1.5 py-0.5 rounded-[var(--radius-xs)] text-caption font-medium transition-colors cursor-pointer"
-                        style={
-                          isPicked
-                            ? {
-                                backgroundColor: "var(--accent-primary)",
-                                color: "var(--accent-fg)",
-                              }
-                            : {
-                                backgroundColor: "var(--bg-elevated)",
-                                color: "var(--text-secondary)",
-                              }
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
+        {stale || broken ? (
+          <div role="alert" className="text-footnote text-[var(--status-warn)]">
+            {stale ? "磁盘版本已变化，已保留草稿。请复制需要的内容，再载入磁盘版本。" : "冲突标记不完整，请在下方手动修正后暂存。"}
+          </div>
+        ) : !!blocks.length && (
+          <div className="flex gap-2 overflow-x-auto shrink-0 rw-scroll-x text-caption">
+            {blocks.map(({ start, end, base }, i) => (
+              <div key={start} className="flex items-center gap-1 shrink-0 rounded border border-[var(--border-subtle)] p-1">
+                <button className="rw-btn px-2 py-0" onClick={() => locate(start, end)}>定位 #{i + 1}</button>
+                {([["ours", "采用 Ours"], ["base", "采用 Base"], ["theirs", "采用 Theirs"], ["both", "保留双方"]] as const)
+                  .map(([choice, label]) => choice === "base" && base == null ? null : (
+                    <button key={choice} className="rw-btn px-2 py-0" disabled={blocked}
+                      onClick={() => update(resolveDraft(mergedDraft, choice, i), mergedDraft)}>{label}</button>
+                  ))}
+              </div>
+            ))}
           </div>
         )}
       </div>
 
       {/* Main Split Body: Top 3-Pane Comparison + Bottom Editable Merged Result */}
-      <div className="flex-1 min-h-0 flex flex-col gap-2.5 p-3 overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col gap-2.5 p-3 overflow-y-auto rw-scroll">
         {loading ? (
           <div className="flex-1 flex items-center justify-center text-body-sm text-[var(--text-muted)]">
             正在读取三方冲突快照...
@@ -451,11 +365,11 @@ export function ConflictSolverView({
               </div>
 
               <textarea
+                ref={editor}
+                wrap="off"
+                readOnly={blocked}
                 value={mergedDraft}
-                onChange={(e) => {
-                  setMergedDraft(e.target.value);
-                  setConfirmWithMarkers(false);
-                }}
+                onChange={(e) => update(e.target.value)}
                 spellCheck={false}
                 className="flex-1 min-h-0 w-full p-3 bg-transparent border-0 outline-none resize-none overflow-y-auto rw-scroll font-mono-code text-footnote leading-[1.6]"
                 style={{ color: "var(--code-text)" }}

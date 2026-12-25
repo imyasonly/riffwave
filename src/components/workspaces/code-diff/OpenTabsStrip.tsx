@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { FileTypeIcon } from "./fileIcons";
+import { editableTabPath } from "./review";
 import { type PaneTab } from "./types";
 
 export interface OpenTabsStripProps {
@@ -119,7 +120,12 @@ export function OpenTabsStrip({
     ...tabs.filter((t) => !t.pinned),
   ];
 
-  const isTabDirty = (tab: PaneTab) => tab.kind === "file" && dirtyPaths.has(tab.path);
+  useEffect(() => {
+    tabScrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    setConfirmCloseId(null);
+  }, [activeTabId]);
+
+  const isTabDirty = (tab: PaneTab) => dirtyPaths.has(editableTabPath(tab) ?? "");
 
   const requestClose = (tab: PaneTab) => {
     if (tab.pinned) return;
@@ -211,7 +217,7 @@ export function OpenTabsStrip({
             );
             const isPinned = Boolean(tab.pinned);
             const isConfirming = confirmCloseId === tab.id;
-            const isDiff = tab.kind === "diff" || tab.kind === "git_diff";
+            const isDiff = tab.kind !== "file";
             const diffBadgeLabel =
               tab.kind === "git_diff"
                 ? tab.gitDiff?.mode === "commit"
@@ -219,7 +225,7 @@ export function OpenTabsStrip({
                   : tab.gitDiff?.staged
                     ? "待提交"
                     : "改动"
-                : "差异";
+                : tab.kind === "review" ? "审阅" : "差异";
 
             // Disambiguate tabs sharing the exact same filename (e.g., `.env.example` in root vs `apps/server`)
             let parentHint = "";
@@ -294,6 +300,8 @@ export function OpenTabsStrip({
               >
                 <button
                   type="button"
+                  onDoubleClick={() => { if (!tab.pinned) onTogglePinTab(tab.id); }}
+                  title="双击固定此标签"
                   onClick={() => {
                     setConfirmCloseId(null);
                     onFocusPane?.();
@@ -372,7 +380,7 @@ export function OpenTabsStrip({
                         backgroundColor: "var(--status-err-soft)",
                         color: "var(--status-err)",
                       }}
-                      title="放弃未保存改动并关闭标签"
+                      title="关闭标签，草稿保留在当前工作区内存中"
                     >
                       弃改关闭
                     </button>

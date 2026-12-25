@@ -9,6 +9,7 @@ import {
   Keyboard,
   Minus,
   Palette,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -27,10 +28,17 @@ import {
   type SettingsTabId,
 } from "@/context/WorkbenchContext";
 import {
+  applyAppIcon,
   APP_ICON_PRESETS,
   DEFAULT_APP_ICON,
   getAppIconPreset,
 } from "@/lib/app-icons";
+import {
+  getAppIconCopy,
+  getThemePresetCopy,
+  useI18n,
+  type AppLanguage,
+} from "@/lib/i18n";
 import {
   CJK_FONT_PRESETS,
   CODE_FONT_PRESETS,
@@ -54,8 +62,10 @@ import {
 
 interface NavCategory {
   id: SettingsTabId;
-  label: string;
-  desc: string;
+  labelZh: string;
+  labelEn: string;
+  descZh: string;
+  descEn: string;
   icon: typeof Palette;
   keywords: string[];
 }
@@ -63,15 +73,19 @@ interface NavCategory {
 const CATEGORIES: NavCategory[] = [
   {
     id: "appearance",
-    label: "外观与主题",
-    desc: "配色主题、图标与界面视觉",
+    labelZh: "外观与主题",
+    labelEn: "Appearance",
+    descZh: "语言、启动动画、配色与图标",
+    descEn: "Language, splash, themes & icons",
     icon: Palette,
-    keywords: ["主题", "外观", "图标", "logo", "icon", "黄色", "蜜金黄", "深色", "浅色", "暖纸", "石墨", "瓷白", "终端", "theme", "color"],
+    keywords: ["主题", "外观", "图标", "logo", "icon", "语言", "中文", "英文", "language", "english", "chinese", "启动", "动画", "splash", "animation", "黄色", "蜜金黄", "深色", "浅色", "暖纸", "石墨", "瓷白", "终端", "theme", "color"],
   },
   {
     id: "editor",
-    label: "通用与编辑器",
-    desc: "窗口、右键打开方式与格式化",
+    labelZh: "通用与编辑器",
+    labelEn: "Editor & General",
+    descZh: "窗口、右键打开方式与格式化",
+    descEn: "Windows, Open With & formatting",
     icon: SlidersHorizontal,
     keywords: [
       "字号", "字体", "换行", "diff", "状态栏", "上下文", "格式化", "缩进", "formatter", "java",
@@ -81,36 +95,46 @@ const CATEGORIES: NavCategory[] = [
   },
   {
     id: "keymap",
-    label: "快捷键",
-    desc: "键位方案与自定义绑定",
+    labelZh: "快捷键",
+    labelEn: "Keymap",
+    descZh: "键位方案与自定义绑定",
+    descEn: "Presets & custom bindings",
     icon: Keyboard,
     keywords: ["快捷键", "键位", "idea", "vscode", "keymap", "shortcut"],
   },
   {
     id: "models",
-    label: "模型与路由",
-    desc: "API 供应商、本地网关与 CLI",
+    labelZh: "模型与路由",
+    labelEn: "Models & Routing",
+    descZh: "API 供应商、本地网关与 CLI",
+    descEn: "Providers, local gateway & CLIs",
     icon: Cpu,
     keywords: ["模型", "网关", "路由", "api", "key", "cli", "claude", "codex", "deepseek", "gateway"],
   },
   {
     id: "extensions",
-    label: "插件与扩展",
-    desc: "MCP 服务器、Skills 与插件",
+    labelZh: "插件与扩展",
+    labelEn: "Extensions",
+    descZh: "MCP 服务器、Skills 与插件",
+    descEn: "MCP servers, skills & plugins",
     icon: Blocks,
     keywords: ["插件", "mcp", "skill", "扩展", "连接器", "plugin"],
   },
   {
     id: "git",
-    label: "Git 与仓库",
-    desc: "作者身份、拉取策略与远端",
+    labelZh: "Git 与仓库",
+    labelEn: "Git & Repository",
+    descZh: "作者身份、拉取策略与远端",
+    descEn: "Author, pull strategy & remotes",
     icon: GitBranch,
     keywords: ["git", "仓库", "user.name", "email", "rebase", "远端", "remote", "换行符"],
   },
   {
     id: "about",
-    label: "关于",
-    desc: "版本信息与常用快捷键",
+    labelZh: "关于",
+    labelEn: "About",
+    descZh: "版本信息与常用快捷键",
+    descEn: "Version info & quick shortcuts",
     icon: Info,
     keywords: ["关于", "版本", "about", "rust", "tauri"],
   },
@@ -170,6 +194,7 @@ export function SettingsCenterModal() {
     preferences,
     updatePreferences,
     resetPreferences,
+    replayStartupSplash,
     workspacePath,
     hasWorkspace,
     gitStatus,
@@ -189,6 +214,7 @@ export function SettingsCenterModal() {
   } = useWorkbench();
 
   const { presetId, setPresetId, overrides, conflicts, openKeymapModal } = useKeymap();
+  const { lang, tr } = useI18n();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>(settingsTab);
@@ -312,8 +338,10 @@ export function SettingsCenterModal() {
     if (!q) return CATEGORIES;
     return CATEGORIES.filter(
       (c) =>
-        c.label.toLowerCase().includes(q) ||
-        c.desc.toLowerCase().includes(q) ||
+        c.labelZh.toLowerCase().includes(q) ||
+        c.labelEn.toLowerCase().includes(q) ||
+        c.descZh.toLowerCase().includes(q) ||
+        c.descEn.toLowerCase().includes(q) ||
         c.keywords.some((k) => k.toLowerCase().includes(q))
     );
   }, [search]);
@@ -415,7 +443,7 @@ export function SettingsCenterModal() {
               <div className="flex items-center gap-2">
                 <Settings className="w-4 h-4 text-[var(--accent-primary)]" />
                 <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  设置中心
+                  {tr("设置中心", "Settings")}
                 </span>
               </div>
               <kbd
@@ -432,9 +460,9 @@ export function SettingsCenterModal() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索设置项..."
+                placeholder={tr("搜索设置项...", "Search settings...")}
                 className="rw-input w-full pl-7 pr-6 py-1 text-footnote"
-                aria-label="搜索设置项"
+                aria-label={tr("搜索设置项", "Search settings")}
               />
               {search && (
                 <button
@@ -489,10 +517,10 @@ export function SettingsCenterModal() {
                         className="text-footnote truncate leading-tight"
                         style={{ fontWeight: active ? 600 : 500 }}
                       >
-                        {cat.label}
+                        {tr(cat.labelZh, cat.labelEn)}
                       </div>
                       <div className="text-micro text-[var(--text-muted)] truncate mt-0.5">
-                        {cat.desc}
+                        {tr(cat.descZh, cat.descEn)}
                       </div>
                     </div>
                   </button>
@@ -513,10 +541,16 @@ export function SettingsCenterModal() {
           >
             <div>
               <h2 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                {CATEGORIES.find((c) => c.id === activeTab)?.label}
+                {(() => {
+                  const found = CATEGORIES.find((c) => c.id === activeTab);
+                  return found ? tr(found.labelZh, found.labelEn) : "";
+                })()}
               </h2>
               <p className="text-caption text-[var(--text-muted)] m-0">
-                {CATEGORIES.find((c) => c.id === activeTab)?.desc} · 所有修改即时生效
+                {(() => {
+                  const found = CATEGORIES.find((c) => c.id === activeTab);
+                  return `${found ? tr(found.descZh, found.descEn) : ""} · ${tr("所有修改即时生效", "Changes apply immediately")}`;
+                })()}
               </p>
             </div>
             <button
@@ -534,14 +568,85 @@ export function SettingsCenterModal() {
             {/* 1. APPEARANCE & THEME TILES */}
             {activeTab === "appearance" && (
               <>
+                {/* Language & Startup Splash Card */}
+                <div
+                  className="rounded-[var(--radius-md)] border divide-y"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="p-4 flex items-center justify-between gap-4 flex-wrap">
+                    <div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("界面语言", "Interface Language")}
+                      </div>
+                      <div className="text-caption text-[var(--text-muted)] mt-0.5">
+                        {tr(
+                          "切换界面与托盘菜单显示语言（默认简体中文，支持中英双语预览）",
+                          "Switch UI and system tray menu language (Chinese default, English preview)"
+                        )}
+                      </div>
+                    </div>
+                    <SegmentedControl<AppLanguage>
+                      ariaLabel={tr("界面语言", "Interface Language")}
+                      value={preferences.language}
+                      onChange={(nextLang) => {
+                        updatePreferences({ language: nextLang });
+                        notify(
+                          "success",
+                          nextLang === "en" ? "Language switched to English" : "界面语言已切换为简体中文"
+                        );
+                      }}
+                      options={[
+                        { id: "zh-CN", label: "简体中文" },
+                        { id: "en", label: "English" },
+                      ]}
+                    />
+                  </div>
+
+                  <div
+                    className="p-4 flex items-center justify-between gap-4 flex-wrap"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("启动动画", "Startup Animation")}
+                      </div>
+                      <div className="text-caption text-[var(--text-muted)] mt-0.5">
+                        {tr(
+                          "启动时播放拨片扫弦与主题色切换动画，并以您当前选择的图标收尾飞入左上角",
+                          "Play the pick-strum intro on launch, settling on your chosen icon and flying into the top-left corner"
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => replayStartupSplash()}
+                        className="rw-btn py-1 px-2.5 text-caption"
+                        title={tr("立即播放一遍启动动画", "Preview startup animation now")}
+                      >
+                        <Play className="w-3 h-3 text-[var(--accent-primary)]" />
+                        <span>{tr("立即预览", "Preview")}</span>
+                      </button>
+                      <Switch
+                        ariaLabel={tr("启用启动动画", "Enable startup animation")}
+                        checked={preferences.startupSplashEnabled}
+                        onChange={(startupSplashEnabled) =>
+                          updatePreferences({ startupSplashEnabled })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-2.5">
                   <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                    配色主题
+                    {tr("配色主题", "Color Theme")}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     {THEME_PRESETS.map((preset) => {
                       const active = themePreset === preset.id;
                       const pal = THEME_TILE_PALETTE[preset.id];
+                      const themeCopy = getThemePresetCopy(preset.id, lang);
                       return (
                         <button
                           key={preset.id}
@@ -621,10 +726,10 @@ export function SettingsCenterModal() {
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
-                                {preset.name}
+                                {themeCopy.name}
                               </div>
                               <div className="text-caption text-[var(--text-muted)] truncate">
-                                {preset.subtitle}
+                                {themeCopy.subtitle}
                               </div>
                             </div>
                             {active && (
@@ -645,15 +750,18 @@ export function SettingsCenterModal() {
                   </div>
                 </div>
 
-                {/* App Icon Picker (Winc-inspired) */}
+                {/* App Icon Picker (Syncs window, taskbar, tray & Windows shortcuts) */}
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                        应用图标
+                        {tr("应用图标", "App Icon")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        默认浅金奶黄，切换后同步更新窗口图标、任务栏、启动台与左上角 Logo
+                        {tr(
+                          "默认浅金奶黄，切换后同步更新窗口图标、任务栏、系统托盘、桌面快捷方式与左上角 Logo",
+                          "Blonde default. Syncs window, taskbar, system tray, desktop shortcuts, and header logo"
+                        )}
                       </div>
                     </div>
                     {preferences.appIcon !== DEFAULT_APP_ICON && (
@@ -661,19 +769,29 @@ export function SettingsCenterModal() {
                         type="button"
                         onClick={() => {
                           updatePreferences({ appIcon: DEFAULT_APP_ICON });
-                          notify("success", "已恢复默认图标", "应用图标已切回「浅金奶黄」");
+                          void applyAppIcon(DEFAULT_APP_ICON, { force: true }).then((res) => {
+                            const extra = res && res.shortcutsUpdated > 0
+                              ? tr(` · 已更新 ${res.shortcutsUpdated} 个快捷方式`, ` · ${res.shortcutsUpdated} shortcut(s) updated`)
+                              : "";
+                            notify(
+                              "success",
+                              tr("已恢复默认图标", "Reset to default icon"),
+                              tr("应用图标已切回「浅金奶黄」", "Switched back to Blonde") + extra
+                            );
+                          });
                         }}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] border text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
                         <RotateCcw className="w-3 h-3" />
-                        恢复默认
+                        {tr("恢复默认", "Reset")}
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-3 gap-2.5">
                     {APP_ICON_PRESETS.map((iconPreset) => {
                       const active = preferences.appIcon === iconPreset.id;
+                      const iconCopy = getAppIconCopy(iconPreset.id, lang);
                       return (
                         <button
                           key={iconPreset.id}
@@ -681,7 +799,29 @@ export function SettingsCenterModal() {
                           onClick={() => {
                             if (active) return;
                             updatePreferences({ appIcon: iconPreset.id });
-                            notify("success", "应用图标已更新", `已切换为「${iconPreset.name}」`);
+                            void applyAppIcon(iconPreset.id, { force: true }).then((res) => {
+                              const syncedParts: string[] = [];
+                              if (res) {
+                                if (res.windowsUpdated > 0) syncedParts.push(tr("窗口/任务栏", "window/taskbar"));
+                                if (res.trayUpdated) syncedParts.push(tr("系统托盘", "tray"));
+                                if (res.shortcutsUpdated > 0) {
+                                  syncedParts.push(
+                                    tr(`${res.shortcutsUpdated} 个快捷方式`, `${res.shortcutsUpdated} shortcut(s)`)
+                                  );
+                                }
+                              }
+                              const detail =
+                                syncedParts.length > 0
+                                  ? tr(
+                                      `已切换为「${iconCopy.name}」· 已同步：${syncedParts.join("、")}`,
+                                      `Switched to ${iconCopy.name} · Synced: ${syncedParts.join(", ")}`
+                                    )
+                                  : tr(
+                                      `已切换为「${iconCopy.name}」`,
+                                      `Switched to ${iconCopy.name}`
+                                    );
+                              notify("success", tr("应用图标已更新", "App icon updated"), detail);
+                            });
                           }}
                           className="text-left rounded-[var(--radius-md)] border p-2.5 transition-[border-color,background-color,filter] cursor-pointer flex items-center gap-2.5 hover:brightness-98"
                           style={{
@@ -691,14 +831,14 @@ export function SettingsCenterModal() {
                         >
                           <img
                             src={iconPreset.png}
-                            alt={iconPreset.name}
+                            alt={iconCopy.name}
                             className="w-10 h-10 shrink-0"
                             style={{ filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.10))" }}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
-                                {iconPreset.name}
+                                {iconCopy.name}
                               </span>
                               {iconPreset.isDefault && (
                                 <span
@@ -708,12 +848,12 @@ export function SettingsCenterModal() {
                                     color: "var(--text-secondary)",
                                   }}
                                 >
-                                  默认
+                                  {tr("默认", "Default")}
                                 </span>
                               )}
                             </div>
                             <div className="text-caption text-[var(--text-muted)] truncate mt-0.5">
-                              {iconPreset.desc}
+                              {iconCopy.desc}
                             </div>
                           </div>
                           {active && (
@@ -741,10 +881,13 @@ export function SettingsCenterModal() {
                   <div className="px-4 py-3 flex items-center justify-between gap-2">
                     <div>
                       <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                        字体与界面密度
+                        {tr("字体与界面密度", "Fonts & UI Density")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        独立配置界面字体、中文字体、等宽代码字体与排版参数
+                        {tr(
+                          "独立配置界面字体、中文字体、等宽代码字体与排版参数",
+                          "Configure UI font, CJK fallback, monospace code font, and typography"
+                        )}
                       </div>
                     </div>
                   </div>
@@ -752,19 +895,22 @@ export function SettingsCenterModal() {
                   {/* UI Density */}
                   <div className="p-4 flex items-center justify-between gap-4" style={{ borderColor: "var(--border-subtle)" }}>
                     <div>
-                      <div className="text-body-sm font-medium text-[var(--text-primary)]">界面密度</div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">{tr("界面密度", "UI Density")}</div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        等比缩放全站字号阶梯（紧凑 92% / 标准 100% / 宽松 108%）
+                        {tr(
+                          "等比缩放全站字号阶梯（紧凑 92% / 标准 100% / 宽松 108%）",
+                          "Scale UI type ramp proportionally (92% / 100% / 108%)"
+                        )}
                       </div>
                     </div>
                     <SegmentedControl<UiDensity>
-                      ariaLabel="界面密度"
+                      ariaLabel={tr("界面密度", "UI Density")}
                       value={preferences.uiDensity}
                       onChange={(uiDensity) => updatePreferences({ uiDensity })}
                       options={[
-                        { id: "compact", label: "紧凑" },
-                        { id: "standard", label: "标准" },
-                        { id: "comfortable", label: "宽松" },
+                        { id: "compact", label: tr("紧凑", "Compact") },
+                        { id: "standard", label: tr("标准", "Standard") },
+                        { id: "comfortable", label: tr("宽松", "Comfortable") },
                       ]}
                     />
                   </div>
@@ -773,8 +919,8 @@ export function SettingsCenterModal() {
                   <div className="p-4 space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-body-sm font-medium text-[var(--text-primary)]">界面字体 (UI)</div>
-                        <div className="text-caption text-[var(--text-muted)] mt-0.5">用于导航、菜单、按钮与英文 UI 标签</div>
+                        <div className="text-body-sm font-medium text-[var(--text-primary)]">{tr("界面字体 (UI)", "UI Font")}</div>
+                        <div className="text-caption text-[var(--text-muted)] mt-0.5">{tr("用于导航、菜单、按钮与英文 UI 标签", "Used for navigation, menus, buttons, and Latin UI labels")}</div>
                       </div>
                       <select
                         value={uiPresetKnown ? preferences.uiFont : "custom"}
@@ -809,8 +955,8 @@ export function SettingsCenterModal() {
                   <div className="p-4 space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-body-sm font-medium text-[var(--text-primary)]">中文字体 (CJK)</div>
-                        <div className="text-caption text-[var(--text-muted)] mt-0.5">紧随英文字体之后作为中文回退字体栈</div>
+                        <div className="text-body-sm font-medium text-[var(--text-primary)]">{tr("中文字体 (CJK)", "CJK Font")}</div>
+                        <div className="text-caption text-[var(--text-muted)] mt-0.5">{tr("紧随英文字体之后作为中文回退字体栈", "Fallback font stack after Latin UI font")}</div>
                       </div>
                       <select
                         value={cjkPresetKnown ? preferences.cjkFont : "custom"}
@@ -845,8 +991,8 @@ export function SettingsCenterModal() {
                   <div className="p-4 space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <div className="text-body-sm font-medium text-[var(--text-primary)]">代码字体 (Mono)</div>
-                        <div className="text-caption text-[var(--text-muted)] mt-0.5">用于代码编辑器、Diff、终端与代码块</div>
+                        <div className="text-body-sm font-medium text-[var(--text-primary)]">{tr("代码字体 (Mono)", "Code Font (Mono)")}</div>
+                        <div className="text-caption text-[var(--text-muted)] mt-0.5">{tr("用于代码编辑器、Diff、终端与代码块", "Used in editors, diff views, terminal, and code blocks")}</div>
                       </div>
                       <select
                         value={codePresetKnown ? preferences.codeFont : "custom"}
@@ -880,13 +1026,13 @@ export function SettingsCenterModal() {
                   {/* Code Size, Line Height, Weight, Ligatures */}
                   <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">代码字号</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">{tr("代码字号", "Code Font Size")}</span>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => updatePreferences({ codeFontSize: Math.max(10, preferences.codeFontSize - 1) })}
                           className="rw-btn p-1"
-                          aria-label="减小代码字号"
+                          aria-label={tr("减小代码字号", "Decrease code font size")}
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
@@ -897,7 +1043,7 @@ export function SettingsCenterModal() {
                           type="button"
                           onClick={() => updatePreferences({ codeFontSize: Math.min(24, preferences.codeFontSize + 1) })}
                           className="rw-btn p-1"
-                          aria-label="增大代码字号"
+                          aria-label={tr("增大代码字号", "Increase code font size")}
                         >
                           <Plus className="w-3.5 h-3.5" />
                         </button>
@@ -905,16 +1051,16 @@ export function SettingsCenterModal() {
                     </div>
 
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">代码连字</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">{tr("代码连字", "Font Ligatures")}</span>
                       <Switch
-                        ariaLabel="启用代码连字"
+                        ariaLabel={tr("启用代码连字", "Enable code ligatures")}
                         checked={preferences.codeLigatures}
                         onChange={(codeLigatures) => updatePreferences({ codeLigatures })}
                       />
                     </div>
 
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">行高</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">{tr("行高", "Line Height")}</span>
                       <div className="flex items-center gap-2">
                         <input
                           type="range"
@@ -924,7 +1070,7 @@ export function SettingsCenterModal() {
                           value={preferences.codeLineHeight}
                           onChange={(e) => updatePreferences({ codeLineHeight: Number(e.target.value) })}
                           className="w-24"
-                          aria-label="代码行高"
+                          aria-label={tr("代码行高", "Code line height")}
                         />
                         <span className="w-9 text-right font-mono-code text-footnote tabular-nums text-[var(--text-secondary)]">
                           {preferences.codeLineHeight.toFixed(2)}
@@ -933,15 +1079,15 @@ export function SettingsCenterModal() {
                     </div>
 
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">字重</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">{tr("字重", "Font Weight")}</span>
                       <SegmentedControl<`${CodeFontWeight}`>
-                        ariaLabel="代码字重"
+                        ariaLabel={tr("代码字重", "Code font weight")}
                         value={`${preferences.codeFontWeight}` as `${CodeFontWeight}`}
                         onChange={(v) => updatePreferences({ codeFontWeight: Number(v) as CodeFontWeight })}
                         options={[
-                          { id: "300", label: "细 300" },
-                          { id: "400", label: "常规" },
-                          { id: "500", label: "中 500" },
+                          { id: "300", label: tr("细 300", "300") },
+                          { id: "400", label: tr("常规", "400") },
+                          { id: "500", label: tr("中 500", "500") },
                         ]}
                       />
                     </div>
@@ -949,13 +1095,13 @@ export function SettingsCenterModal() {
 
                   {/* Live Preview Card */}
                   <div className="p-4 space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
-                    <div className="text-caption font-medium text-[var(--text-muted)]">实时预览</div>
+                    <div className="text-caption font-medium text-[var(--text-muted)]">{tr("实时预览", "Live Preview")}</div>
                     <div
                       className="rounded-[var(--radius-sm)] border p-3 space-y-2"
                       style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
                     >
                       <div className="text-body text-[var(--text-primary)]">
-                        界面预览：构建原生级 AI 开发工作台 · RiffWave Desktop 2026
+                        {tr("界面预览：构建原生级 AI 开发工作台 · RiffWave Desktop 2026", "UI Preview: Native AI Development Workbench · RiffWave Desktop 2026")}
                       </div>
                       <pre
                         className="m-0 rounded-[var(--radius-xs)] border p-2.5 overflow-x-auto selectable"
@@ -986,14 +1132,17 @@ export function greet(name: string) {
                 >
                   <div>
                     <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                      显示底部状态栏
+                      {tr("显示底部状态栏", "Show Status Bar")}
                     </div>
                     <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                      在窗口底部展示分支、模型就绪数与键位提示，关闭可获得更沉浸的画布空间
+                      {tr(
+                        "在窗口底部展示分支、模型就绪数与键位提示，关闭可获得更沉浸的画布空间",
+                        "Display branch, model status, and keymap hints at the bottom edge"
+                      )}
                     </div>
                   </div>
                   <Switch
-                    ariaLabel="显示底部状态栏"
+                    ariaLabel={tr("显示底部状态栏", "Show Status Bar")}
                     checked={preferences.showStatusBar}
                     onChange={(showStatusBar) => updatePreferences({ showStatusBar })}
                   />
@@ -1015,20 +1164,23 @@ export function greet(name: string) {
                   <div className="p-4 flex items-center justify-between gap-4 flex-wrap">
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        打开新项目时的窗口行为
+                        {tr("打开新项目时的窗口行为", "Open Project Window Behavior")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        当前窗口已打开项目时，切换或打开其他项目目录的默认方式（与弹窗「不再询问」同步）
+                        {tr(
+                          "当前窗口已打开项目时，切换或打开其他项目目录的默认方式（与弹窗「不再询问」同步）",
+                          "Default action when opening another project while one is already open"
+                        )}
                       </div>
                     </div>
                     <SegmentedControl<OpenProjectBehavior>
-                      ariaLabel="打开新项目时的窗口行为"
+                      ariaLabel={tr("打开新项目时的窗口行为", "Open Project Window Behavior")}
                       value={preferences.openProjectBehavior}
                       onChange={(openProjectBehavior) => updatePreferences({ openProjectBehavior })}
                       options={[
-                        { id: "ask", label: "每次询问" },
-                        { id: "new_window", label: "新窗口" },
-                        { id: "current_window", label: "此窗口" },
+                        { id: "ask", label: tr("每次询问", "Ask") },
+                        { id: "new_window", label: tr("新窗口", "New Window") },
+                        { id: "current_window", label: tr("此窗口", "Same Window") },
                       ]}
                     />
                   </div>
@@ -1417,19 +1569,22 @@ export function greet(name: string) {
                   >
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        Diff 默认展示模式
+                        {tr("Diff 默认展示模式", "Default Diff Layout")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        打开变更文件或历史提交对比时默认采用左右并排或单栏视图
+                        {tr(
+                          "打开变更文件或历史提交对比时默认采用左右并排或单栏视图",
+                          "Choose side-by-side or unified inline view when opening diffs"
+                        )}
                       </div>
                     </div>
                     <SegmentedControl<"split" | "unified">
-                      ariaLabel="Diff 默认展示模式"
+                      ariaLabel={tr("Diff 默认展示模式", "Default Diff Layout")}
                       value={preferences.defaultDiffMode}
                       onChange={(defaultDiffMode) => updatePreferences({ defaultDiffMode })}
                       options={[
-                        { id: "split", label: "左右并排" },
-                        { id: "unified", label: "单栏" },
+                        { id: "split", label: tr("左右并排", "Side by Side") },
+                        { id: "unified", label: tr("单栏", "Unified") },
                       ]}
                     />
                   </div>
@@ -1889,6 +2044,7 @@ export function greet(name: string) {
                 <img
                   src={getAppIconPreset(preferences.appIcon).png}
                   alt="RiffWave"
+                  onClick={() => replayStartupSplash({ cinematic: true })}
                   className="w-16 h-16 mx-auto"
                   style={{ filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.12))" }}
                 />

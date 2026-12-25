@@ -1,3 +1,4 @@
+import { GitFileList, GitTreeToggle } from "../git-pro/GitFileList";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -41,6 +42,7 @@ import type {
   GitTagInfo,
   GraphCommitNode,
 } from "@/types/riffwave";
+import type { ReviewSource } from "./review";
 import { GitProWorkspace } from "../GitProWorkspace";
 import {
   GRAPH_LANE_COLORS,
@@ -62,12 +64,13 @@ interface GitBottomDockProps {
   workspacePath: string;
   gitStatus: GitRepoStatus | null;
   checkpointsCount: number;
+  onReview: (source: ReviewSource) => void;
   activePanel: BottomDockPanel;
   onChangePanel: (panel: BottomDockPanel) => void;
   activeCommitFileKey?: string;
   onOpenCommitFileDiff: (commit: GraphCommitNode, filePath: string) => void;
   onOpenSourceFile: (filePath: string) => void;
-  onMaximizeGitView: (initialView: GitSubView) => void;
+  onMaximizeGitView: (initialView: GitSubView, rebaseBase?: string) => void;
   onAfterGitMutation: () => Promise<void>;
   onNotify: (tone: "info" | "success" | "warn" | "error", title: string, detail?: string) => void;
 }
@@ -95,6 +98,7 @@ export function GitBottomDock({
   workspacePath,
   gitStatus,
   checkpointsCount,
+  onReview,
   activePanel,
   onChangePanel,
   activeCommitFileKey,
@@ -112,6 +116,7 @@ export function GitBottomDock({
   // Menus anchored to bottom strip
   const [moreOpen, setMoreOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState<string | null>(null);
   const [branchSearch, setBranchSearch] = useState("");
   const [selectedBranchRow, setSelectedBranchRow] = useState<string | null>(null);
   const [selectedTagRow, setSelectedTagRow] = useState<string | null>(null);
@@ -133,6 +138,7 @@ export function GitBottomDock({
   const actionDialogRef = useRef<HTMLDialogElement>(null);
 
   // History Drawer state (compact commit log + selected commit files)
+  const historyRequest = useRef(0);
   const [branchFilter, setBranchFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [commits, setCommits] = useState<GraphCommitNode[]>([]);
@@ -147,6 +153,7 @@ export function GitBottomDock({
 
   // Reset on workspace change
   useEffect(() => {
+    setRangeStart(null);
     setBranchFilter(null);
     setSearchQuery("");
     setCommits([]);
@@ -224,6 +231,7 @@ export function GitBottomDock({
         setHasMore(false);
         return;
       }
+      const request = ++historyRequest.current;
       if (append) setLoadingMore(true);
       else setLoadingCommits(true);
       try {
@@ -235,6 +243,7 @@ export function GitBottomDock({
           branch: branchFilter || undefined,
           allRefs: !branchFilter,
         });
+        if (request !== historyRequest.current) return;
         setHasMore(page.hasMore);
         if (append) {
           setCommits((prev) => {
@@ -256,11 +265,14 @@ export function GitBottomDock({
           });
         }
       } catch (err) {
-        if (!append) setCommits([]);
+        if (request !== historyRequest.current) return;
+        if (!append) { setCommits([]); setSelectedCommit(null); }
         onNotify("warn", "加载提交历史失败", err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingCommits(false);
-        setLoadingMore(false);
+        if (request === historyRequest.current) {
+          setLoadingCommits(false);
+          setLoadingMore(false);
+        }
       }
     },
     [branchFilter, commits.length, gitStatus, onNotify, searchQuery, workspacePath]
@@ -274,7 +286,10 @@ export function GitBottomDock({
     const timer = window.setTimeout(() => {
       void loadHistoryResetRef.current(false);
     }, 120);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      historyRequest.current++;
+    };
   }, [
     activePanel,
     branchFilter,
@@ -294,6 +309,7 @@ export function GitBottomDock({
     }
     let cancelled = false;
     setLoadingFiles(true);
+    setChangedFiles([]);
     setFileFilter("");
     riffwaveApi
       .gitCommitFiles(workspacePath, selectedCommit.oid)
@@ -334,10 +350,12 @@ export function GitBottomDock({
         if (e.toLane > m) m = e.toLane;
       }
     }
-    return Math.min(m, 8);
+    return m;
   }, [commits]);
 
-  const svgWidth = PAD_L * 2 + (maxLane + 1) * LANE_STEP;
+  const graphList = useRef<HTMLDivElement>(null);
+  const laneStep = Math.min(LANE_STEP, 112 / (maxLane + 1));
+  const svgWidth = PAD_L * 2 + (maxLane + 1) * laneStep;
   const svgHeight = Math.max(ROW_H, commits.length * ROW_H);
 
   const visibleChangedFiles = useMemo(() => {
@@ -609,8 +627,9 @@ export function GitBottomDock({
   };
 
   const renderBranchRow = (b: GitBranchInfo) => {
+    const identity = (b.isRemote ? "remote:" : "local:") + b.name;
     const isCur = !b.isRemote && (b.isCurrent || b.name === gitStatus?.branch);
-    const expanded = selectedBranchRow === b.name;
+    const expanded = selectedBranchRow === identity;
     const remoteSlash = b.isRemote ? b.name.indexOf("/") : -1;
     const remoteName = remoteSlash > 0 ? b.name.slice(0, remoteSlash) : "origin";
     const remoteBranchShort = remoteSlash > 0 ? b.name.slice(remoteSlash + 1) : b.name;
@@ -626,7 +645,7 @@ export function GitBottomDock({
       >
         <button
           type="button"
-          onClick={() => setSelectedBranchRow((prev) => (prev === b.name ? null : b.name))}
+          onClick={() => setSelectedBranchRow((prev) => (prev === identity ? null : identity))}
           onDoubleClick={() => {
             if (!isCur) void handleCheckout(b.name, b.isRemote, false);
           }}
@@ -649,7 +668,7 @@ export function GitBottomDock({
                 fontWeight: isCur ? 600 : 400,
               }}
             >
-              {b.name}
+              <span title={b.name}>{b.name.split("/").pop()}</span>
             </span>
           </span>
           <span className="flex items-center gap-1 shrink-0 text-micro font-mono-code text-[var(--text-muted)]">
@@ -695,6 +714,17 @@ export function GitBottomDock({
             </button>
             {!isCur && (
               <>
+                <button
+                  type="button"
+                  disabled={branchBusy}
+                  onClick={() => {
+                    setBranchMenuOpen(false);
+                    onReview({ kind: "compare", base: "HEAD", target: b.tipOid || b.name, label: `HEAD → ${b.name}` });
+                  }}
+                  className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileDiff className="w-3 h-3" />与当前分支比较
+                </button>
                 <button
                   type="button"
                   disabled={branchBusy}
@@ -815,12 +845,12 @@ export function GitBottomDock({
                     <option value="__ALL__">全部分支 (All Refs)</option>
                     <option value="HEAD">仅当前分支 ({gitStatus.branch})</option>
                     {gitStatus.branches
-                      .filter((b) => !b.isRemote)
                       .map((b) => (
                         <option key={b.name} value={b.name}>
                           {b.name}
                         </option>
                       ))}
+                    {gitStatus.tags?.map((t) => <option key={t.name} value={`refs/tags/${t.name}`}>标签 · {t.name}</option>)}
                   </select>
 
                   <div className="relative w-[190px] hidden md:block">
@@ -887,6 +917,7 @@ export function GitBottomDock({
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 {/* LEFT 56%: Compact Commit Graph List (With Full Right-Click Context Menu!) */}
                 <div
+                  ref={graphList}
                   className="w-[56%] min-w-[300px] border-r overflow-y-auto rw-scroll px-1.5 py-1"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
@@ -908,17 +939,20 @@ export function GitBottomDock({
                           aria-hidden="true"
                         >
                           {commits.map((c, idx) => {
-                            const x1 = PAD_L + c.lane * LANE_STEP;
+                            const x1 = PAD_L + c.lane * laneStep;
                             const y1 = idx * ROW_H + ROW_H / 2;
                             return c.parentEdges.map((edge, ei) => {
                               const targetIdx =
                                 indexByKey.get(edge.parentOid) ??
                                 indexByKey.get(edge.parentOid.slice(0, 7));
                               const off = targetIdx === undefined;
-                              const x2 = off ? x1 : PAD_L + edge.toLane * LANE_STEP;
+                              const x2 = off ? x1 : PAD_L + edge.toLane * laneStep;
                               const y2 = off
                                 ? Math.min(svgHeight - 4, y1 + ROW_H * 0.7)
                                 : targetIdx * ROW_H + ROW_H / 2;
+                              const adjacent = c.oid === selectedCommit?.oid ||
+                                (targetIdx !== undefined && commits[targetIdx]?.oid === selectedCommit?.oid);
+                              const opacity = adjacent ? 1 : selectedCommit ? 0.32 : 0.78;
                               const stroke =
                                 GRAPH_LANE_COLORS[edge.colorIndex % GRAPH_LANE_COLORS.length];
                               if (x1 === x2) {
@@ -930,8 +964,8 @@ export function GitBottomDock({
                                     x2={x2}
                                     y2={y2}
                                     stroke={stroke}
-                                    strokeWidth={1.6}
-                                    strokeOpacity={off ? 0.35 : 0.78}
+                                    strokeWidth={adjacent ? 2.4 : 1.6}
+                                    strokeOpacity={off ? 0.35 : opacity}
                                     strokeDasharray={off ? "3 3" : undefined}
                                   />
                                 );
@@ -943,14 +977,14 @@ export function GitBottomDock({
                                   d={`M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`}
                                   fill="none"
                                   stroke={stroke}
-                                  strokeWidth={1.6}
-                                  strokeOpacity={0.78}
+                                  strokeWidth={adjacent ? 2.4 : 1.6}
+                                  strokeOpacity={opacity}
                                 />
                               );
                             });
                           })}
                           {commits.map((c, idx) => {
-                            const cx = PAD_L + c.lane * LANE_STEP;
+                            const cx = PAD_L + c.lane * laneStep;
                             const cy = idx * ROW_H + ROW_H / 2;
                             const color =
                               GRAPH_LANE_COLORS[c.colorIndex % GRAPH_LANE_COLORS.length];
@@ -979,7 +1013,10 @@ export function GitBottomDock({
                           return (
                             <div
                               key={c.oid}
+                              data-commit-row=""
+                              aria-current={isSel}
                               onClick={() => setSelectedCommit(c)}
+                              onDoubleClick={() => onReview({ kind: "commit", oid: c.oid, parent: c.parents[0], subject: c.subject })}
                               onContextMenu={(e) => {
                                 e.preventDefault();
                                 openCommitContextMenu(c, e.clientX, e.clientY);
@@ -987,6 +1024,15 @@ export function GitBottomDock({
                               role="button"
                               tabIndex={0}
                               onKeyDown={(e) => {
+                                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                                  e.preventDefault();
+                                  const row = e.key === "ArrowUp" ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling;
+                                  if (row instanceof HTMLElement && row.hasAttribute("data-commit-row")) {
+                                    row.focus();
+                                    row.click();
+                                  }
+                                  return;
+                                }
                                 if (e.key === "Enter" || e.key === " ") {
                                   e.preventDefault();
                                   setSelectedCommit(c);
@@ -1132,12 +1178,21 @@ export function GitBottomDock({
                       </div>
 
                       <div
-                        className="px-2.5 py-1 border-b flex items-center justify-between gap-2 shrink-0 text-caption text-[var(--text-muted)]"
+                        className="px-2.5 py-1 border-b flex items-center justify-between gap-2 shrink-0 overflow-x-auto rw-scroll-x text-caption text-[var(--text-muted)]"
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
                         <span className="truncate">
-                          修改文件 ({changedFiles.length}) · 单击在上方看 Diff，右侧图标跳源文件
+                          修改文件 ({changedFiles.length})
                         </span>
+                        <GitTreeToggle />
+                        <button className="rw-btn text-caption shrink-0" onClick={() => onReview({
+                          kind: "commit", oid: selectedCommit.oid, parent: selectedCommit.parents[0], subject: selectedCommit.subject
+                        })}>连续审阅</button>
+                        <button className="rw-btn text-caption shrink-0" onClick={() => onReview({
+                          kind: "compare", base: selectedCommit.oid, target: "HEAD", label: `${selectedCommit.shortOid} → HEAD`
+                        })}>对比 HEAD</button>
+                        <button className="rw-btn text-caption shrink-0" onClick={() => setRangeStart(selectedCommit.oid)}
+                          title="选定起点，再点击另一条提交比较两端的文件内容">设为起点</button>
                         {changedFiles.length > 5 && (
                           <input
                             type="text"
@@ -1149,6 +1204,39 @@ export function GitBottomDock({
                         )}
                       </div>
 
+                      {rangeStart && (
+                        <div className="px-2.5 py-1 flex gap-2 items-center bg-[var(--bg-selected)] shrink-0 text-caption">
+                          <span className="font-mono-code truncate" title={rangeStart}>
+                            {rangeStart.slice(0, 7)} → {rangeStart === selectedCommit.oid ? "请选择终点" : selectedCommit.shortOid}
+                          </span>
+                          <button className="rw-btn text-caption ml-auto shrink-0" disabled={rangeStart === selectedCommit.oid}
+                            onClick={() => onReview({ kind: "compare", base: rangeStart, target: selectedCommit.oid,
+                              label: `${rangeStart.slice(0, 7)} → ${selectedCommit.shortOid}` })}>比较两端</button>
+                          <button className="rw-btn text-caption" onClick={() => setRangeStart(null)}>取消</button>
+                        </div>
+                      )}
+                      {selectedCommit.parents.length > 0 && (
+                        <div className="px-2 py-1 flex items-center gap-2 shrink-0 overflow-x-auto rw-scroll-x border-b border-[var(--border-subtle)]">
+                          {selectedCommit.parents.map((oid, i) => {
+                            const idx = indexByKey.get(oid);
+                            return (
+                              <div key={oid} className="flex items-center gap-1 shrink-0">
+                                <button className="rw-btn text-caption" disabled={idx === undefined}
+                                  title={idx === undefined ? "该父提交不在当前列表中" : "定位父提交 " + oid}
+                                  onClick={() => {
+                                    if (idx === undefined) return;
+                                    setSelectedCommit(commits[idx]);
+                                    graphList.current?.querySelectorAll<HTMLElement>("[data-commit-row]")[idx]?.scrollIntoView({ block: "nearest" });
+                                  }}>父 {i + 1} · {oid.slice(0, 7)}</button>
+                                <button className="rw-btn text-caption" title={"对比父提交 " + oid}
+                                  onClick={() => onReview({ kind: "compare", base: oid, target: selectedCommit.oid,
+                                    label: `${oid.slice(0, 7)} → ${selectedCommit.shortOid}` })}>对比</button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
                         {loadingFiles ? (
                           <div className="py-6 text-center text-caption text-[var(--text-muted)]">
@@ -1159,80 +1247,82 @@ export function GitBottomDock({
                             无变更文件
                           </div>
                         ) : (
-                          visibleChangedFiles.map((cf) => {
-                            const key = `${selectedCommit.oid}:${cf.path}`;
-                            const isActive = activeCommitFileKey === key;
-                            const badge = statusBadgeStyle(cf.status);
-                            const { dir, name } = splitFilePath(cf.path);
-                            return (
-                              <div
-                                key={cf.path}
-                                className="group flex items-center gap-1 px-1.5 py-1 rounded-[var(--radius-sm)] border transition-colors hover:bg-[var(--bg-hover)]"
-                                style={{
-                                  backgroundColor: isActive ? "var(--bg-selected)" : "transparent",
-                                  borderColor: isActive ? "var(--border-default)" : "transparent",
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenCommitFileDiff(selectedCommit, cf.path)}
-                                  className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
-                                  title={`单击在上方主区对比 Diff\n${cf.path}`}
+                          <GitFileList files={visibleChangedFiles} controls={false} filter={fileFilter} activePath={visibleChangedFiles.find(cf => activeCommitFileKey === `${selectedCommit.oid}:${cf.path}`)?.path}>
+                            {(cf, tree) => {
+                              const key = `${selectedCommit.oid}:${cf.path}`;
+                              const isActive = activeCommitFileKey === key;
+                              const badge = statusBadgeStyle(cf.status);
+                              const { dir, name } = splitFilePath(cf.path);
+                              return (
+                                <div
+                                  key={cf.path}
+                                  className="group flex items-center gap-1 px-1.5 py-1 rounded-[var(--radius-sm)] border transition-colors hover:bg-[var(--bg-hover)]"
+                                  style={{
+                                    backgroundColor: isActive ? "var(--bg-selected)" : "transparent",
+                                    borderColor: isActive ? "var(--border-default)" : "transparent",
+                                  }}
                                 >
-                                  <span className="flex items-center gap-1.5 min-w-0">
-                                    <span
-                                      className="w-[16px] h-[16px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
-                                      style={{ backgroundColor: badge.bg, color: badge.fg }}
-                                    >
-                                      {badge.label}
-                                    </span>
-                                    <span
-                                      className="font-mono-code text-footnote truncate"
-                                      style={{
-                                        color: isActive
-                                          ? "var(--text-primary)"
-                                          : "var(--text-secondary)",
-                                        fontWeight: isActive ? 600 : 400,
-                                      }}
-                                    >
-                                      {name}
-                                    </span>
-                                    {dir && (
-                                      <span className="font-mono-code text-micro text-[var(--text-muted)] truncate">
-                                        {dir}
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenCommitFileDiff(selectedCommit, cf.path)}
+                                    className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer"
+                                    aria-label={cf.path}
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-[16px] h-[16px] rounded-[var(--radius-xs)] flex items-center justify-center font-mono-code text-micro font-semibold shrink-0"
+                                        style={{ backgroundColor: badge.bg, color: badge.fg }}
+                                      >
+                                        {badge.label}
                                       </span>
-                                    )}
-                                  </span>
-                                  <span className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
-                                    {cf.isBinary ? (
-                                      <span className="text-[var(--text-muted)]">BIN</span>
-                                    ) : (
-                                      <>
-                                        {cf.additions > 0 && (
-                                          <span style={{ color: "var(--status-ok)" }}>
-                                            +{cf.additions}
-                                          </span>
-                                        )}
-                                        {cf.deletions > 0 && (
-                                          <span style={{ color: "var(--status-err)" }}>
-                                            -{cf.deletions}
-                                          </span>
-                                        )}
-                                      </>
-                                    )}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenSourceFile(cf.path)}
-                                  className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
-                                  title="直接在上方主区打开当前源文件"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </button>
-                              </div>
-                            );
-                          })
+                                      <span
+                                        className="font-mono-code text-footnote truncate"
+                                        style={{
+                                          color: isActive
+                                            ? "var(--text-primary)"
+                                            : "var(--text-secondary)",
+                                          fontWeight: isActive ? 600 : 400,
+                                        }}
+                                      >
+                                        {name}
+                                      </span>
+                                      {!tree && dir && (
+                                        <span className="font-mono-code text-micro text-[var(--text-muted)] truncate">
+                                          {dir}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span className="flex items-center gap-1 font-mono-code text-micro shrink-0 tabular-nums">
+                                      {cf.isBinary ? (
+                                        <span className="text-[var(--text-muted)]">BIN</span>
+                                      ) : (
+                                        <>
+                                          {cf.additions > 0 && (
+                                            <span style={{ color: "var(--status-ok)" }}>
+                                              +{cf.additions}
+                                            </span>
+                                          )}
+                                          {cf.deletions > 0 && (
+                                            <span style={{ color: "var(--status-err)" }}>
+                                              -{cf.deletions}
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenSourceFile(cf.path)}
+                                    className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
+                                    title="直接在上方主区打开当前源文件"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              );
+                            }}
+                          </GitFileList>
                         )}
                       </div>
                     </>
@@ -1481,7 +1571,7 @@ export function GitBottomDock({
                         <span>本地分支 Local</span>
                         <span className="font-mono-code tabular-nums">{localBranches.length}</span>
                       </div>
-                      {localBranches.map(renderBranchRow)}
+                      <BranchTree branches={localBranches} search={branchSearch} render={renderBranchRow} />
                     </div>
 
                     {remoteBranches.length > 0 && (
@@ -1493,7 +1583,7 @@ export function GitBottomDock({
                           <span>远程分支 Remote</span>
                           <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
                         </div>
-                        {remoteBranches.slice(0, 24).map(renderBranchRow)}
+                        {remoteBranches.length > 0 && <BranchTree branches={remoteBranches} search={branchSearch} render={renderBranchRow} />}
                       </div>
                     )}
 
@@ -1506,7 +1596,7 @@ export function GitBottomDock({
                           <span>标签 Tags</span>
                           <span className="font-mono-code tabular-nums">{filteredTags.length}</span>
                         </div>
-                        {filteredTags.slice(0, 16).map((t) => {
+                        {filteredTags.map((t) => {
                           const expanded = selectedTagRow === t.name;
                           return (
                             <div
@@ -1767,12 +1857,12 @@ export function GitBottomDock({
             type="button"
             onClick={() => {
               setCommitMenu(null);
-              onChangePanel("rebase");
+              onMaximizeGitView("rebase", commitMenu.commit.oid);
             }}
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <ListOrdered className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>交互式整理提交 (Rebase)</span>
+            <span>以此提交为基点整理后续提交 (Rebase)</span>
           </button>
 
           <button
@@ -2018,4 +2108,50 @@ export function GitBottomDock({
       </dialog>
     </div>
   );
+}
+
+// 目录按完整引用路径分组，搜索时展开所有命中项，当前分支所在目录优先。
+interface BranchGroup {
+  children: Map<string, BranchGroup>;
+  leaves: GitBranchInfo[];
+  current: boolean;
+  count: number;
+}
+
+function BranchTree({ branches, search, render }: {
+  branches: GitBranchInfo[];
+  search: string;
+  render: (branch: GitBranchInfo) => React.ReactNode;
+}) {
+  const root = useMemo(() => {
+    const group = (): BranchGroup => ({ children: new Map(), leaves: [], current: false, count: 0 });
+    const tree = group();
+    for (const branch of branches) {
+      let node = tree;
+      for (const segment of branch.name.split("/").slice(0, -1)) {
+        if (!node.children.has(segment)) node.children.set(segment, group());
+        node = node.children.get(segment)!;
+        node.current ||= branch.isCurrent;
+        node.count++;
+      }
+      node.leaves.push(branch);
+    }
+    return tree;
+  }, [branches]);
+  const draw = (node: BranchGroup, depth: number): React.ReactNode => (
+    <>
+      {node.leaves.filter((b) => b.isCurrent).map(render)}
+      {[...node.children].sort(([a, x], [b, y]) => Number(y.current) - Number(x.current) || a.localeCompare(b))
+        .map(([name, child]) => (
+          <details key={name} open={!!search.trim() || child.current || depth === 0}>
+            <summary className="cursor-pointer px-2 py-1 text-footnote font-mono-code hover:bg-[var(--bg-hover)]">
+              {name}/ <span className="text-[var(--text-muted)]">{child.count}</span>
+            </summary>
+            <div className="ml-2 pl-1 border-l border-[var(--border-subtle)]">{draw(child, depth + 1)}</div>
+          </details>
+        ))}
+      {node.leaves.filter((b) => !b.isCurrent).map(render)}
+    </>
+  );
+  return <>{draw(root, 0)}</>;
 }

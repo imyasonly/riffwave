@@ -472,7 +472,10 @@ fn three_way_conflict_extraction_resolution_and_diagnostic_handoff() {
 
     // Resolve with custom merged output and finish merge commit.
     let resolved = "host = \"127.0.0.1\"\nport = 8080\nworkers = 16\n";
-    repo.resolve_conflict("config.toml", resolved)
+    let preview = conflict.working_tree.as_deref().unwrap();
+    assert!(repo.resolve_reviewed_conflict("config.toml", "stale", resolved).is_err());
+    assert_eq!(fs::read_to_string(repo.root().join("config.toml")).unwrap(), preview);
+    repo.resolve_reviewed_conflict("config.toml", preview, resolved)
         .expect("resolve conflict");
     assert!(repo.list_conflicted_paths().expect("no conflicts").is_empty());
     let merged_commit = repo
@@ -1048,3 +1051,487 @@ fn interactive_rebase_squash_drop_squash_and_option_injection_guard() {
         .is_err());
 }
 
+#[test]
+fn rebased_parity_commit_inspect_cherry_pick_revert_reset_tags_stash_blame_history_reflog() {
+    let (_tmp, repo) = setup_repo();
+
+    write_file(repo.root(), "app.rs", "fn v1() {}\nfn keep() {}\n");
+    repo.stage_all().expect("stage c1");
+    let c1 = repo.commit("feat: initial app").expect("commit c1");
+
+    // Head commit message helper
+    assert_eq!(
+        repo.head_commit_message().expect("head msg").as_deref(),
+        Some("feat: initial app")
+    );
+
+    // Commit files & single-file diff on root commit
+    let c1_files = repo.commit_files(&c1.oid).expect("c1 files");
+    assert_eq!(c1_files.len(), 1);
+    assert_eq!(c1_files[0].path, "app.rs");
+    assert_eq!(c1_files[0].additions, 2);
+    let c1_diff = repo
+        .commit_file_diff(&c1.oid, "app.rs")
+        .expect("c1 diff")
+        .expect("has diff");
+    assert_eq!(c1_diff.additions, 2);
+
+    // Create annotated & lightweight tags
+    let t1 = repo
+        .create_tag("v0.1.0", Some(&c1.oid), Some("Initial release"))
+        .expect("create annotated tag");
+    assert!(t1.is_annotated);
+    let t2 = repo
+        .create_tag("v0.1.0-light", None, None)
+        .expect("create light tag");
+    assert!(!t2.is_annotated);
+    assert_eq!(repo.list_tags().expect("list tags").len(), 2);
+    repo.delete_tag("v0.1.0-light").expect("delete tag");
+    assert_eq!(repo.list_tags().expect("list tags 2").len(), 1);
+
+    // Feature branch for cherry-pick & compare
+    repo.create_branch("feat/extra", None, true)
+        .expect("create feat/extra");
+    write_file(repo.root(), "extra.rs", "pub fn extra() -> i32 { 42 }\n");
+    repo.stage_all().expect("stage extra");
+    let c_extra = repo.commit("feat: add extra module").expect("commit extra");
+
+    // Back to main, compare refs, cherry-pick, revert
+    repo.checkout_branch("main").expect("back to main");
+    let cmp_files = repo
+        .compare_refs_files("main", Some("feat/extra"))
+        .expect("compare main..feat/extra");
+    assert_eq!(cmp_files.len(), 1);
+    assert_eq!(cmp_files[0].path, "extra.rs");
+
+    let cp_out = repo.cherry_pick(&c_extra.oid).expect("cherry-pick extra");
+    assert_eq!(cp_out.status, core_git::OperationOutcomeStatus::Completed);
+    assert!(repo.root().join("extra.rs").exists());
+
+    let rev_out = repo
+        .revert_commit(cp_out.head_oid.as_deref().unwrap())
+        .expect("revert cherry-pick");
+    assert_eq!(rev_out.status, core_git::OperationOutcomeStatus::Completed);
+    assert!(!repo.root().join("extra.rs").exists());
+
+    // File history & blame on app.rs
+    write_file(repo.root(), "app.rs", "fn v2() {}\nfn keep() {}\n");
+    repo.stage_all().expect("stage v2");
+    let c2 = repo.commit("refactor: update v1 to v2").expect("commit c2");
+
+    let hist = repo.file_history("app.rs", 20).expect("file history");
+    assert_eq!(hist.len(), 2);
+    assert_eq!(hist[0].oid, c2.oid);
+    assert_eq!(hist[1].oid, c1.oid);
+
+    let blame = repo.blame_file("app.rs", None).expect("blame app.rs");
+    assert_eq!(blame.len(), 2);
+    assert_eq!(blame[0].oid, c2.oid);
+    assert_eq!(blame[0].content, "fn v2() {}");
+    assert_eq!(blame[1].oid, c1.oid);
+    assert_eq!(blame[1].content, "fn keep() {}");
+
+    // Discard single hunk in working tree
+    write_file(repo.root(), "app.rs", "fn v2_dirty() {}\nfn keep() {}\n");
+    repo.discard_hunk("app.rs", 0).expect("discard hunk 0");
+    assert_eq!(
+        fs::read_to_string(repo.root().join("app.rs")).expect("read after discard hunk"),
+        "fn v2() {}\nfn keep() {}\n"
+    );
+
+    // Stash preview & branch from stash
+    write_file(repo.root(), "app.rs", "fn v3_stashed() {}\nfn keep() {}\n");
+    repo.push_stash(Some("wip v3"), true).expect("push stash");
+    let sfiles = repo.stash_files(0).expect("stash files");
+    assert_eq!(sfiles.len(), 1);
+    assert_eq!(sfiles[0].path, "app.rs");
+    let sdiff = repo
+        .stash_file_diff(0, "app.rs")
+        .expect("stash file diff")
+        .expect("has stash diff");
+    assert_eq!(sdiff.additions, 1);
+    repo.branch_from_stash(0, "from-stash")
+        .expect("branch from stash");
+    assert_eq!(
+        repo.status().expect("status").head_branch.as_deref(),
+        Some("from-stash")
+    );
+    repo.discard_file("app.rs").expect("discard stashed change");
+    repo.checkout_branch("main").expect("back to main");
+
+    // Reflog & Soft Reset
+    let reflog = repo.list_reflog(20).expect("list reflog");
+    assert!(!reflog.is_empty());
+    repo.reset_to(&c1.oid, core_git::ResetMode::Soft)
+        .expect("soft reset to c1");
+    assert_eq!(
+        repo.status().expect("status after soft reset").head_oid.as_deref(),
+        Some(c1.oid.as_str())
+    );
+
+    // Option injection guards on new methods
+    assert!(repo.create_tag("--delete", None, None).is_err());
+    assert!(repo.cherry_pick("--abort").is_err());
+    assert!(repo.revert_commit("--no-commit").is_err());
+    assert!(repo.reset_to("--hard", core_git::ResetMode::Mixed).is_err());
+    assert!(repo.rebase_onto_branch("--exec=calc").is_err());
+}
+
+#[test]
+fn enterprise_rebased_worktrees_history_surgery_remotes_patches_config_and_filters() {
+    // 1. `init_repository`
+    let tmp = TempDir::new().expect("tempdir");
+    let repo = core_git::init_repository(tmp.path(), Some("main")).expect("git init");
+    git(repo.root(), &["config", "user.name", "RiffWave Tester"]);
+    git(repo.root(), &["config", "user.email", "tester@riffwave.dev"]);
+    git(repo.root(), &["config", "commit.gpgsign", "false"]);
+
+    // 2. Repo config snapshot & safe allowlist update
+    let cfg = repo.get_repo_config().expect("get config");
+    assert_eq!(cfg.user_name.as_deref(), Some("RiffWave Tester"));
+    let cfg2 = repo
+        .set_repo_config("pull.rebase", "true")
+        .expect("set pull.rebase");
+    assert_eq!(cfg2.pull_rebase.as_deref(), Some("true"));
+    assert!(repo.set_repo_config("core.sshCommand", "evil").is_err());
+
+    // 3. Commits + Uncommit + Reword (HEAD & ancestor) + Squash + Drop + Fixup
+    write_file(repo.root(), "base.txt", "line1\nline2\n");
+    repo.stage_all().expect("stage base");
+    let c0 = repo.commit("chore: root commit").expect("c0");
+
+    write_file(repo.root(), "a.txt", "alpha\n");
+    repo.stage_all().expect("stage a");
+    let c1 = repo.commit("feat: add a").expect("c1");
+
+    write_file(repo.root(), "b.txt", "beta\n");
+    repo.stage_all().expect("stage b");
+    let c2 = repo.commit("feat: add b").expect("c2");
+
+    write_file(repo.root(), "c.txt", "gamma\n");
+    repo.stage_all().expect("stage c");
+    let _c3 = repo.commit("feat: add c").expect("c3");
+
+    // Uncommit HEAD (`c3`) -> returns message and keeps `c.txt` staged!
+    let undone_msg = repo.uncommit_head().expect("uncommit head");
+    assert_eq!(undone_msg, "feat: add c");
+    assert!(repo.status().expect("st").staged.iter().any(|f| f.path == "c.txt"));
+    let c3 = repo.commit("feat: add c restored").expect("recommit c3");
+
+    // Reword an ancestor commit (`c1`) cleanly!
+    let rw = repo
+        .reword_commit(&c1.oid, "feat: add alpha (reworded)")
+        .expect("reword ancestor");
+    assert_eq!(rw.status, RebaseOutcomeStatus::Completed);
+    let g_after_rw = repo.commit_graph(&CommitGraphQuery::default()).expect("graph");
+    assert!(g_after_rw
+        .commits
+        .iter()
+        .any(|n| n.subject == "feat: add alpha (reworded)"));
+
+    // Squash the top 2 commits (`c2'` and `c3'`)
+    let top2 = vec![
+        g_after_rw.commits[0].oid.clone(),
+        g_after_rw.commits[1].oid.clone(),
+    ];
+    let sq = repo
+        .squash_commits(&top2, "feat: combined beta + gamma")
+        .expect("squash 2 commits");
+    assert_eq!(sq.status, RebaseOutcomeStatus::Completed);
+    let g_after_sq = repo.commit_graph(&CommitGraphQuery::default()).expect("graph sq");
+    assert_eq!(g_after_sq.commits[0].subject, "feat: combined beta + gamma");
+    assert_eq!(g_after_sq.commits.len(), 3); // root + alpha + combined
+
+    // Fixup commit targeting root
+    write_file(repo.root(), "base.txt", "line1\nline2\nline3\n");
+    repo.stage_all().expect("stage fixup");
+    let fx = repo.commit_fixup(&c0.oid, false).expect("fixup commit");
+    assert!(fx.subject.starts_with("fixup!"));
+
+    // Drop the fixup commit directly from log
+    let dr = repo.drop_commits(&[fx.oid]).expect("drop fixup");
+    assert_eq!(dr.status, RebaseOutcomeStatus::Completed);
+    assert_eq!(
+        repo.commit_graph(&CommitGraphQuery::default())
+            .expect("graph drop")
+            .commits
+            .len(),
+        3
+    );
+
+    // 4. Patch export, check & apply
+    let patch_text = repo
+        .export_commit_patch(&g_after_sq.commits[0].oid)
+        .expect("export patch");
+    assert!(patch_text.contains("b.txt") || patch_text.contains("c.txt"));
+    write_file(repo.root(), "base.txt", "line1\nline2\npatched\n");
+    let work_patch = repo.export_working_patch(false).expect("export working patch");
+    repo.discard_file("base.txt").expect("discard base");
+    let check_res = repo.apply_patch(&work_patch, true, false).expect("check patch");
+    assert!(check_res.ok);
+    let apply_res = repo.apply_patch(&work_patch, false, false).expect("apply patch");
+    assert!(apply_res.ok);
+    assert!(fs::read_to_string(repo.root().join("base.txt"))
+        .unwrap()
+        .contains("patched"));
+
+    // 5. Selective file stash & clear stashes
+    write_file(repo.root(), "a.txt", "alpha modified\n");
+    repo.stash_push_paths(&["base.txt".into()], Some("only base"), false)
+        .expect("stash only base.txt");
+    assert!(fs::read_to_string(repo.root().join("a.txt"))
+        .unwrap()
+        .contains("alpha modified"));
+    assert_eq!(repo.list_stashes().expect("1 stash").len(), 1);
+    repo.clear_stashes().expect("clear stashes");
+    assert!(repo.list_stashes().expect("0 stashes").is_empty());
+    repo.discard_file("a.txt").expect("discard a");
+
+    // 6. Diff options (`ignore_whitespace`, `context_lines`)
+    write_file(repo.root(), "base.txt", "line1   \nline2\n");
+    let diff_ws = repo
+        .diff_file_with_options("base.txt", false, true, 5)
+        .expect("diff -w");
+    assert!(diff_ws.is_none());
+    repo.discard_file("base.txt").expect("discard ws");
+
+    // 7. Ignore rules (`.gitignore` & `.git/info/exclude`)
+    repo.add_ignore_rule("*.tmp", false).expect("add gitignore");
+    repo.add_ignore_rule("local.secret", true)
+        .expect("add info/exclude");
+    assert!(fs::read_to_string(repo.root().join(".gitignore"))
+        .unwrap()
+        .contains("*.tmp"));
+    assert!(fs::read_to_string(repo.git_dir().join("info/exclude"))
+        .unwrap()
+        .contains("local.secret"));
+    repo.discard_file(".gitignore").expect("cleanup gitignore");
+
+    // 8. Remotes CRUD & Merged Branches Cleanup
+    repo.add_remote("upstream", "https://example.com/a.git")
+        .expect("add remote");
+    repo.set_remote_url("upstream", "https://example.com/b.git")
+        .expect("set url");
+    repo.rename_remote("upstream", "origin")
+        .expect("rename remote");
+    assert_eq!(repo.list_remotes().expect("remotes").len(), 1);
+    repo.remove_remote("origin").expect("remove remote");
+    assert!(repo.list_remotes().expect("remotes empty").is_empty());
+
+    repo.create_branch("feat/done", None, false)
+        .expect("create merged branch");
+    let merged = repo.list_merged_local_branches().expect("merged list");
+    assert!(merged.contains(&"feat/done".to_string()));
+    repo.delete_branch("feat/done", false).expect("delete merged");
+
+    // 9. Worktrees lifecycle: add -> list -> lock -> unlock -> remove -> prune
+    let wt_parent = TempDir::new().expect("wt parent");
+    let wt_path = wt_parent.path().join("wt-feature");
+    let wt_path_str = wt_path.to_string_lossy().to_string();
+    let created_wt = repo
+        .add_worktree(&wt_path_str, Some("wt/branch"), None, false)
+        .expect("add worktree");
+    assert_eq!(created_wt.branch.as_deref(), Some("wt/branch"));
+    assert_eq!(repo.list_worktrees().expect("list wt").len(), 2);
+
+    repo.lock_worktree(&wt_path_str, Some("active task"))
+        .expect("lock wt");
+    assert!(repo
+        .list_worktrees()
+        .expect("list locked")
+        .iter()
+        .any(|w| w.is_locked));
+    repo.unlock_worktree(&wt_path_str).expect("unlock wt");
+    repo.remove_worktree(&wt_path_str, true).expect("remove wt");
+    let _ = repo.prune_worktrees().expect("prune wt");
+    assert_eq!(repo.list_worktrees().expect("1 wt left").len(), 1);
+
+    // 10. Graph advanced query flags (`no_merges`, `first_parent`, `regex_search`)
+    let regex_g = repo
+        .commit_graph(&CommitGraphQuery {
+            search: Some("^feat:.*combined".into()),
+            regex_search: true,
+            no_merges: true,
+            first_parent: true,
+            ..Default::default()
+        })
+        .expect("regex graph");
+    assert_eq!(regex_g.commits.len(), 1);
+    let _ = (c2, c3);
+}
+
+#[test]
+fn discard_lines_with_options_full_file_reverts_only_targeted_block() {
+    let (_tmp, repo) = setup_repo();
+
+    let original = (1..=30)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_file(repo.root(), "demo.txt", &original);
+    repo.stage_all().expect("stage original");
+    repo.commit("chore: base").expect("commit base");
+
+    let modified = (1..=30)
+        .map(|i| match i {
+            4 => "line 4 CHANGED A".to_string(),
+            22 => "line 22 CHANGED B".to_string(),
+            _ => format!("line {i}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    write_file(repo.root(), "demo.txt", &modified);
+
+    // Full-file diff (`-U5000`) merges both edits into hunk 0 with two distinct blocks.
+    let full_diff = repo
+        .diff_file_with_options("demo.txt", false, false, 5000)
+        .expect("full diff")
+        .expect("some diff");
+    assert_eq!(full_diff.hunks.len(), 1);
+
+    let block_b_indices: Vec<usize> = full_diff.hunks[0]
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            l.kind != DiffLineKind::Context
+                && (l.content == "line 22" || l.content == "line 22 CHANGED B")
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    assert_eq!(block_b_indices.len(), 2);
+
+    // Replace/revert ONLY block B (Winc `»` button) while keeping block A intact!
+    repo.discard_lines_with_options("demo.txt", 0, &block_b_indices, false, 5000)
+        .expect("discard only block B");
+
+    let after = fs::read_to_string(repo.root().join("demo.txt")).expect("read after");
+    assert!(after.contains("line 4 CHANGED A\n"), "block A must remain");
+    assert!(after.contains("line 22\n"), "block B must be reverted");
+    assert!(!after.contains("line 22 CHANGED B"), "block B edit must be gone");
+}
+
+
+
+
+
+#[test]
+fn checkpoint_review_undo_preserves_staging_and_rejects_stale_views() {
+    let (_tmp, repo) = setup_repo();
+    let path = "src/价格 单.txt";
+    let original = (1..=30).map(|i| format!("item {i}\n")).collect::<String>();
+    write_file(repo.root(), path, &original);
+    repo.stage_all().unwrap();
+    repo.commit("init").unwrap();
+    let staged = original.replace("item 14", "staged");
+    write_file(repo.root(), path, &staged);
+    repo.stage_all().unwrap();
+    let cp = repo.create_checkpoint("审阅起点").unwrap();
+    let changed = staged.replace("item 2\n", "first\n").replace("item 28", "last");
+    write_file(repo.root(), path, &changed);
+    write_file(repo.root(), "new.txt", "new");
+    let (version, files) = repo.review_checkpoint(&cp.ref_name).unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files.iter().find(|f| f.path == path).unwrap().hunks.len(), 2);
+    write_file(repo.root(), "new.txt", "later");
+    assert!(repo.undo_checkpoint_review(&cp.ref_name, &version, Some((path, 0))).is_err());
+    assert!(repo.undo_checkpoint_review(&cp.ref_name, &version, None).is_err());
+    assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), changed);
+    let (version, _) = repo.review_checkpoint(&cp.ref_name).unwrap();
+    let backup = repo.undo_checkpoint_review(&cp.ref_name, &version, Some((path, 0))).unwrap();
+    assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), staged.replace("item 28", "last"));
+    assert_eq!(repo.show_file_at_ref(Some(&backup), path).unwrap().unwrap(), changed);
+    let (version, _) = repo.review_checkpoint(&cp.ref_name).unwrap();
+    repo.undo_checkpoint_review(&cp.ref_name, &version, None).unwrap();
+    assert!(!repo.root().join("new.txt").exists());
+    assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), staged);
+    assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), staged);
+}
+
+#[test]
+fn review_paths_with_brackets_never_select_neighbouring_files() {
+    let (_dir, repo) = setup_repo();
+    let selected = "routes/[id].ts";
+    let neighbour = "routes/i.ts";
+    for path in [selected, neighbour] {
+        write_file(repo.root(), path, "old\n");
+    }
+    repo.stage_all().unwrap();
+    repo.commit("init").unwrap();
+    write_file(repo.root(), selected, "selected\n");
+    write_file(repo.root(), neighbour, "other\n");
+    assert_eq!(repo.diff_file(selected, false).unwrap().unwrap().path, selected);
+    repo.stage_hunk(selected, 0).unwrap();
+    assert_eq!(git(repo.root(), &["diff", "--cached", "--name-only"]).trim(), selected);
+    repo.unstage_file(selected).unwrap();
+    repo.stage_file(selected).unwrap();
+    assert_eq!(git(repo.root(), &["diff", "--cached", "--name-only"]).trim(), selected);
+}
+
+#[test]
+fn adjacent_replacements_keep_their_position_in_partial_patches() {
+    let (_dir, repo) = setup_repo();
+    let path = "account.ts";
+    let original = "begin\nprice = 150\ntax = 10\nend\n";
+    let changed = "begin\nprice = 180\ntax = 15\nend\n";
+    write_file(repo.root(), path, original);
+    repo.stage_file(path).unwrap();
+    repo.commit("base").unwrap();
+
+    for (pair, partial, remaining) in [
+        ([1, 3], "begin\nprice = 180\ntax = 10\nend\n", "begin\nprice = 150\ntax = 15\nend\n"),
+        ([2, 4], "begin\nprice = 150\ntax = 15\nend\n", "begin\nprice = 180\ntax = 10\nend\n"),
+    ] {
+        write_file(repo.root(), path, changed);
+        repo.stage_lines(path, 0, &pair).unwrap();
+        assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), partial);
+        assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), changed);
+
+        repo.stage_file(path).unwrap();
+        repo.unstage_lines(path, 0, &pair).unwrap();
+        assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), remaining);
+        assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), changed);
+
+        repo.unstage_file(path).unwrap();
+        repo.discard_lines_with_options(path, 0, &pair, false, 3).unwrap();
+        assert_eq!(fs::read_to_string(repo.root().join(path)).unwrap(), remaining);
+        assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), original);
+    }
+}
+
+#[test]
+fn partial_replacement_keeps_crlf_and_missing_final_newline() {
+    let (_dir, repo) = setup_repo();
+    let path = "settings.txt";
+    write_file(repo.root(), path, "a=1\r\nb=2");
+    repo.stage_file(path).unwrap();
+    repo.commit("base").unwrap();
+    write_file(repo.root(), path, "a=3\r\nb=4");
+    let file = repo.diff_file(path, false).unwrap().unwrap();
+    let pair: Vec<_> = file.hunks[0].lines.iter().enumerate()
+        .filter_map(|(index, line)| line.content.starts_with("a=").then_some(index))
+        .collect();
+    assert_eq!(pair.len(), 2);
+    repo.stage_lines(path, 0, &pair).unwrap();
+    assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), "a=3\r\nb=2");
+    repo.stage_file(path).unwrap();
+    repo.unstage_lines(path, 0, &pair).unwrap();
+    assert_eq!(repo.show_file_at_ref(None, path).unwrap().unwrap(), "a=1\r\nb=4");
+}
+
+#[test]
+fn stage_selection_uses_literal_paths_without_touching_other_files() {
+    let (_tmp, repo) = setup_repo();
+    for path in ["a[1].txt", "a1.txt", "文件 名.txt", "existing.txt"] {
+        write_file(repo.root(), path, "change\n");
+    }
+    repo.stage_file("existing.txt").unwrap();
+    repo.stage_files(&["a[1].txt", "文件 名.txt"]).unwrap();
+    let commit = repo.commit("selected").unwrap();
+    let changed = repo.diff_commit(&commit.oid).unwrap();
+    assert_eq!(changed.len(), 3);
+    assert!(repo.root().join("a1.txt").exists());
+    assert!(changed.iter().all(|file| file.path != "a1.txt"));
+}

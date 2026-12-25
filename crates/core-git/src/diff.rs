@@ -123,21 +123,7 @@ impl GitRepo {
         context_lines: u32,
     ) -> Result<Option<FileDiff>> {
         let norm = normalize_git_path(path)?;
-        let u_arg = format!("-U{}", context_lines.min(10_000));
-        let mut args: Vec<String> = vec!["diff".into()];
-        if staged {
-            args.push("--cached".into());
-        }
-        args.push("--no-ext-diff".into());
-        if ignore_whitespace {
-            args.push("-w".into());
-        }
-        args.push(u_arg);
-        args.push("--".into());
-        args.push(norm.clone());
-
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let raw = self.run_git(&arg_refs)?;
+        let raw = self.run_raw_diff(&norm, staged, ignore_whitespace, context_lines)?;
         if let Some(first) = parse_unified_diff(&raw).into_iter().next() {
             return Ok(Some(first));
         }
@@ -192,7 +178,7 @@ impl GitRepo {
     /// Stages a single file (modified, added, untracked, or deleted).
     pub fn stage_file(&self, path: &str) -> Result<()> {
         let norm = normalize_git_path(path)?;
-        self.run_git(&["add", "-A", "--", &norm])?;
+        self.run_git(&["--literal-pathspecs", "add", "-A", "--", &norm])?;
         Ok(())
     }
 
@@ -201,12 +187,16 @@ impl GitRepo {
         if paths.is_empty() {
             return Ok(());
         }
-        let mut args: Vec<String> = vec!["add".into(), "-A".into(), "--".into()];
-        for p in paths {
-            args.push(normalize_git_path(p)?);
+        // 通过标准输入传递路径，避免 Windows 命令行长度限制，保留特殊字符。
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(normalize_git_path(path)?.as_bytes());
+            input.push(0);
         }
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.run_git(&arg_refs)?;
+        self.run_git_with_stdin(
+            &["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+            &input,
+        )?;
         Ok(())
     }
 
@@ -220,9 +210,9 @@ impl GitRepo {
     pub fn unstage_file(&self, path: &str) -> Result<()> {
         let norm = normalize_git_path(path)?;
         if self.has_head() {
-            self.run_git(&["reset", "-q", "HEAD", "--", &norm])?;
+            self.run_git(&["--literal-pathspecs", "reset", "-q", "HEAD", "--", &norm])?;
         } else {
-            self.run_git(&["rm", "--cached", "-q", "--", &norm])?;
+            self.run_git(&["--literal-pathspecs", "rm", "--cached", "-q", "--", &norm])?;
         }
         Ok(())
     }
@@ -486,6 +476,38 @@ impl GitRepo {
         Ok(())
     }
 
+    /// 从已核验的两个树对象提取原始补丁，避免经界面往返后丢失换行符或误用其他文件的块。
+    pub(crate) fn reverse_review_hunk(
+        &self,
+        base: &str,
+        current: &str,
+        path: &str,
+        index: usize,
+    ) -> Result<()> {
+        let norm = normalize_git_path(path)?;
+        let raw = self.run_git(&[
+            "--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-ext-diff",
+            "--no-textconv", "--no-renames", "--no-color", "-U3", base, current, "--", &norm,
+        ])?;
+        let files = parse_unified_diff(&raw);
+        let patches = parse_raw_patches(&raw);
+        let ([file], [patch]) = (files.as_slice(), patches.as_slice()) else {
+            return Err(GitError::InvalidPath(norm));
+        };
+        if file.path != norm || file.is_binary || file.old_mode != file.new_mode ||
+            file.status != FileChangeKind::Modified || patch.hunks.len() != file.hunks.len()
+        {
+            return Err(GitError::InvalidOperation("仅支持撤回普通文本修改块".into()));
+        }
+        let hunk = patch.hunks.get(index).ok_or_else(|| GitError::HunkNotFound {
+            path: norm,
+            index,
+        })?;
+        let bytes = assemble_single_hunk_patch(&patch.header_lines, hunk);
+        self.run_git_with_stdin(&["apply", "--reverse", "--whitespace=nowarn", "-"], &bytes)?;
+        Ok(())
+    }
+
     fn run_raw_diff(
         &self,
         norm_path: &str,
@@ -494,7 +516,7 @@ impl GitRepo {
         context_lines: u32,
     ) -> Result<Vec<u8>> {
         let u_arg = format!("-U{}", context_lines.min(10_000));
-        let mut args: Vec<String> = vec!["diff".into()];
+        let mut args: Vec<String> = vec!["--literal-pathspecs".into(), "diff".into()];
         if staged {
             args.push("--cached".into());
         }
@@ -514,7 +536,7 @@ impl GitRepo {
     pub fn discard_file(&self, path: &str) -> Result<()> {
         let norm = normalize_git_path(path)?;
         if self.is_tracked(&norm)? {
-            self.run_git(&["checkout", "--", &norm])?;
+            self.run_git(&["--literal-pathspecs", "checkout", "--", &norm])?;
         } else {
             let full = self.resolve_repo_path(&norm)?;
             if full.is_dir() {
@@ -527,7 +549,7 @@ impl GitRepo {
     }
 
     fn is_tracked(&self, norm_path: &str) -> Result<bool> {
-        let out = self.run_git_raw(&["ls-files", "--error-unmatch", "--", norm_path], None, &[])?;
+        let out = self.run_git_raw(&["--literal-pathspecs", "ls-files", "--error-unmatch", "--", norm_path], None, &[])?;
         Ok(out.exit_code == 0)
     }
 }
@@ -666,7 +688,8 @@ pub fn parse_unified_diff(raw: &[u8]) -> Vec<FileDiff> {
                 file.old_path = None;
                 file.status = FileChangeKind::Added;
             } else {
-                let clean = p.strip_prefix("a/").unwrap_or(p).to_string();
+                // 路径含空格时 Git 在文件头末尾补制表符，不能把它当成文件名的一部分。
+                let clean = p.strip_prefix("a/").unwrap_or(p).trim_end_matches('\t').to_string();
                 file.old_path = Some(clean);
             }
         } else if let Some(p) = line.strip_prefix("+++ ") {
@@ -677,7 +700,7 @@ pub fn parse_unified_diff(raw: &[u8]) -> Vec<FileDiff> {
                     file.path = old.clone();
                 }
             } else {
-                let clean = p.strip_prefix("b/").unwrap_or(p).to_string();
+                let clean = p.strip_prefix("b/").unwrap_or(p).trim_end_matches('\t').to_string();
                 file.path = clean.clone();
                 file.new_path = Some(clean);
             }
@@ -945,6 +968,48 @@ fn assemble_single_hunk_patch(header_lines: &[Vec<u8>], hunk: &RawDiffHunk) -> V
     out
 }
 
+/// Git 将相邻替换写成一组删除再一组新增。仅在两侧等长且选择完全配对时，
+/// 按原位置交错生成补丁，让未选的上下文留在原处。行号仍使用界面看到的原始索引。
+fn partial_line_order(lines: &[RawDiffLine], selected: &HashSet<usize>) -> Vec<usize> {
+    use DiffLineKind::{Added, NoNewline, Removed};
+
+    let mut order = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].kind != Removed {
+            order.push(i);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < lines.len() && lines[i].kind == Removed {
+            i += 1;
+        }
+        let count = i - start;
+        let old_eof = lines.get(i).is_some_and(|line| line.kind == NoNewline);
+        i += usize::from(old_eof);
+        let added = i;
+        while i < lines.len() && lines[i].kind == Added {
+            i += 1;
+        }
+        if i - added != count || !(0..count).all(|n| {
+            selected.contains(&(start + n)) == selected.contains(&(added + n))
+        }) {
+            order.extend(start..i);
+            continue;
+        }
+        for n in 0..count {
+            order.push(start + n);
+            // 缺少末尾换行的标记必须紧跟它描述的行。
+            if old_eof && n + 1 == count {
+                order.push(added - 1);
+            }
+            order.push(added + n);
+        }
+    }
+    order
+}
+
 /// Builds a valid partial-hunk patch for line-level staging (`reverse == false`) or
 /// line-level unstaging (`reverse == true`, to be fed to `git apply --cached --reverse`).
 fn assemble_partial_hunk_patch(
@@ -960,7 +1025,8 @@ fn assemble_partial_hunk_patch(
     let mut has_change = false;
     let mut last_line_emitted = false;
 
-    for (idx, line) in hunk.lines.iter().enumerate() {
+    for idx in partial_line_order(&hunk.lines, selected) {
+        let line = &hunk.lines[idx];
         match line.kind {
             DiffLineKind::Context => {
                 body.extend_from_slice(&line.raw_bytes);

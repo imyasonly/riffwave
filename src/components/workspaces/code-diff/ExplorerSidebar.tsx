@@ -13,6 +13,7 @@ import {
   FolderPlus,
   GitCompareArrows,
   Loader2,
+  LocateFixed,
   Pencil,
   RefreshCw,
   Search,
@@ -22,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useKeymap } from "@/context/KeymapContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { formatBytes } from "@/lib/syntax";
 import type { FileTreeNode } from "@/types/riffwave";
@@ -48,6 +50,8 @@ export interface ExplorerSidebarProps {
   onCollapseAll: () => void;
   onExpandAll?: () => void;
   activePath: string | null;
+  locateTargetPath?: string | null;
+  onLocateActiveFile?: (path: string) => Promise<void> | void;
   dirtyPaths: Set<string>;
   gitStatusMap?: Record<string, string>;
   onOpenFile: (path: string, options?: { splitRight?: boolean }) => void;
@@ -98,6 +102,8 @@ export function ExplorerSidebar({
   onCollapseAll,
   onExpandAll,
   activePath,
+  locateTargetPath,
+  onLocateActiveFile,
   dirtyPaths,
   gitStatusMap,
   onOpenFile,
@@ -114,6 +120,7 @@ export function ExplorerSidebar({
   onCopyPath,
 }: ExplorerSidebarProps) {
   const { formatShortcut } = useKeymap();
+  const { tr } = useI18n();
   const findShortcut = formatShortcut("code.findInFiles");
   const quickOpenShortcut = formatShortcut("code.quickOpen");
 
@@ -124,10 +131,75 @@ export function ExplorerSidebar({
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [locatePulsePath, setLocatePulsePath] = useState<string | null>(null);
+  const [locateTick, setLocateTick] = useState(0);
   const typeAheadRef = useRef<{ buf: string; timer: number | null }>({ buf: "", timer: null });
 
+  const treeScrollRef = useRef<HTMLDivElement>(null);
+  const pendingLocateRef = useRef<{ path: string; reqId: number } | null>(null);
+  const locateReqIdRef = useRef(0);
+  const locatePulseTimerRef = useRef<number | null>(null);
   const inlineInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const effectiveLocatePath = locateTargetPath ?? activePath;
+
+  useEffect(() => {
+    return () => {
+      if (locatePulseTimerRef.current !== null) window.clearTimeout(locatePulseTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const pending = pendingLocateRef.current;
+    if (!pending) return;
+    const container = treeScrollRef.current;
+    if (!container) return;
+    const nodes = container.querySelectorAll<HTMLElement>("[data-tree-path]");
+    let targetEl: HTMLElement | null = null;
+    for (const el of nodes) {
+      if (el.dataset.treePath === pending.path) {
+        targetEl = el;
+        break;
+      }
+    }
+    if (!targetEl) return;
+
+    const matchedPath = pending.path;
+    pendingLocateRef.current = null;
+    setLocatePulsePath(matchedPath);
+    if (locatePulseTimerRef.current !== null) window.clearTimeout(locatePulseTimerRef.current);
+    locatePulseTimerRef.current = window.setTimeout(() => {
+      setLocatePulsePath((cur) => (cur === matchedPath ? null : cur));
+      locatePulseTimerRef.current = null;
+    }, 1200);
+
+    const elToScroll = targetEl;
+    const rafId = requestAnimationFrame(() => {
+      elToScroll.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    const timerId = window.setTimeout(() => {
+      elToScroll.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 220);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [tree, expandedDirs, treeFilter, locateTick]);
+
+  const handleLocateClick = async () => {
+    if (!effectiveLocatePath || !onLocateActiveFile) return;
+    const normalized = normalizeRelPath(effectiveLocatePath);
+    if (!normalized) return;
+    const reqId = ++locateReqIdRef.current;
+    pendingLocateRef.current = { path: normalized, reqId };
+    setTreeFilter("");
+    await onLocateActiveFile(normalized);
+    if (pendingLocateRef.current?.reqId === reqId) {
+      setLocateTick((t) => t + 1);
+    }
+  };
 
   const filteredTree = useMemo(
     () => filterFileTree(tree, treeFilter),
@@ -473,6 +545,7 @@ export function ExplorerSidebar({
           ) : (
             <button
               type="button"
+              data-tree-path={normalized}
               onClick={() => {
                 if (node.isDir) {
                   onToggleDir(normalized, isOpen);
@@ -484,8 +557,15 @@ export function ExplorerSidebar({
               className="group w-full flex items-center justify-between gap-1.5 py-[4px] pr-2 rounded-[var(--radius-sm)] border text-left transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
                 paddingLeft: `${depth * 12 + 8}px`,
-                backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
+                backgroundColor:
+                  isSelected || locatePulsePath === normalized
+                    ? "var(--bg-selected)"
+                    : "transparent",
                 borderColor: isSelected ? "var(--border-default)" : "transparent",
+                boxShadow:
+                  locatePulsePath === normalized
+                    ? "inset 0 0 0 1px var(--accent-primary)"
+                    : undefined,
                 color: isSelected
                   ? "var(--text-primary)"
                   : gitStatus
@@ -493,12 +573,13 @@ export function ExplorerSidebar({
                     : node.ignored
                       ? "var(--text-muted)"
                       : "var(--text-secondary)",
+                opacity: node.ignored && !isSelected ? 0.72 : 1,
                 fontWeight: isSelected ? 500 : 400,
               }}
               title={
                 node.isDir
-                  ? node.path
-                  : `${node.path} (${formatBytes(node.size)})${gitStatus ? ` · Git ${gitStatus}` : ""}`
+                  ? `${node.path}${node.ignored ? " · gitignored" : ""}`
+                  : `${node.path} (${formatBytes(node.size)})${gitStatus ? ` · Git ${gitStatus}` : ""}${node.ignored ? " · gitignored" : ""}`
               }
             >
               <span className="flex items-center gap-1.5 min-w-0">
@@ -647,6 +728,13 @@ export function ExplorerSidebar({
           >
             <FolderPlus className="w-3.5 h-3.5" />
           </ToolbarIconButton>
+          <ToolbarIconButton
+            title={tr("定位当前打开文件", "Locate active file in explorer")}
+            disabled={!effectiveLocatePath || !onLocateActiveFile}
+            onClick={() => void handleLocateClick()}
+          >
+            <LocateFixed className="w-3.5 h-3.5" />
+          </ToolbarIconButton>
           {hasAnyExpanded ? (
             <ToolbarIconButton title="全部折叠" onClick={onCollapseAll}>
               <ChevronsDownUp className="w-3.5 h-3.5" />
@@ -712,6 +800,7 @@ export function ExplorerSidebar({
 
       {/* Scrollable Project Tree */}
       <div
+        ref={treeScrollRef}
         tabIndex={0}
         className="flex-1 min-h-0 overflow-auto rw-scroll p-1.5 space-y-0.5 outline-none"
         onContextMenu={(e) => openContextMenu(e, null)}

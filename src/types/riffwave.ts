@@ -68,6 +68,14 @@ export interface ShellOpenWithStatus {
   extensionCount: number;
 }
 
+export interface ApplyAppIconResult {
+  iconId: string;
+  windowsUpdated: number;
+  trayUpdated: boolean;
+  shortcutsUpdated: number;
+  icoPath?: string | null;
+}
+
 /* ======================== core-bridge ======================== */
 
 export type DiagnosticSource = "git_conflict" | "http_failure" | "ops_log_error" | "code_snippet";
@@ -546,6 +554,7 @@ export interface AiChatTurnInput {
 
 export interface AiSessionThread {
   id: string;
+  forkedFrom?: { threadId: string; messageId: string };
   title: string;
   workspacePath: string | null;
   createdAt: string;
