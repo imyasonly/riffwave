@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 48" width="248" height="48" fill="none">
+  <defs>
+    <linearGradient id="dlBgZh" x1="0" y1="0" x2="248" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F2C867"/>
+      <stop offset="0.55" stop-color="#E58932"/>
+      <stop offset="1" stop-color="#D95B24"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="246" height="46" rx="23" fill="url(#dlBgZh)"/>
+  <rect x="1.5" y="1.5" width="245" height="45" rx="22.5" stroke="#FFF4D1" stroke-opacity="0.45" stroke-width="1"/>
+  <g transform="translate(30, 14)" stroke="#14110C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 3v10"/>
+    <path d="M5.5 9.5L10 14l4.5-4.5"/>
+    <path d="M3 17h14"/>
+  </g>
+  <text x="58" y="29.5" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="15.5" font-weight="700" fill="#14110C">下载 RiffWave v0.2.0</text>
+</svg>

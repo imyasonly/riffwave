@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 356" width="920" height="356" fill="none">
+  <defs>
+    <linearGradient id="archBgL" x1="0" y1="0" x2="920" y2="356" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FDFCF8"/>
+      <stop offset="1" stop-color="#F6F3EB"/>
+    </linearGradient>
+    <linearGradient id="bridgeGradL" x1="120" y1="210" x2="800" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E56B24" stop-opacity="0.1"/>
+      <stop offset="0.5" stop-color="#EAB308" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#E56B24" stop-opacity="0.1"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0.75" y="0.75" width="918.5" height="354.5" rx="16" fill="url(#archBgL)" stroke="#DFD9CB" stroke-width="1.5"/>
+
+  <rect x="34" y="28" width="852" height="62" rx="12" fill="#FFFFFF" stroke="#DDD7C8" stroke-width="1"/>
+  <text x="56" y="54" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" font-weight="700" fill="#B45309">TAURI v2 DESKTOP SHELL</text>
+  <text x="56" y="75" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="13.5" fill="#27272A">React 19 · TypeScript · Monaco · RiffDiffView · xterm.js · 4 Themes · 6 Custom Icons · Bilingual UI</text>
+  <rect x="748" y="45" width="118" height="28" rx="8" fill="#ECFDF5" stroke="#A7F3D0"/>
+  <text x="807" y="63" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="11" font-weight="600" fill="#047857">0 unsafe Rust</text>
+
+  <g stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="3 3">
+    <line x1="112" y1="90" x2="112" y2="118"/>
+    <line x1="252" y1="90" x2="252" y2="118"/>
+    <line x1="392" y1="90" x2="392" y2="118"/>
+    <line x1="532" y1="90" x2="532" y2="118"/>
+    <line x1="672" y1="90" x2="672" y2="118"/>
+    <line x1="812" y1="90" x2="812" y2="118"/>
+  </g>
+
+  <g font-family="'JetBrains Mono', Consolas, monospace">
+    <rect x="34" y="118" width="134" height="72" rx="10" fill="#FFFFFF" stroke="#D97706" stroke-opacity="0.55"/>
+    <text x="101" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#B45309">core-harness</text>
+    <text x="101" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">Native Agent · ACP</text>
+    <text x="101" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">Guard &amp; Gateway</text>
+
+    <rect x="178" y="118" width="134" height="72" rx="10" fill="#FFFFFF" stroke="#DED9CC"/>
+    <text x="245" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#18181B">core-code</text>
+    <text x="245" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">64KB File Index</text>
+    <text x="245" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">Symbols &amp; Diff</text>
+
+    <rect x="322" y="118" width="134" height="72" rx="10" fill="#FFFFFF" stroke="#DED9CC"/>
+    <text x="389" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#18181B">core-git</text>
+    <text x="389" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">Multi-Repo Graph</text>
+    <text x="389" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">3-Way &amp; Checkpoints</text>
+
+    <rect x="466" y="118" width="134" height="72" rx="10" fill="#FFFFFF" stroke="#DED9CC"/>
+    <text x="533" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#18181B">core-db</text>
+    <text x="533" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">8 DB Engines</text>
+    <text x="533" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">Audit &amp; DB MCP</text>
+
+    <rect x="610" y="118" width="134" height="72" rx="10" fill="#FFFFFF" stroke="#DED9CC"/>
+    <text x="677" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#18181B">core-ops</text>
+    <text x="677" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">russh SSH / SFTP</text>
+    <text x="677" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">Docker &amp; Ops MCP</text>
+
+    <rect x="754" y="118" width="132" height="72" rx="10" fill="#FFFFFF" stroke="#DED9CC"/>
+    <text x="820" y="143" text-anchor="middle" font-size="12" font-weight="700" fill="#18181B">core-http</text>
+    <text x="820" y="162" text-anchor="middle" font-size="10.5" fill="#52525B">API Lab &amp; WS/SSE</text>
+    <text x="820" y="177" text-anchor="middle" font-size="10.5" fill="#52525B">Route Discovery</text>
+  </g>
+
+  <g stroke="#D97706" stroke-opacity="0.55" stroke-width="1.3">
+    <line x1="101" y1="190" x2="101" y2="216"/>
+    <line x1="245" y1="190" x2="245" y2="216"/>
+    <line x1="389" y1="190" x2="389" y2="216"/>
+    <line x1="533" y1="190" x2="533" y2="216"/>
+    <line x1="677" y1="190" x2="677" y2="216"/>
+    <line x1="820" y1="190" x2="820" y2="216"/>
+  </g>
+
+  <rect x="34" y="216" width="852" height="52" rx="12" fill="url(#bridgeGradL)" stroke="#D97706" stroke-opacity="0.5" stroke-width="1.2"/>
+  <text x="460" y="239" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="12.5" font-weight="700" fill="#92400E">core-bridge · Unified DiagnosticContext Bus</text>
+  <text x="460" y="257" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Inter', sans-serif" font-size="12" fill="#57534E">Git Conflicts  ·  HTTP 5xx  ·  DB Query Errors  ·  Remote Server Logs  →  One-Click AI Auto-Fix</text>
+
+  <g font-family="'JetBrains Mono', Consolas, monospace" font-size="11" font-weight="500">
+    <rect x="34" y="286" width="272" height="44" rx="9" fill="#FFFFFF" stroke="#E0DACB"/>
+    <text x="170" y="312" text-anchor="middle" fill="#4338CA">141-Format Open With &amp; Context Menu</text>
+
+    <rect x="324" y="286" width="272" height="44" rx="9" fill="#FFFFFF" stroke="#E0DACB"/>
+    <text x="460" y="312" text-anchor="middle" fill="#15803D">Dual-Source SHA-256 Auto-Updater</text>
+
+    <rect x="614" y="286" width="272" height="44" rx="9" fill="#FFFFFF" stroke="#E0DACB"/>
+    <text x="750" y="312" text-anchor="middle" fill="#C2410C">NSIS (3 Langs) · WiX MSI · MCP Servers</text>
+  </g>
+</svg>

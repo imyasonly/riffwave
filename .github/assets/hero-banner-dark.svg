@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 214" width="920" height="214" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="920" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#090A0E"/>
+      <stop offset="0.52" stop-color="#0F1118"/>
+      <stop offset="1" stop-color="#0B0C11"/>
+    </linearGradient>
+    <radialGradient id="glowL" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(175 107) scale(240 165)">
+      <stop offset="0" stop-color="#F0C66B" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#E56B24" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#090A0E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(790 60) scale(250 175)">
+      <stop offset="0" stop-color="#E56B24" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#090A0E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="waveGold" x1="0" y1="0" x2="920" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F0C66B" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#F0C66B" stop-opacity="0.45"/>
+      <stop offset="0.7" stop-color="#E56B24" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#E56B24" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pickFill" x1="0" y1="0" x2="88" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F8DE8D"/>
+      <stop offset="0.55" stop-color="#EAC061"/>
+      <stop offset="1" stop-color="#D9983A"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="200" y1="50" x2="540" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#F5EFE0"/>
+      <stop offset="1" stop-color="#F0C66B"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="920" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F0C66B" stop-opacity="0.38"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#E56B24" stop-opacity="0.32"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.032" stroke-width="1"/>
+    </pattern>
+    <clipPath id="clip">
+      <rect x="1" y="1" width="918" height="212" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clip)">
+    <rect x="0" y="0" width="920" height="214" fill="url(#bg)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#grid)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#glowL)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#glowR)"/>
+
+    <!-- Harmonic acoustic wave ribbons -->
+    <path d="M-20 164 C 130 112, 260 198, 420 144 C 580 90, 720 184, 940 122" stroke="url(#waveGold)" stroke-width="1.5" opacity="0.65"/>
+    <path d="M-20 176 C 160 132, 310 206, 480 152 C 650 98, 760 178, 940 138" stroke="url(#waveGold)" stroke-width="1" opacity="0.4"/>
+    <path d="M-20 148 C 120 182, 290 100, 460 138 C 640 178, 770 96, 940 148" stroke="#E56B24" stroke-opacity="0.22" stroke-width="1"/>
+
+    <!-- Emblem -->
+    <g transform="translate(86, 63)">
+      <rect x="0" y="0" width="88" height="88" rx="22" fill="url(#pickFill)"/>
+      <rect x="0.75" y="0.75" width="86.5" height="86.5" rx="21.25" stroke="#FFF8DC" stroke-opacity="0.55" stroke-width="1.5"/>
+      <!-- Rhythm waveform bars inside emblem -->
+      <rect x="20" y="42" width="6.5" height="16" rx="3.25" fill="#181510"/>
+      <rect x="30.5" y="30" width="6.5" height="32" rx="3.25" fill="#181510"/>
+      <rect x="41" y="21" width="6.5" height="46" rx="3.25" fill="#181510"/>
+      <rect x="51.5" y="33" width="6.5" height="29" rx="3.25" fill="#181510"/>
+      <rect x="62" y="40" width="6.5" height="18" rx="3.25" fill="#181510"/>
+    </g>
+
+    <!-- Title & tagline -->
+    <text x="198" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="50" font-weight="800" letter-spacing="-1.6" fill="url(#titleGrad)">RiffWave</text>
+    <text x="200" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Segoe UI', sans-serif" font-size="18.5" font-weight="500" fill="#B6BCC9" letter-spacing="-0.1">Riff with AI. Ship with precision.</text>
+
+    <!-- Right-side compact status pill -->
+    <g transform="translate(570, 82)">
+      <rect x="0" y="0" width="268" height="34" rx="17" fill="#181A22" fill-opacity="0.9" stroke="#F0C66B" stroke-opacity="0.32" stroke-width="1"/>
+      <circle cx="18" cy="17" r="4" fill="#34D399"/>
+      <text x="31" y="21.5" font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="12" font-weight="600" fill="#E6E9F0">v0.2.0 · Rust + Tauri v2 · GPL-3.0</text>
+    </g>
+    <text x="572" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.5" fill="#8B93A5">AI Agent · RiffDiffView · Git · 8 DBs · API · SSH/MCP</text>
+  </g>
+
+  <rect x="0.75" y="0.75" width="918.5" height="212.5" rx="17.5" stroke="url(#borderGrad)" stroke-width="1.5"/>
+</svg>

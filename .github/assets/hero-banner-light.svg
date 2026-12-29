@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 214" width="920" height="214" fill="none">
+  <defs>
+    <linearGradient id="bgL" x1="0" y1="0" x2="920" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FDFCF8"/>
+      <stop offset="0.52" stop-color="#F7F5EE"/>
+      <stop offset="1" stop-color="#FAF9F5"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(175 107) scale(250 170)">
+      <stop offset="0" stop-color="#F0C66B" stop-opacity="0.28"/>
+      <stop offset="0.6" stop-color="#E56B24" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FDFCF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(790 60) scale(250 175)">
+      <stop offset="0" stop-color="#E56B24" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#FAF9F5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="waveL" x1="0" y1="0" x2="920" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C85A32" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#D9983A" stop-opacity="0.4"/>
+      <stop offset="0.7" stop-color="#C85A32" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#C85A32" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pickFillL" x1="0" y1="0" x2="88" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F8DE8D"/>
+      <stop offset="0.55" stop-color="#EAC061"/>
+      <stop offset="1" stop-color="#D9983A"/>
+    </linearGradient>
+    <pattern id="gridL" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#18181B" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <clipPath id="clipL">
+      <rect x="1" y="1" width="918" height="212" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clipL)">
+    <rect x="0" y="0" width="920" height="214" fill="url(#bgL)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#gridL)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#glowLeft)"/>
+    <rect x="0" y="0" width="920" height="214" fill="url(#glowRight)"/>
+
+    <path d="M-20 164 C 130 112, 260 198, 420 144 C 580 90, 720 184, 940 122" stroke="url(#waveL)" stroke-width="1.5" opacity="0.7"/>
+    <path d="M-20 176 C 160 132, 310 206, 480 152 C 650 98, 760 178, 940 138" stroke="url(#waveL)" stroke-width="1" opacity="0.45"/>
+
+    <g transform="translate(86, 63)">
+      <rect x="0" y="0" width="88" height="88" rx="22" fill="url(#pickFillL)"/>
+      <rect x="0.75" y="0.75" width="86.5" height="86.5" rx="21.25" stroke="#B67A24" stroke-opacity="0.32" stroke-width="1.5"/>
+      <rect x="20" y="42" width="6.5" height="16" rx="3.25" fill="#1B1610"/>
+      <rect x="30.5" y="30" width="6.5" height="32" rx="3.25" fill="#1B1610"/>
+      <rect x="41" y="21" width="6.5" height="46" rx="3.25" fill="#1B1610"/>
+      <rect x="51.5" y="33" width="6.5" height="29" rx="3.25" fill="#1B1610"/>
+      <rect x="62" y="40" width="6.5" height="18" rx="3.25" fill="#1B1610"/>
+    </g>
+
+    <text x="198" y="102" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="50" font-weight="800" letter-spacing="-1.6" fill="#18181B">RiffWave</text>
+    <text x="200" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Segoe UI', sans-serif" font-size="18.5" font-weight="500" fill="#52525B" letter-spacing="-0.1">Riff with AI. Ship with precision.</text>
+
+    <g transform="translate(570, 82)">
+      <rect x="0" y="0" width="268" height="34" rx="17" fill="#FFFFFF" stroke="#D4CFC2" stroke-width="1"/>
+      <circle cx="18" cy="17" r="4" fill="#16A34A"/>
+      <text x="31" y="21.5" font-family="'JetBrains Mono', 'Cascadia Code', Consolas, monospace" font-size="12" font-weight="600" fill="#27272A">v0.2.0 · Rust + Tauri v2 · GPL-3.0</text>
+    </g>
+    <text x="572" y="138" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.5" fill="#64748B">AI Agent · RiffDiffView · Git · 8 DBs · API · SSH/MCP</text>
+  </g>
+
+  <rect x="0.75" y="0.75" width="918.5" height="212.5" rx="17.5" stroke="#E2DDD2" stroke-width="1.5"/>
+</svg>
