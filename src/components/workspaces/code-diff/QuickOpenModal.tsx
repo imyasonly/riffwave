@@ -180,6 +180,13 @@ export function QuickOpenModal({
   const parsed = useMemo(() => parseQuickOpenQuery(query), [query]);
 
   useEffect(() => {
+    setFiles([]);
+    setSymbols([]);
+    setLocations([]);
+    symbolsLoadedForRef.current = "";
+  }, [workspacePath]);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {

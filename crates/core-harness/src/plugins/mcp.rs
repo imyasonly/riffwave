@@ -842,6 +842,26 @@ impl McpManager {
         };
         Ok((text, is_error))
     }
+
+    /// Terminates every live stdio MCP server subprocess during application shutdown.
+    pub fn shutdown_all(&self) -> usize {
+        let drained: Vec<ServerRuntimeState> = match self.runtime.write() {
+            Ok(mut rt) => rt.drain().map(|(_, s)| s).collect(),
+            Err(_) => return 0,
+        };
+        let mut killed = 0usize;
+        for state in drained {
+            if let Some(client) = state.client {
+                if let LiveMcpClient::Stdio(conn) = client.as_ref() {
+                    if let Ok(mut child) = conn.child.try_lock() {
+                        let _ = child.start_kill();
+                        killed += 1;
+                    }
+                }
+            }
+        }
+        killed
+    }
 }
 
 fn sanitize_segment(raw: &str) -> String {

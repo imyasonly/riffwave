@@ -6,10 +6,10 @@ import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import type { MonacoDiffViewHandle } from "../code-diff/MonacoDiffView";
+import type { WincDiffViewHandle } from "../code-diff/WincDiffView";
 
-const LazyMonacoDiffView = lazy(() =>
-  import("../code-diff/MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
+const LazyWincDiffView = lazy(() =>
+  import("../code-diff/WincDiffView").then((m) => ({ default: m.WincDiffView }))
 );
 import {
   AlertTriangle,
@@ -144,7 +144,7 @@ export function WorkingChangesView({
   const [paneWidth, setPaneWidth] = useState(312);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
-  const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
+  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
@@ -670,7 +670,7 @@ export function WorkingChangesView({
     }
 
     let cancelled = false;
-    setLoadingTexts(true);
+    if (!sameTarget) setLoadingTexts(true);
 
     const run = async () => {
       if (!selectedStaged) {
@@ -682,14 +682,19 @@ export function WorkingChangesView({
         const orig = origRes.status === "fulfilled" && origRes.value !== null ? origRes.value : "";
         if (diskRes.status === "fulfilled") {
           const text = diskRes.value.content ?? "";
-          setOrigContent(orig);
-          setSavedDiskContent(text);
-          setDraftContent(text);
+          setOrigContent((prev) => (prev === orig ? prev : orig));
+          if (
+            !sameTarget ||
+            draftStateRef.current.content === draftStateRef.current.saved
+          ) {
+            setSavedDiskContent((prev) => (prev === text ? prev : text));
+            setDraftContent((prev) => (prev === text ? prev : text));
+          }
           setFileDeletedOnDisk(false);
         } else {
-          setOrigContent(orig);
-          setSavedDiskContent("");
-          setDraftContent("");
+          setOrigContent((prev) => (prev === orig ? prev : orig));
+          setSavedDiskContent((prev) => (prev === "" ? prev : ""));
+          setDraftContent((prev) => (prev === "" ? prev : ""));
           setFileDeletedOnDisk(true);
         }
       } else {
@@ -700,16 +705,16 @@ export function WorkingChangesView({
         if (cancelled) return;
         const headText = headRes.status === "fulfilled" && headRes.value !== null ? headRes.value : "";
         const indexText = indexRes.status === "fulfilled" && indexRes.value !== null ? indexRes.value : "";
-        setOrigContent(headText);
-        setSavedDiskContent(indexText);
-        setDraftContent(indexText);
+        setOrigContent((prev) => (prev === headText ? prev : headText));
+        setSavedDiskContent((prev) => (prev === indexText ? prev : indexText));
+        setDraftContent((prev) => (prev === indexText ? prev : indexText));
         setFileDeletedOnDisk(false);
       }
       loadedTargetKeyRef.current = targetKey;
     };
 
     void run().finally(() => {
-      if (!cancelled) setLoadingTexts(false);
+      if (!cancelled && !sameTarget) setLoadingTexts(false);
     });
 
     return () => {
@@ -818,12 +823,13 @@ export function WorkingChangesView({
         ? {
             hunks: fileDiff.hunks,
             staged: selectedStaged,
+            disabled: isDirty || savingDraft,
             onStageHunk: (hunkIdx: number) => onStageHunk(fileDiff.path, hunkIdx, selectedStaged),
             onStageSelectedLines: (hunkIdx: number, lineIndices: number[]) =>
               onStageLines(fileDiff.path, hunkIdx, lineIndices, selectedStaged),
           }
         : undefined,
-    [fileDiff, onStageHunk, onStageLines, selectedStaged]
+    [fileDiff, isDirty, onStageHunk, onStageLines, savingDraft, selectedStaged]
   );
 
   // Keyboard shortcuts: Alt+Up / Alt+Down or F7 / Shift+F7
@@ -1637,7 +1643,7 @@ export function WorkingChangesView({
                       </div>
                     }
                   >
-                    <LazyMonacoDiffView
+                    <LazyWincDiffView
                       ref={monacoDiffRef}
                       modelKey={targetKey}
                       filePath={fileDiff.path}
@@ -1753,7 +1759,7 @@ export function WorkingChangesView({
                   </div>
                 }
               >
-                <LazyMonacoDiffView
+                <LazyWincDiffView
                   modelKey={`${targetKey}::fullscreen`}
                   filePath={fileDiff.path}
                   original={origContent}

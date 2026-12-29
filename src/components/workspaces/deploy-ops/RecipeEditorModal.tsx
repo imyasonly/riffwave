@@ -97,44 +97,72 @@ export function RecipeEditorModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const hostsRef = useRef(hosts);
+  hostsRef.current = hosts;
+  const defaultHostIdRef = useRef(defaultHostId);
+  defaultHostIdRef.current = defaultHostId;
+  const wasOpenRef = useRef(false);
+  const editingIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (open) {
-      if (editingRecipe) {
-        setName(editingRecipe.name);
-        setDescription(editingRecipe.description);
-        setHostId(editingRecipe.hostId || defaultHostId || hosts[0]?.id || "");
-        setTargetDir(editingRecipe.targetDir || "/srv/app");
-        setCreateCheckpoint(editingRecipe.createCheckpointBeforeDeploy);
-        setSteps(
-          editingRecipe.steps.length > 0
-            ? editingRecipe.steps.map((s) => ({
-                uid: makeStepUid(),
-                name: s.name,
-                command: s.command,
-              }))
-            : [{ uid: makeStepUid(), name: "", command: "" }]
-        );
-      } else {
-        setName("");
-        setDescription("");
-        setHostId(defaultHostId || hosts[0]?.id || "");
-        setTargetDir("/srv/app");
-        setCreateCheckpoint(true);
-        setSteps([{ uid: makeStepUid(), name: "", command: "" }]);
+      const nextEditingId = editingRecipe?.id ?? null;
+      const shouldInitForm = !wasOpenRef.current || editingIdRef.current !== nextEditingId;
+      wasOpenRef.current = true;
+      editingIdRef.current = nextEditingId;
+
+      if (shouldInitForm) {
+        const latestHosts = hostsRef.current;
+        const latestDefaultHostId = defaultHostIdRef.current;
+        if (editingRecipe) {
+          setName(editingRecipe.name);
+          setDescription(editingRecipe.description);
+          setHostId(editingRecipe.hostId || latestDefaultHostId || latestHosts[0]?.id || "");
+          setTargetDir(editingRecipe.targetDir || "/srv/app");
+          setCreateCheckpoint(editingRecipe.createCheckpointBeforeDeploy);
+          setSteps(
+            editingRecipe.steps.length > 0
+              ? editingRecipe.steps.map((s) => ({
+                  uid: makeStepUid(),
+                  name: s.name,
+                  command: s.command,
+                }))
+              : [{ uid: makeStepUid(), name: "", command: "" }]
+          );
+        } else {
+          setName("");
+          setDescription("");
+          setHostId(latestDefaultHostId || latestHosts[0]?.id || "");
+          setTargetDir("/srv/app");
+          setCreateCheckpoint(true);
+          setSteps([{ uid: makeStepUid(), name: "", command: "" }]);
+        }
+        setErrorMsg("");
+        setConfirmDelete(false);
       }
-      setErrorMsg("");
-      setConfirmDelete(false);
       if (!dialog.open) {
         dialog.showModal();
       }
-      requestAnimationFrame(() => nameInputRef.current?.focus());
-    } else if (dialog.open) {
-      dialog.close();
+      if (shouldInitForm) {
+        requestAnimationFrame(() => nameInputRef.current?.focus());
+      }
+    } else {
+      wasOpenRef.current = false;
+      editingIdRef.current = null;
+      if (dialog.open) {
+        dialog.close();
+      }
     }
-  }, [open, editingRecipe, defaultHostId, hosts]);
+  }, [open, editingRecipe]);
+
+  useEffect(() => {
+    if (!open || hostId) return;
+    const fallback = defaultHostId || hosts[0]?.id || "";
+    if (fallback) setHostId(fallback);
+  }, [open, hostId, defaultHostId, hosts]);
 
   const applyBlueprint = (bp: RecipeStarterBlueprint) => {
     setName(bp.name);

@@ -619,7 +619,7 @@ fn inspect_sql(content: &str, language: &str) -> DocumentInspection {
                 let t = l.trim();
                 !t.is_empty() && !t.starts_with("--") && !t.starts_with('#')
             })
-            .and_then(|l| l.trim().split_whitespace().next())
+            .and_then(|l| l.split_whitespace().next())
             .unwrap_or("")
             .to_ascii_uppercase();
 
@@ -1350,8 +1350,8 @@ fn inspect_markup(content: &str, language: &str) -> DocumentInspection {
                 continue;
             }
             let (line, col) = line_col_for_byte(content, start);
-            if raw_tag.starts_with("</") {
-                let close_name = raw_tag[2..]
+            if let Some(rest) = raw_tag.strip_prefix("</") {
+                let close_name = rest
                     .trim_end_matches('>')
                     .trim()
                     .to_string();
@@ -1741,7 +1741,7 @@ fn sniff_image_dimensions(data: &[u8]) -> (Option<u32>, Option<u32>) {
                 break;
             }
             let seg_len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
-            if matches!(marker, 0xC0 | 0xC1 | 0xC2) && i + 9 <= data.len() {
+            if matches!(marker, 0xC0..=0xC2) && i + 9 <= data.len() {
                 let h = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
                 let w = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
                 return (Some(w), Some(h));

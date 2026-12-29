@@ -24,6 +24,7 @@ export interface OverflowPlacementParams {
   rowTop: number;
   rowHeight: number;
   rowRight: number;
+  interactiveRight?: number;
   scrollRight: number;
   contentWidth: number;
   viewportWidth: number;
@@ -77,8 +78,15 @@ export function computeOverflowPlacement(
   const maxWidth = Math.max(120, availableRight);
   const minWidth = Math.max(0, Math.ceil(params.rowRight - anchorLeft));
   const actualWidth = Math.min(Math.max(minWidth, params.contentWidth), maxWidth);
-  const bridgeStart = Math.max(0, Math.floor(params.rowRight - anchorLeft));
-  const spillOffset = Math.max(bridgeStart, Math.round(params.scrollRight - anchorLeft));
+  const effectiveBridgeEdge =
+    params.interactiveRight !== undefined
+      ? Math.min(params.rowRight, params.interactiveRight)
+      : params.rowRight;
+  const bridgeStart = Math.max(0, Math.floor(effectiveBridgeEdge - anchorLeft));
+  const spillOffset = Math.max(
+    Math.max(0, Math.floor(params.rowRight - anchorLeft)),
+    Math.round(params.scrollRight - anchorLeft),
+  );
 
   return {
     top: params.rowTop,

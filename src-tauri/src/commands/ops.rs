@@ -190,24 +190,13 @@ impl HostTelemetryRuntime {
     }
 }
 
+#[derive(Default)]
 struct ShellBacklog {
     data: Vec<u8>,
     seq: u64,
     exited: bool,
     exit_code: Option<i32>,
     cwd: Option<String>,
-}
-
-impl Default for ShellBacklog {
-    fn default() -> Self {
-        Self {
-            data: Vec::new(),
-            seq: 0,
-            exited: false,
-            exit_code: None,
-            cwd: None,
-        }
-    }
 }
 
 impl ShellBacklog {

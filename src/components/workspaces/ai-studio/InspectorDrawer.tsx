@@ -417,7 +417,7 @@ export function InspectorDrawer({ onClose, width = 320 }: InspectorDrawerProps) 
                     {job.outputPreview && (
                       <pre
                         className="m-0 p-2 rounded-[var(--radius-xs)] text-caption font-mono-code overflow-x-auto max-h-[100px] whitespace-pre-wrap break-all"
-                        style={{ backgroundColor: "var(--code-bg)", color: "var(--text-secondary)" }}
+                        style={{ backgroundColor: "var(--code-bg)", color: "var(--code-text)" }}
                       >
                         {job.outputPreview.slice(-600)}
                       </pre>

@@ -12,10 +12,10 @@ import {
 import { Skeleton } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
-import type { MonacoDiffViewHandle } from "./MonacoDiffView";
+import type { WincDiffViewHandle } from "./WincDiffView";
 
-const LazyMonacoDiffView = lazy(() =>
-  import("./MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
+const LazyWincDiffView = lazy(() =>
+  import("./WincDiffView").then((m) => ({ default: m.WincDiffView }))
 );
 import {
   ArrowLeftRight,
@@ -58,6 +58,7 @@ export interface DiffWorkbenchPaneHandle {
 interface DiffWorkbenchPaneProps {
   workspacePath: string;
   isTauri: boolean;
+  isVisible?: boolean;
   leftSource: DiffSourceSpec;
   rightSource: DiffSourceSpec;
   activeFilePath: string | null;
@@ -272,6 +273,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     {
       workspacePath,
       isTauri,
+      isVisible = true,
       leftSource,
       rightSource,
       activeFilePath,
@@ -309,7 +311,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     const [stagedRightText, setStagedRightText] = useState<string | null>(null);
     const [savingMerge, setSavingMerge] = useState(false);
 
-    const monacoDiffRef = useRef<MonacoDiffViewHandle | null>(null);
+    const monacoDiffRef = useRef<WincDiffViewHandle | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
 
     const pasteMode = leftSource.kind === "paste" || rightSource.kind === "paste";
@@ -418,7 +420,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
 
     // Real-time external disk polling when comparing files and right side has no unsaved local merge edits
     useEffect(() => {
-      if (pasteMode) return;
+      if (pasteMode || !isVisible) return;
       let cancelled = false;
       let checking = false;
 
@@ -464,7 +466,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         document.removeEventListener("visibilitychange", onVis);
         window.clearInterval(timer);
       };
-    }, [buffers, leftSource, leftText, pasteMode, resolveSource, rightSource, rightText, stagedRightText]);
+    }, [buffers, isVisible, leftSource, leftText, pasteMode, resolveSource, rightSource, rightText, stagedRightText]);
 
     // Mirror live buffer edits made in another tab / split pane immediately
     const liveLeftDraft =
@@ -927,8 +929,9 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 </div>
               }
             >
-              <LazyMonacoDiffView
+              <LazyWincDiffView
                 ref={monacoDiffRef}
+                modelKey={`${leftSource.kind}:${leftSource.path ?? "paste"}::${rightSource.kind}:${rightSource.path ?? "paste"}`}
                 filePath={rightEditablePath || leftLabel || "diff.txt"}
                 language={language}
                 original={leftText}

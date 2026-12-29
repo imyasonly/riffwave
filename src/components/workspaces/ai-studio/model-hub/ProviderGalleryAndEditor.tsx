@@ -140,7 +140,9 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
 
   useEffect(() => {
     if (!hasCooling) return;
-    const timer = window.setInterval(() => void loadHealth(), 3000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadHealth();
+    }, 3000);
     return () => window.clearInterval(timer);
   }, [hasCooling, loadHealth]);
 

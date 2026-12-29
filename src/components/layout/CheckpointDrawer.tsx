@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileDiff, History, Plus, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isImeComposing } from "@/lib/keyboard";
@@ -25,12 +25,21 @@ export function CheckpointDrawer() {
 
   const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
-  const [selected, setSelected] = useState<ShadowCheckpointDto | null>(null);
+  const [selected, setSelected] = useState<ShadowCheckpointDto | null>(null)
   const [diffText, setDiffText] = useState<string | null>(null);
   const [deletingRef, setDeletingRef] = useState<string | null>(null);
   const [confirmDeleteRef, setConfirmDeleteRef] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const diffSeqRef = useRef(0);
+
+  useEffect(() => {
+    diffSeqRef.current += 1;
+    setSelected(null);
+    setDiffText(null);
+    setConfirmDeleteRef(null);
+    setConfirmClearAll(false);
+  }, [repoPath, checkpointDrawerOpen]);
 
   if (!checkpointDrawerOpen) return null;
 
@@ -45,11 +54,15 @@ export function CheckpointDrawer() {
   };
 
   const handleInspectDiff = async (chk: ShadowCheckpointDto) => {
+    const seq = ++diffSeqRef.current;
     setSelected(chk);
+    setConfirmDeleteRef(null);
     try {
       const diff = await riffwaveApi.gitDiffCheckpoint(repoPath, chk.refName);
+      if (seq !== diffSeqRef.current) return;
       setDiffText(diff || "与当前工作区完全一致，无差异。");
     } catch (err) {
+      if (seq !== diffSeqRef.current) return;
       setDiffText(`无法读取差异：${String(err)}`);
     }
   };
@@ -294,7 +307,7 @@ export function CheckpointDrawer() {
                 className="px-3 py-1.5 border-b flex items-center justify-between text-footnote"
                 style={{ borderColor: "var(--code-border)", backgroundColor: "var(--code-header-bg)" }}
               >
-                <span className="font-mono-code text-[var(--text-secondary)] truncate">
+                <span className="font-mono-code text-[var(--code-text)] truncate">
                   Diff vs {selected.label}
                 </span>
                 <button
@@ -303,7 +316,7 @@ export function CheckpointDrawer() {
                     setSelected(null);
                     setDiffText(null);
                   }}
-                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="text-[var(--code-muted)] hover:text-[var(--code-text)] cursor-pointer"
                 >
                   关闭
                 </button>
@@ -316,7 +329,7 @@ export function CheckpointDrawer() {
                       ? "text-[var(--status-err)]"
                       : line.startsWith("@@")
                         ? "text-[var(--accent-cyan)]"
-                        : "text-[var(--text-secondary)]";
+                        : "text-[var(--code-muted)]";
                   return (
                     <div key={i} className={color}>
                       {line}

@@ -791,6 +791,58 @@ function TreeNodeRow({
   );
 }
 
+function MdCodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const tokenized = useMemo(() => tokenizeDocument(code, lang), [code, lang]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  return (
+    <div
+      className="my-3 rounded-[var(--radius-sm)] border overflow-hidden"
+      style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)" }}
+    >
+      <div
+        className="px-3 py-1 border-b flex items-center justify-between text-caption font-mono-code"
+        style={{
+          backgroundColor: "var(--code-header-bg)",
+          borderColor: "var(--code-border)",
+          color: "var(--code-muted)",
+        }}
+      >
+        <span>{lang}</span>
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard?.writeText(code).catch(() => undefined);
+            setCopied(true);
+            if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+            timerRef.current = window.setTimeout(() => setCopied(false), 1200);
+          }}
+          className="flex items-center gap-1 hover:text-[var(--code-text)] cursor-pointer"
+        >
+          {copied ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+      </div>
+      <pre className="p-3 m-0 rw-scroll-x font-mono-code text-footnote leading-[1.6]" style={{ color: "var(--code-text)" }}>
+        {tokenized.map((toks, li) => (
+          <div key={li}>
+            {toks.length === 0 ? "\u00A0" : toks.map((t, ti) => (
+              <span key={ti} className={sanitizeTokenClass(t.cls)}>{t.text}</span>
+            ))}
+          </div>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
 /* ======================== Upgraded Markdown Rich Preview ======================== */
 
 export function MarkdownRichPreview({
@@ -800,7 +852,6 @@ export function MarkdownRichPreview({
   content: string;
   onJumpToLine?: (line: number) => void;
 }) {
-  const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const parsed = useMemo(() => {
@@ -825,45 +876,8 @@ export function MarkdownRichPreview({
         }
         i += 1;
         const codeText = codeLines.join("\n");
-        const tokenized = tokenizeDocument(codeText, fenceLang);
         blocks.push(
-          <div
-            key={`code-${blockId}`}
-            className="my-3 rounded-[var(--radius-sm)] border overflow-hidden"
-            style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)" }}
-          >
-            <div
-              className="px-3 py-1 border-b flex items-center justify-between text-caption font-mono-code"
-              style={{
-                backgroundColor: "var(--code-header-bg)",
-                borderColor: "var(--code-border)",
-                color: "var(--text-muted)",
-              }}
-            >
-              <span>{fenceLang}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(codeText);
-                  setCopiedBlock(blockId);
-                  window.setTimeout(() => setCopiedBlock(null), 1200);
-                }}
-                className="flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                {copiedBlock === blockId ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                <span>{copiedBlock === blockId ? "已复制" : "复制"}</span>
-              </button>
-            </div>
-            <pre className="p-3 m-0 rw-scroll-x font-mono-code text-footnote leading-[1.6]" style={{ color: "var(--code-text)" }}>
-              {tokenized.map((toks, li) => (
-                <div key={li}>
-                  {toks.length === 0 ? "\u00A0" : toks.map((t, ti) => (
-                    <span key={ti} className={sanitizeTokenClass(t.cls)}>{t.text}</span>
-                  ))}
-                </div>
-              ))}
-            </pre>
-          </div>
+          <MdCodeBlock key={`code-${blockId}`} lang={fenceLang} code={codeText} />
         );
         continue;
       }
@@ -1009,7 +1023,7 @@ export function MarkdownRichPreview({
     }
 
     return { blocks, toc };
-  }, [content, copiedBlock]);
+  }, [content]);
 
   const handleTocClick = (line: number) => {
     const target = bodyRef.current?.querySelector(`[data-md-heading-line="${line}"]`);
@@ -1166,6 +1180,10 @@ export function ImageZoomPreview({
 }) {
   const [zoom, setZoom] = useState(1);
 
+  useEffect(() => {
+    setZoom(1);
+  }, [src]);
+
   return (
     <div className="flex-1 flex flex-col min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
       <div
@@ -1223,15 +1241,25 @@ export function ImageZoomPreview({
 
 export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: number }) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
 
   useEffect(() => {
-    const raw = atob(base64);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-    const blob = new Blob([bytes], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-    setBlobUrl(url);
-    return () => URL.revokeObjectURL(url);
+    let url: string | null = null;
+    try {
+      setDecodeError(null);
+      const raw = atob(base64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      url = URL.createObjectURL(blob);
+      setBlobUrl(url);
+    } catch (err) {
+      setBlobUrl(null);
+      setDecodeError(err instanceof Error ? err.message : "PDF 数据解码失败");
+    }
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
   }, [base64]);
 
   return (
@@ -1242,7 +1270,11 @@ export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: num
       >
         PDF 文档预览 · {formatBytes(fileSize)}
       </div>
-      {blobUrl ? (
+      {decodeError ? (
+        <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--status-err)]">
+          无法预览该 PDF：{decodeError}
+        </div>
+      ) : blobUrl ? (
         <iframe title="PDF Preview" src={blobUrl} className="flex-1 w-full border-0" />
       ) : (
         <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">

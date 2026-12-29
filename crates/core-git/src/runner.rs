@@ -51,11 +51,8 @@ fn truncate_utf8_safe(input: &str, max_bytes: usize) -> String {
 fn classify_git_command(args: &[&str]) -> (&'static str, bool) {
     // 路径和输出格式选项位于子命令之前，分类时跳过这些全局参数。
     let mut args = args;
-    loop {
-        match args {
-            ["--literal-pathspecs", rest @ ..] | ["-c", _, rest @ ..] => args = rest,
-            _ => break,
-        }
+    while let ["--literal-pathspecs", rest @ ..] | ["-c", _, rest @ ..] = args {
+        args = rest;
     }
     let sub = args.first().copied().unwrap_or("");
     let sub2 = args.get(1).copied().unwrap_or("");
@@ -459,13 +456,32 @@ pub(crate) fn run_git_in_dir(
 
     let started = Instant::now();
     let mut child = cmd.spawn()?;
-    if let Some(bytes) = stdin_data {
-        if let Some(mut child_stdin) = child.stdin.take() {
-            child_stdin.write_all(bytes)?;
+    let output = if let Some(bytes) = stdin_data {
+        let maybe_stdin = child.stdin.take();
+        let (wait_res, write_res) = std::thread::scope(|s| {
+            let writer_handle = maybe_stdin.map(|mut child_stdin| {
+                s.spawn(move || {
+                    let res = child_stdin.write_all(bytes);
+                    drop(child_stdin);
+                    res
+                })
+            });
+            let wait_res = child.wait_with_output();
+            let write_res = writer_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or(Ok(()));
+            (wait_res, write_res)
+        });
+        let output = wait_res?;
+        if let Err(err) = write_res {
+            if err.kind() != std::io::ErrorKind::BrokenPipe && output.status.success() {
+                return Err(err.into());
+            }
         }
-    }
-
-    let output = child.wait_with_output()?;
+        output
+    } else {
+        child.wait_with_output()?
+    };
     let duration_ms = started.elapsed().as_millis() as u64;
     let exit_code = output.status.code().unwrap_or(-1);
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -565,5 +581,20 @@ mod tests {
         let t = truncate_utf8_safe(s, 7);
         assert!(t.starts_with("中文"));
         assert!(t.contains("输出已截断"));
+    }
+
+    #[test]
+    fn handles_large_stdin_without_pipe_deadlock() {
+        let payload = vec![b'x'; 256 * 1024];
+        let out = run_git_in_dir(
+            &std::env::temp_dir(),
+            &["hash-object", "--stdin"],
+            Some(&payload),
+            &[],
+        )
+        .expect("git hash-object with 256 KiB stdin should not deadlock");
+        assert_eq!(out.exit_code, 0, "stderr: {}", out.stderr);
+        let oid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(oid.len(), 40);
     }
 }

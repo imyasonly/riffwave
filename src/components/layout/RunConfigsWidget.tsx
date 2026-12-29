@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -121,6 +121,15 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
     model?: string | null;
     note?: string | null;
   } | null>(null);
+  const suggestSeqRef = useRef(0);
+  const startAllTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of startAllTimersRef.current) window.clearTimeout(id);
+      startAllTimersRef.current = [];
+    };
+  }, []);
 
   // Load shell profiles once
   useEffect(() => {
@@ -138,6 +147,10 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
 
   // Reload per-workspace scripts when workspace changes
   useEffect(() => {
+    suggestSeqRef.current += 1;
+    setSuggesting(false);
+    for (const id of startAllTimersRef.current) window.clearTimeout(id);
+    startAllTimersRef.current = [];
     const nextScripts = loadScripts(workspacePath);
     const savedActive = loadActiveId(workspacePath);
     setScripts(nextScripts);
@@ -223,9 +236,11 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
       return;
     }
     toStart.forEach((item, idx) => {
-      window.setTimeout(() => {
+      const tid = window.setTimeout(() => {
+        startAllTimersRef.current = startAllTimersRef.current.filter((id) => id !== tid);
         runLaunchScript(item, { focus: idx === 0 });
       }, idx * 140);
+      startAllTimersRef.current.push(tid);
     });
     notify("success", `正在终端中启动 ${toStart.length} 个服务`);
     onOpenChange(false);
@@ -286,6 +301,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
 
   const handleAiSuggest = async () => {
     if (suggesting) return;
+    const seq = ++suggestSeqRef.current;
     setSuggesting(true);
     try {
       const res = await riffwaveApi.suggestLaunchScripts({
@@ -295,6 +311,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
         userHint: aiHint.trim() || undefined,
         existingCommands: scripts.map(existingKeyForScript),
       });
+      if (seq !== suggestSeqRef.current) return;
       setSuggestions(res.scripts);
       setSelectedIdx(new Set(res.scripts.map((_, i) => i)));
       setSuggestMeta({ source: res.source, model: res.model, note: res.note });
@@ -302,9 +319,12 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
         notify("info", "没有发现新的可添加启动脚本", res.note || undefined);
       }
     } catch (err) {
+      if (seq !== suggestSeqRef.current) return;
       notify("error", "识别启动脚本失败", err instanceof Error ? err.message : String(err));
     } finally {
-      setSuggesting(false);
+      if (seq === suggestSeqRef.current) {
+        setSuggesting(false);
+      }
     }
   };
 

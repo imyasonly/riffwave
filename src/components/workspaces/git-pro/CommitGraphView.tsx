@@ -1,10 +1,10 @@
 import { GitFileList, GitTreeToggle, useGitFileOrder } from "./GitFileList";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui";
-import type { MonacoDiffViewHandle } from "../code-diff/MonacoDiffView";
+import type { WincDiffViewHandle } from "../code-diff/WincDiffView";
 
-const LazyMonacoDiffView = lazy(() =>
-  import("../code-diff/MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
+const LazyWincDiffView = lazy(() =>
+  import("../code-diff/WincDiffView").then((m) => ({ default: m.WincDiffView }))
 );
 import {
   ArrowDown,
@@ -241,7 +241,7 @@ export function CommitGraphView({
   const [resizing, setResizing] = useState<"leftCol" | "filesH" | null>(null);
   const resizeStartRef = useRef<{ x: number; y: number; size: number } | null>(null);
 
-  const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
+  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
@@ -296,6 +296,15 @@ export function CommitGraphView({
   useEffect(() => {
     setFavBranches(loadFavBranches(workspacePath));
     setSelectedOids([]);
+    setCompareState(null);
+    setInlineDialog(null);
+    setCtxMenu(null);
+    setFullscreenDiffOpen(false);
+    setRefDropdownOpen(false);
+    setFileSearch("");
+    setMonacoLeftText("");
+    setMonacoRightText("");
+    loadedMonacoKeyRef.current = "";
   }, [workspacePath]);
 
   useEffect(() => {
@@ -2173,7 +2182,7 @@ export function CommitGraphView({
                       </div>
                     }
                   >
-                    <LazyMonacoDiffView
+                    <LazyWincDiffView
                       ref={monacoDiffRef}
                       modelKey={monacoModelKey}
                       filePath={selectedDiffFile}
@@ -2326,7 +2335,7 @@ export function CommitGraphView({
                     </div>
                   }
                 >
-                  <LazyMonacoDiffView
+                  <LazyWincDiffView
                     modelKey={`${monacoModelKey}::fullscreen`}
                     filePath={selectedDiffFile}
                     original={monacoLeftText}

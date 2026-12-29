@@ -134,12 +134,12 @@ const CodeBlockCard = memo(function CodeBlockCard({
         style={{ backgroundColor: "var(--code-header-bg)", borderColor: "var(--code-border)" }}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[var(--text-secondary)]">{lang || "text"}</span>
+          <span className="text-[var(--code-text)]">{lang || "text"}</span>
           {streaming && (
             <span className="text-micro text-[var(--accent-primary)]">生成中…</span>
           )}
           {!streaming && (
-            <span className="text-micro text-[var(--text-muted)] tabular-nums">
+            <span className="text-micro text-[var(--code-muted)] tabular-nums">
               {lines.length} 行
             </span>
           )}
@@ -148,7 +148,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
           <button
             type="button"
             onClick={() => setWrap((v) => !v)}
-            className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
             title={wrap ? "切换为横向滚动" : "切换为自动换行"}
           >
             <WrapText className="w-3 h-3" />
@@ -158,7 +158,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
             <button
               type="button"
               onClick={isPatch ? () => navigation.previewPatch(code) : onOpenCode}
-              className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
             >
               <Code2 className="w-3 h-3" />
               <span>{isPatch ? "预览补丁" : "Code 审阅"}</span>
@@ -167,7 +167,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
           <button
             type="button"
             onClick={handleCopy}
-            className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
           >
             {copied ? (
               <>
@@ -232,7 +232,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="w-full py-1.5 border-t flex items-center justify-center gap-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          className="w-full py-1.5 border-t flex items-center justify-center gap-1 text-caption text-[var(--code-muted)] hover:bg-[var(--code-hover)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
           style={{
             backgroundColor: "var(--code-header-bg)",
             borderColor: "var(--code-border)",

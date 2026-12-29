@@ -212,7 +212,7 @@ fn decrypt_private_blob(ppk: &mut Ppk, passphrase: &str) -> Result<(), OpsError>
             "this PuTTY private key is encrypted; enter its passphrase",
         ));
     }
-    if ppk.private.is_empty() || ppk.private.len() % 16 != 0 {
+    if ppk.private.is_empty() || !ppk.private.len().is_multiple_of(16) {
         return Err(ppk_err("invalid encrypted PPK private-data length"));
     }
 
@@ -227,7 +227,9 @@ fn decrypt_private_blob(ppk: &mut Ppk, passphrase: &str) -> Result<(), OpsError>
     Ok(())
 }
 
-fn derive_keys(ppk: &Ppk, passphrase: &str) -> Result<([u8; 32], [u8; 16], Zeroizing<Vec<u8>>), OpsError> {
+type DerivedPpkKeys = ([u8; 32], [u8; 16], Zeroizing<Vec<u8>>);
+
+fn derive_keys(ppk: &Ppk, passphrase: &str) -> Result<DerivedPpkKeys, OpsError> {
     if ppk.version == 2 {
         let mut material = Zeroizing::new(Vec::with_capacity(40));
         for sequence in 0_u32..2 {
@@ -520,12 +522,14 @@ fn push_string(out: &mut Vec<u8>, value: &[u8]) -> Result<(), OpsError> {
 }
 
 fn decode_hex(value: &str) -> Result<Vec<u8>, &'static str> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err("hex value has odd length");
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let text = std::str::from_utf8(pair).map_err(|_| "invalid hex digit")?;
             u8::from_str_radix(text, 16).map_err(|_| "invalid hex digit")

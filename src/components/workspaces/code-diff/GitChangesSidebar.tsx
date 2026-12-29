@@ -233,9 +233,10 @@ function OtherRepoSection({
               <div
                 key={`${repo.repoRoot}:f:${file.path}`}
                 data-git-path={file.path}
+                data-git-other-repo="true"
                 data-git-selected={isSelected ? "true" : undefined}
                 data-git-staged={staged ? "true" : undefined}
-                className="group flex items-center pr-1.5 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]"
+                className="group flex items-center rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]"
                 style={{
                   height: rowHeight,
                   backgroundColor: isSelected ? "var(--bg-selected)" : undefined,
@@ -245,7 +246,7 @@ function OtherRepoSection({
                 <button
                   type="button"
                   onClick={() => onOpenFile(file.path, staged, repo.repoRoot)}
-                  className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden pl-2.5"
+                  className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden pl-2.5 pr-1.5"
                   style={{ paddingLeft: tree ? gitFileIndent(row.depth, -10) : 10 }}
                   aria-label={`打开 ${repo.name}/${file.path} 差异`}
                 >
@@ -271,15 +272,15 @@ function OtherRepoSection({
                       {dir}
                     </span>
                   )}
+                  <span
+                    data-git-row-tail=""
+                    className="ml-auto w-[16px] text-center font-mono-code text-caption font-semibold shrink-0"
+                    style={{ color: badge.fg }}
+                    title={`Git 状态：${badge.label}`}
+                  >
+                    {badge.label}
+                  </span>
                 </button>
-                <span
-                  data-git-row-tail=""
-                  className="w-[16px] text-center font-mono-code text-caption font-semibold shrink-0"
-                  style={{ color: badge.fg }}
-                  title={`Git 状态：${badge.label}`}
-                >
-                  {badge.label}
-                </span>
               </div>
             );
           })}
@@ -1021,8 +1022,8 @@ export function GitChangesSidebar({
       {/* Scrollable File Lists */}
       <div ref={listRef} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} className="flex-1 min-h-0 overflow-y-auto rw-scroll rw-tree-surface px-1.5 py-[4px]">
         <GitPathSurface
-          renderActions={({ path, isFolder, isStaged, close }) => {
-            if (isFolder) return null;
+          renderActions={({ path, isFolder, isStaged, anchor, close }) => {
+            if (isFolder || anchor.dataset.gitOtherRepo === "true") return null;
             const file = fileByPath.get(path);
             if (!file) return null;
             const isBusy = busy || (!isStaged && dirtyPaths.has(file.path));

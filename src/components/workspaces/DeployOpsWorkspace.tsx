@@ -10,6 +10,7 @@ import {
   ScrollText,
   Terminal,
 } from "lucide-react";
+import { Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { parseHostKeyPromptError, riffwaveApi } from "@/lib/riffwave-api";
 import { formatBytes } from "@/lib/syntax";
@@ -58,6 +59,17 @@ import { TunnelsView } from "./deploy-ops/TunnelsView";
 type OpsSubTab = "metrics" | "terminal" | "logs" | "tunnels" | "deploy" | "mcp";
 
 const SFTP_DRAWER_OPEN_KEY = "rw.ops.sftpDrawerOpen.v1";
+const OPS_SIDEBAR_WIDTH_KEY = "rw.ops.sidebarWidth.v1";
+
+function loadOpsSidebarWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(OPS_SIDEBAR_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= 210 && raw <= 400) return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 256;
+}
 
 function readStoredSftpDrawerOpen(): boolean {
   try {
@@ -74,6 +86,8 @@ export function DeployOpsWorkspace() {
     workspacePath,
     hasWorkspace,
     pickWorkspace,
+    activeTab,
+    launchpadOpen,
     setLaunchpadOpen,
     isTauri,
     sidebarOpen,
@@ -82,9 +96,20 @@ export function DeployOpsWorkspace() {
     handoffToAi,
     notify,
   } = useWorkbench();
+  const isWorkspaceVisible = !launchpadOpen && activeTab === "ops";
 
   const [subTab, setSubTab] = useState<OpsSubTab>("metrics");
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadOpsSidebarWidth);
+  const [testingHostId, setTestingHostId] = useState<string | null>(null);
   const [sftpDrawerOpen, setSftpDrawerOpen] = useState<boolean>(() => readStoredSftpDrawerOpen());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPS_SIDEBAR_WIDTH_KEY, String(Math.round(sidebarWidth)));
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarWidth]);
 
   const handleChangeSftpDrawerOpen = useCallback((open: boolean) => {
     setSftpDrawerOpen(open);
@@ -598,10 +623,12 @@ export function DeployOpsWorkspace() {
     setLoadingTunnels(false);
   }, [selectedHost?.id, getHostSnapshot]);
 
+  const validHostIds = useMemo(() => hosts.map((h) => h.id), [hosts]);
+
   // Tab-aware parallel background refresh (all calls share ONE SSH session via Rust singleflight)
   useEffect(() => {
     const hostId = selectedHost?.id ?? "";
-    if (!hostId) return;
+    if (!isWorkspaceVisible || !hostId) return;
     const snap = getHostSnapshot(hostId);
 
     if (subTab === "metrics") {
@@ -629,25 +656,29 @@ export function DeployOpsWorkspace() {
       void loadTunnels(hostId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedHost?.id, subTab, sftpDrawerOpen, isTauri]);
+  }, [isWorkspaceVisible, selectedHost?.id, subTab, sftpDrawerOpen, isTauri]);
 
   // Live Tail polling when enabled in the Log Center
   useEffect(() => {
-    if (!isTauri || !selectedHost?.id || subTab !== "logs" || logPollIntervalMs <= 0) return;
+    if (!isWorkspaceVisible || !isTauri || !selectedHost?.id || subTab !== "logs" || logPollIntervalMs <= 0) return;
     const timer = window.setInterval(() => {
-      void loadLogs(selectedHost.id, logService, { showErrorToast: false });
+      if (!document.hidden) {
+        void loadLogs(selectedHost.id, logService, { showErrorToast: false });
+      }
     }, logPollIntervalMs);
     return () => window.clearInterval(timer);
-  }, [isTauri, selectedHost?.id, subTab, logPollIntervalMs, logService, loadLogs]);
+  }, [isWorkspaceVisible, isTauri, selectedHost?.id, subTab, logPollIntervalMs, logService, loadLogs]);
 
   // Auto-poll metrics when enabled on the Metrics tab
   useEffect(() => {
-    if (!isTauri || !selectedHost?.id || subTab !== "metrics" || pollIntervalMs <= 0) return;
+    if (!isWorkspaceVisible || !isTauri || !selectedHost?.id || subTab !== "metrics" || pollIntervalMs <= 0) return;
     const timer = window.setInterval(() => {
-      void loadMetrics(selectedHost.id, false);
+      if (!document.hidden) {
+        void loadMetrics(selectedHost.id, false);
+      }
     }, pollIntervalMs);
     return () => window.clearInterval(timer);
-  }, [isTauri, selectedHost?.id, subTab, pollIntervalMs, loadMetrics]);
+  }, [isWorkspaceVisible, isTauri, selectedHost?.id, subTab, pollIntervalMs, loadMetrics]);
 
   // Trigger SFTP reload immediately when user navigates path on the active host
   const navigateRemotePath = useCallback(
@@ -687,6 +718,36 @@ export function DeployOpsWorkspace() {
     setHosts(updated);
     setSelectedHostId((prev) => (prev === hostId ? (updated[0]?.id ?? "") : prev));
     notify("info", "已删除服务器节点", target?.name);
+  };
+
+  const handleDuplicateHost = async (host: HostProfileDto) => {
+    const copy: HostProfileDto = {
+      ...host,
+      id: `host-${Date.now()}`,
+      name: `${host.name} (副本)`,
+      status: "untested",
+      latencyMs: undefined,
+    };
+    await handleSaveHost(copy, { select: true, silent: true });
+    notify("success", "已复制服务器节点", copy.name);
+  };
+
+  const handleQuickTestHost = async (host: HostProfileDto) => {
+    setTestingHostId(host.id);
+    try {
+      const res = await riffwaveApi.opsTestConnection(host.id);
+      if (res.ok) {
+        notify("success", `连接成功 (${res.latencyMs} ms)`, res.hostname || host.name);
+      } else {
+        notify("error", `连接失败：${host.name}`, res.error || "请检查网络或认证信息");
+      }
+      await refreshHosts();
+    } catch (err) {
+      if (maybeHandleHostKeyError(err, () => handleQuickTestHost(host))) return;
+      notify("error", `测试连接失败：${host.name}`, err instanceof Error ? err.message : String(err));
+    } finally {
+      setTestingHostId(null);
+    }
   };
 
   /* ==================== Process / Container / AI Handoff ==================== */
@@ -947,28 +1008,42 @@ export function DeployOpsWorkspace() {
   return (
     <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
       {sidebarOpen && (
-        <HostsSidebar
-          hosts={hosts}
-          selectedHostId={selectedHost?.id ?? ""}
-          recipeCount={recipes.length}
-          onSelectHost={(id) => {
-            activeHostIdRef.current = id;
-            setSelectedHostId(id);
-            setSelectedLogIds([]);
-          }}
-          onOpenAddHost={() => {
-            setEditingHost(null);
-            setHostModalOpen(true);
-          }}
-          onOpenEditHost={(h) => {
-            setEditingHost(h);
-            setHostModalOpen(true);
-          }}
-          onDeleteHost={handleDeleteHost}
-          onOpenImportSshConfig={() => setImportModalOpen(true)}
-          onOpenAuditLog={() => setAuditModalOpen(true)}
-          onJumpToDeploy={() => setSubTab("deploy")}
-        />
+        <>
+          <HostsSidebar
+            width={sidebarWidth}
+            hosts={hosts}
+            selectedHostId={selectedHost?.id ?? ""}
+            testingHostId={testingHostId}
+            recipeCount={recipes.length}
+            onSelectHost={(id) => {
+              activeHostIdRef.current = id;
+              setSelectedHostId(id);
+              setSelectedLogIds([]);
+            }}
+            onOpenAddHost={() => {
+              setEditingHost(null);
+              setHostModalOpen(true);
+            }}
+            onOpenEditHost={(h) => {
+              setEditingHost(h);
+              setHostModalOpen(true);
+            }}
+            onDuplicateHost={(h) => void handleDuplicateHost(h)}
+            onTestHost={(h) => void handleQuickTestHost(h)}
+            onDeleteHost={handleDeleteHost}
+            onOpenImportSshConfig={() => setImportModalOpen(true)}
+            onOpenAuditLog={() => setAuditModalOpen(true)}
+            onJumpToDeploy={() => setSubTab("deploy")}
+          />
+          <Resizable
+            orientation="vertical"
+            ariaLabel="调整主机侧边栏宽度"
+            value={sidebarWidth}
+            min={210}
+            max={400}
+            onChange={setSidebarWidth}
+          />
+        </>
       )}
 
       <section className="flex-1 flex flex-col min-w-0 min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
@@ -1149,6 +1224,7 @@ export function DeployOpsWorkspace() {
         {subTab === "terminal" && selectedHost && (
           <TerminalSftpWorkspace
             host={selectedHost}
+            validHostIds={validHostIds}
             isTauri={isTauri}
             quickCommands={quickCommands}
             onSaveQuickCommand={async (item) => {

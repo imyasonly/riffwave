@@ -96,6 +96,7 @@ interface ExpandedState {
   items: SnapshotTextItem[];
   textLeft: number;
   rowRect: { top: number; height: number; right: number };
+  interactiveRight: number;
   scrollContainer: HTMLElement | null;
   scrollRight: number;
   cold: boolean;
@@ -117,6 +118,14 @@ function findVerticalScrollContainer(el: HTMLElement): HTMLElement | null {
     node = node.parentElement;
   }
   return null;
+}
+
+function findPrimaryTarget(anchor: HTMLElement): HTMLElement {
+  return (
+    anchor.querySelector<HTMLElement>(
+      "[data-review-file], button:not([data-git-action])",
+    ) ?? anchor
+  );
 }
 
 function isRowSelected(anchor: HTMLElement): boolean {
@@ -231,6 +240,11 @@ function measureTruncatedRow(anchor: HTMLElement, cold: boolean): ExpandedState 
   const stacked =
     visible.length >= 2 && Math.abs(visible[1].rect.top - visible[0].rect.top) >= 8;
   const textLeft = Math.min(...visible.map(({ rect }) => rect.left));
+  const primaryTarget = findPrimaryTarget(anchor);
+  const interactiveRight =
+    primaryTarget !== anchor
+      ? Math.min(rowRect.right, primaryTarget.getBoundingClientRect().right)
+      : rowRect.right;
   const scrollRight = scrollContainer
     ? scrollContainer.getBoundingClientRect().right
     : rowRect.right;
@@ -251,6 +265,7 @@ function measureTruncatedRow(anchor: HTMLElement, cold: boolean): ExpandedState 
       height: rowRect.height,
       right: rowRect.right,
     },
+    interactiveRight,
     scrollContainer,
     scrollRight,
     cold,
@@ -363,6 +378,7 @@ function PathOverflowStrip({
       rowTop: expanded.rowRect.top,
       rowHeight: expanded.rowRect.height,
       rowRight: expanded.rowRect.right,
+      interactiveRight: expanded.interactiveRight,
       scrollRight: expanded.scrollRight,
       contentWidth: measured,
       viewportWidth: window.innerWidth,
@@ -379,14 +395,23 @@ function PathOverflowStrip({
     const bridgeBg = bridgeBgRef.current;
     const outerBg = outerBgRef.current;
     const shiftedBg = shiftedBgRef.current;
-    const borderColor = expanded.isSelected ? "var(--overflow-row-border)" : "transparent";
+    const showUnifiedBorder = expanded.isSelected || placement.hasSpill;
+    const borderColor = showUnifiedBorder ? "var(--overflow-row-border)" : "transparent";
+
+    if (!placement.shiftedLeft && placement.hasSpill) {
+      expanded.anchor.setAttribute("data-git-spilled", "true");
+    } else {
+      expanded.anchor.removeAttribute("data-git-spilled");
+    }
 
     if (placement.shiftedLeft) {
       if (innerBg) innerBg.style.display = "none";
       if (bridgeBg) bridgeBg.style.display = "none";
       if (outerBg) outerBg.style.display = "none";
       if (shiftedBg) shiftedBg.style.display = "block";
-      return;
+      return () => {
+        expanded.anchor.removeAttribute("data-git-spilled");
+      };
     }
 
     if (shiftedBg) shiftedBg.style.display = "none";
@@ -395,9 +420,9 @@ function PathOverflowStrip({
       // Three-segment continuous surface: inner (pointer-events-none) + bridge (padding/scrollbar gap) + outer spill
       if (innerBg) {
         innerBg.style.display = "block";
-        innerBg.style.width = `${placement.bridgeStart}px`;
-        innerBg.style.borderTopWidth = expanded.isSelected ? "1px" : "0px";
-        innerBg.style.borderBottomWidth = expanded.isSelected ? "1px" : "0px";
+        innerBg.style.width = `${placement.bridgeStart + 1}px`;
+        innerBg.style.borderTopWidth = "1px";
+        innerBg.style.borderBottomWidth = "1px";
         innerBg.style.borderRightWidth = "0px";
         innerBg.style.borderColor = borderColor;
         innerBg.style.borderTopRightRadius = "0px";
@@ -406,10 +431,10 @@ function PathOverflowStrip({
       if (bridgeBg) {
         bridgeBg.style.display = "block";
         bridgeBg.style.left = `${placement.bridgeStart}px`;
-        bridgeBg.style.width = `${Math.max(0, placement.spillOffset - placement.bridgeStart)}px`;
+        bridgeBg.style.width = `${Math.max(0, placement.spillOffset - placement.bridgeStart + 1)}px`;
         bridgeBg.style.right = "auto";
-        bridgeBg.style.borderTopWidth = expanded.isSelected ? "1px" : "0px";
-        bridgeBg.style.borderBottomWidth = expanded.isSelected ? "1px" : "0px";
+        bridgeBg.style.borderTopWidth = "1px";
+        bridgeBg.style.borderBottomWidth = "1px";
         bridgeBg.style.borderRightWidth = "0px";
         bridgeBg.style.borderColor = borderColor;
         bridgeBg.style.borderTopRightRadius = "0px";
@@ -459,6 +484,10 @@ function PathOverflowStrip({
       if (bridgeBg) bridgeBg.style.display = "none";
       if (outerBg) outerBg.style.display = "none";
     }
+
+    return () => {
+      expanded.anchor.removeAttribute("data-git-spilled");
+    };
   }, [expanded, overlayRef, hasActions]);
 
   const bgColor = expanded.isSelected
@@ -468,10 +497,7 @@ function PathOverflowStrip({
     ? ({ popover: "manual" } as Record<string, string>)
     : {};
 
-  const getPrimaryTarget = () =>
-    expanded.anchor.querySelector<HTMLElement>(
-      "[data-review-file], button:not([data-git-action])",
-    ) ?? expanded.anchor;
+  const getPrimaryTarget = () => findPrimaryTarget(expanded.anchor);
 
   const handleSurfaceClick = () => {
     getPrimaryTarget().click();
@@ -568,6 +594,7 @@ function PathOverflowStrip({
         style={{
           backgroundColor: bgColor,
           boxShadow: "var(--shadow-row-overflow)",
+          clipPath: "inset(-18px -28px -18px 0px)",
         }}
       />
 
@@ -575,7 +602,11 @@ function PathOverflowStrip({
       <div
         ref={shiftedBgRef}
         aria-hidden="true"
-        className="hidden pointer-events-none absolute inset-0 rounded-[var(--radius-sm)] border border-[var(--overflow-row-border)]"
+        onClick={handleSurfaceClick}
+        onDoubleClick={handleSurfaceDoubleClick}
+        onContextMenu={handleSurfaceContextMenu}
+        onWheel={handleSurfaceWheel}
+        className="hidden pointer-events-auto cursor-pointer absolute inset-0 rounded-[var(--radius-sm)] border border-[var(--overflow-row-border)]"
         style={{
           backgroundColor: bgColor,
           boxShadow: "var(--shadow-row-overflow)",
@@ -645,7 +676,7 @@ function PathOverflowStrip({
         </div>
         {hasActions && (
           <div
-            className="pointer-events-auto flex items-center gap-0.5 ml-2 shrink-0"
+            className="pointer-events-none flex items-center gap-0.5 ml-2 shrink-0 [&>*]:pointer-events-auto"
             onPointerDown={(e) => e.stopPropagation()}
           >
             {actionsNode}
@@ -709,9 +740,10 @@ export function GitPathSurface({
     });
   }, [clearExpanded]);
 
-  // Keep data-git-expanded="true" synchronized with the active anchor
-  useEffect(() => {
-    const anchor = expanded?.anchor;
+  // Keep data-git-expanded="true" and anchor ref synchronized before first paint
+  useLayoutEffect(() => {
+    const anchor = expanded?.anchor ?? null;
+    expandedAnchorRef.current = anchor;
     if (!anchor) return;
     anchor.setAttribute("data-git-expanded", "true");
     return () => {
@@ -719,9 +751,8 @@ export function GitPathSurface({
     };
   }, [expanded?.anchor]);
 
-  // Sync ref and warm-sweep timestamp
+  // Sync warm-sweep timestamp
   useEffect(() => {
-    expandedAnchorRef.current = expanded?.anchor ?? null;
     if (expanded) {
       lastExpandedAtRef.current = performance.now();
     }
@@ -769,17 +800,34 @@ export function GitPathSurface({
       }
       clearExpanded();
     };
+    const sc = expanded.scrollContainer;
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      if (
+        target === window ||
+        target === document ||
+        target === sc ||
+        (target instanceof Node && (!sc || target.contains(sc)))
+      ) {
+        clearExpanded();
+      }
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("contextmenu", clearExpanded, true);
     window.addEventListener("blur", clearExpanded);
-    window.addEventListener("scroll", clearExpanded, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", clearExpanded);
 
-    const sc = expanded.scrollContainer;
+    const initScrollW = sc?.clientWidth ?? 0;
+    const initScrollH = sc?.clientHeight ?? 0;
     const ro =
       sc && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => clearExpanded())
+        ? new ResizeObserver(() => {
+            if (sc.clientWidth !== initScrollW || sc.clientHeight !== initScrollH) {
+              clearExpanded();
+            }
+          })
         : null;
     if (ro && sc) ro.observe(sc);
 
@@ -812,7 +860,7 @@ export function GitPathSurface({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("contextmenu", clearExpanded, true);
       window.removeEventListener("blur", clearExpanded);
-      window.removeEventListener("scroll", clearExpanded, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", clearExpanded);
       ro?.disconnect();
       mo?.disconnect();

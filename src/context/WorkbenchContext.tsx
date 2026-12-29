@@ -1,5 +1,6 @@
 import type { CodeLocation } from "@/lib/code-location";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useKeymap } from "@/context/KeymapContext";
@@ -407,6 +408,13 @@ function loadRecentWorkspaces(): RecentWorkspace[] {
   }
 }
 
+function applyThemeToDocument(preset: ThemePresetId): ThemeMode {
+  const meta = THEME_PRESETS.find((p) => p.id === preset) ?? THEME_PRESETS[0];
+  document.documentElement.setAttribute("data-theme-preset", meta.id);
+  document.documentElement.setAttribute("data-theme", meta.mode);
+  return meta.mode;
+}
+
 function resolveInitialPreset(): ThemePresetId {
   const params = new URLSearchParams(window.location.search);
   const qPreset = params.get("preset") as ThemePresetId | null;
@@ -792,10 +800,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const themeMeta = THEME_PRESETS.find((p) => p.id === themePreset) ?? THEME_PRESETS[0];
   const theme: ThemeMode = themeMeta.mode;
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme-preset", themePreset);
-    document.documentElement.setAttribute("data-theme", theme);
+  useLayoutEffect(() => {
+    const mode = applyThemeToDocument(themePreset);
     localStorage.setItem(KEY_THEME_PRESET, themePreset);
+    window.dispatchEvent(
+      new CustomEvent("riffwave:theme-applied", {
+        detail: { preset: themePreset, mode },
+      })
+    );
   }, [themePreset, theme]);
 
   useEffect(() => {
@@ -942,16 +954,32 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     }
   }, [settingsOpen]);
 
+  const themePresetRef = useRef(themePreset);
+  themePresetRef.current = themePreset;
+
   const setThemePreset = useCallback((preset: ThemePresetId) => {
-    runViewTransition(() => setThemePresetState(preset), { kind: "theme" });
+    runViewTransition(() => {
+      const mode = applyThemeToDocument(preset);
+      try {
+        flushSync(() => {
+          setThemePresetState(preset);
+        });
+      } catch {
+        setThemePresetState(preset);
+      }
+      window.dispatchEvent(
+        new CustomEvent("riffwave:theme-applied", {
+          detail: { preset, mode },
+        })
+      );
+    }, { kind: "theme" });
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemePresetState((prev) => {
-      const current = THEME_PRESETS.find((p) => p.id === prev);
-      return current?.mode === "dark" ? "paper" : "obsidian";
-    });
-  }, []);
+    const current = THEME_PRESETS.find((p) => p.id === themePresetRef.current);
+    const next: ThemePresetId = current?.mode === "dark" ? "paper" : "obsidian";
+    setThemePreset(next);
+  }, [setThemePreset]);
 
   const recordRecentWorkspace = useCallback((trimmed: string) => {
     setRecentWorkspaces((prev) => {
@@ -1604,6 +1632,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     }
     if (typeof document !== "undefined") {
       document.documentElement.lang = preferences.language;
+      window.dispatchEvent(
+        new CustomEvent("riffwave:language-applied", {
+          detail: { language: preferences.language },
+        })
+      );
     }
     applyAppearancePreferences(preferences);
     void applyAppIcon(preferences.appIcon);
@@ -1682,7 +1715,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         toggleBottomPanel();
       }),
       subscribeAction("workbench.modelHub", () => {
-        openSettings("appearance");
+        openModelHub("providers");
       }),
       subscribeAction("workbench.navAi", () => setActiveTab("ai")),
       subscribeAction("workbench.navCode", () => setActiveTab("code")),
@@ -1694,7 +1727,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     return () => {
       for (const unsub of unsubs) unsub();
     };
-  }, [openSettings, setActiveTab, subscribeAction, toggleBottomPanel]);
+  }, [openModelHub, setActiveTab, subscribeAction, toggleBottomPanel]);
 
   // Track unread Git warnings/errors when Git Console tab is not open
   useEffect(() => {

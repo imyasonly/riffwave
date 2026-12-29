@@ -39,6 +39,7 @@ function readStoredFollowCwd(): boolean {
 
 interface TerminalSftpWorkspaceProps {
   host: HostProfileDto;
+  validHostIds?: string[];
   isTauri: boolean;
   quickCommands: QuickCommandDto[];
   onSaveQuickCommand: (item: QuickCommandDto) => Promise<void>;
@@ -77,6 +78,7 @@ interface TerminalSftpWorkspaceProps {
 
 export function TerminalSftpWorkspace({
   host,
+  validHostIds,
   isTauri,
   quickCommands,
   onSaveQuickCommand,
@@ -198,6 +200,7 @@ export function TerminalSftpWorkspace({
       <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         <SshTerminalPane
           host={host}
+          validHostIds={validHostIds}
           isTauri={isTauri}
           quickCommands={quickCommands}
           onSaveQuickCommand={onSaveQuickCommand}

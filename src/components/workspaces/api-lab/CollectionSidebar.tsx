@@ -215,6 +215,28 @@ export function CollectionSidebar({
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-2 space-y-2.5">
+            {groupedRequests.length > 1 && !filterQuery.trim() && (
+              <div className="flex justify-end px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allCollapsed = groupedRequests.every(([col]) => Boolean(collapsedGroups[col]));
+                    if (allCollapsed) {
+                      setCollapsedGroups({});
+                    } else {
+                      const next: Record<string, boolean> = {};
+                      for (const [col] of groupedRequests) next[col] = true;
+                      setCollapsedGroups(next);
+                    }
+                  }}
+                  className="text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {groupedRequests.every(([col]) => Boolean(collapsedGroups[col]))
+                    ? "全部展开"
+                    : "全部折叠"}
+                </button>
+              </div>
+            )}
             {groupedRequests.length === 0 ? (
               <div className="px-3 py-10 text-center space-y-1.5">
                 <div className="text-body-sm font-medium text-[var(--text-secondary)]">
@@ -228,7 +250,7 @@ export function CollectionSidebar({
               </div>
             ) : (
               groupedRequests.map(([collection, items]) => {
-                const collapsed = Boolean(collapsedGroups[collection]);
+                const collapsed = !filterQuery.trim() && Boolean(collapsedGroups[collection]);
                 return (
                   <div key={collection} className="space-y-1">
                     <button

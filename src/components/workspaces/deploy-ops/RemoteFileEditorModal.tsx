@@ -144,6 +144,17 @@ export function RemoteFileEditorModal({
               if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                 e.preventDefault();
                 void handleSave();
+              } else if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                const el = e.currentTarget;
+                const start = el.selectionStart;
+                const end = el.selectionEnd;
+                const next = content.slice(0, start) + "  " + content.slice(end);
+                setContent(next);
+                if (confirmDiscard) setConfirmDiscard(false);
+                requestAnimationFrame(() => {
+                  el.selectionStart = el.selectionEnd = start + 2;
+                });
               }
             }}
             spellCheck={false}

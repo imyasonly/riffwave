@@ -64,7 +64,10 @@ async function getHighlighter(): Promise<Highlighter> {
       });
       highlighterInstance = hl;
       return hl;
-    })();
+    })().catch((err) => {
+      highlighterPromise = null;
+      throw err;
+    });
   }
   return highlighterPromise;
 }

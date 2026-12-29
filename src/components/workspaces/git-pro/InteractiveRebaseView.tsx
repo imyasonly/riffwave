@@ -75,6 +75,14 @@ export function InteractiveRebaseView({
   const [loadingPreview, setLoadingPreview] = useState(false);
 
   useEffect(() => {
+    setPreviewOid(null);
+    setPreviewFiles([]);
+    setPreviewSelectedFile("");
+    setPreviewDiff(null);
+    setConfirmExecute(false);
+  }, [workspacePath]);
+
+  useEffect(() => {
     if (!previewOid || !workspacePath) {
       setPreviewFiles([]);
       setPreviewSelectedFile("");

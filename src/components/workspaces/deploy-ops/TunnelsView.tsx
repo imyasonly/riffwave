@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowLeftRight,
   Check,
@@ -57,6 +57,13 @@ export function TunnelsView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFormOpen(false);
+    setEditingId(null);
+    setConfirmDeleteId(null);
+    setErrorMsg("");
+  }, [host.id]);
 
   const openCreate = () => {
     setEditingId(null);

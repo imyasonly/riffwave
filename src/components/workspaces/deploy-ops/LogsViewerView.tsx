@@ -249,11 +249,18 @@ export function LogsViewerView({
   const isFileSource = logService.startsWith("/");
   const isBookmarked = logService !== "all" && bookmarks.includes(logService);
 
-  // Auto-follow bottom when logs refresh
+  // Auto-follow bottom when logs refresh (works for both virtualized and wrapped modes)
   useEffect(() => {
-    if (!followBottom || wrapLines) return;
+    if (!followBottom) return;
     const el = scrollRef.current;
     if (!el) return;
+    if (wrapLines) {
+      const raf = requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+        setAtBottom(true);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
     const targetTop = Math.max(0, items.length * ROW_HEIGHT + 28 - el.clientHeight);
     el.scrollTop = targetTop;
     setScrollTop(targetTop);

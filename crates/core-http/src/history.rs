@@ -13,6 +13,17 @@ use crate::error::HttpError;
 use crate::models::{HistoryEntry, RequestSpec, ResponseSnapshot};
 
 pub const DEFAULT_HISTORY_CAPACITY: usize = 200;
+const MAX_HISTORY_BODY_CHARS: usize = 64 * 1024;
+
+fn truncate_history_body(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}\n... [历史记录体已截断]")
+    } else {
+        prefix
+    }
+}
 
 /// In-memory bounded ring buffer storing recent HTTP executions (newest-first listing).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,9 +76,11 @@ impl RequestHistory {
     pub fn record(
         &mut self,
         request: RequestSpec,
-        response: ResponseSnapshot,
+        mut response: ResponseSnapshot,
         environment: Option<String>,
     ) -> HistoryEntry {
+        response.raw_body = truncate_history_body(&response.raw_body, MAX_HISTORY_BODY_CHARS);
+        response.pretty_body = truncate_history_body(&response.pretty_body, MAX_HISTORY_BODY_CHARS);
         let resolved_url = if !response.final_url.is_empty() {
             response.final_url.clone()
         } else {

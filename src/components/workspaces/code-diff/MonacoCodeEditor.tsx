@@ -206,6 +206,44 @@ function rememberPosition(key: string, editor: Monaco.editor.IStandaloneCodeEdit
 // 恢复编辑器时，已消费的跳转请求不再覆盖保存的光标位置。
 const appliedJumps = new WeakSet<object>();
 
+const MAX_DETACHED_MONACO_MODELS = 20;
+const MAX_CACHED_VIEW_STATES = 40;
+const recentModelUris: string[] = [];
+
+function touchAndPruneMonacoModels(m: typeof Monaco, activeUri: string): string[] {
+  const idx = recentModelUris.indexOf(activeUri);
+  if (idx >= 0) recentModelUris.splice(idx, 1);
+  recentModelUris.push(activeUri);
+
+  const attached = new Set<string>();
+  for (const ed of m.editor.getEditors()) {
+    const u = ed.getModel()?.uri.toString();
+    if (u) attached.add(u);
+  }
+
+  const detached = m.editor
+    .getModels()
+    .filter((mdl) => !mdl.isDisposed() && !attached.has(mdl.uri.toString()));
+  if (detached.length <= MAX_DETACHED_MONACO_MODELS) return [];
+
+  const disposedUris: string[] = [];
+  detached.sort((a, b) => {
+    const ia = recentModelUris.indexOf(a.uri.toString());
+    const ib = recentModelUris.indexOf(b.uri.toString());
+    return (ia === -1 ? -1 : ia) - (ib === -1 ? -1 : ib);
+  });
+  const excess = detached.length - MAX_DETACHED_MONACO_MODELS;
+  for (let i = 0; i < excess; i++) {
+    const mdl = detached[i];
+    const u = mdl.uri.toString();
+    mdl.dispose();
+    disposedUris.push(u);
+    const rIdx = recentModelUris.indexOf(u);
+    if (rIdx >= 0) recentModelUris.splice(rIdx, 1);
+  }
+  return disposedUris;
+}
+
 export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEditorProps>(
   function MonacoCodeEditor(
     {
@@ -894,7 +932,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
 
       const m = initMonaco();
       monacoRef.current = m;
-      syncMonacoTheme(theme);
+      syncMonacoTheme(theme, themePreset);
 
       const editor = m.editor.create(el, { ...buildOptions(), model: null });
       editorRef.current = editor;
@@ -1110,7 +1148,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
 
     // Theme sync
     useEffect(() => {
-      syncMonacoTheme(theme);
+      syncMonacoTheme(theme, themePreset);
     }, [theme, themePreset]);
 
     // Options sync
@@ -1145,6 +1183,16 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           suppressEmitRef.current = false;
         }
         activeUriRef.current = uriString;
+        const disposedUris = touchAndPruneMonacoModels(m, uriString);
+        for (const du of disposedUris) {
+          viewStatesRef.current.delete(du);
+          loadedOnceRef.current.delete(du);
+        }
+        while (viewStatesRef.current.size > MAX_CACHED_VIEW_STATES) {
+          const oldest = viewStatesRef.current.keys().next().value;
+          if (!oldest) break;
+          viewStatesRef.current.delete(oldest);
+        }
         const hasPendingJump =
           pendingJumpRef.current !== null &&
           !appliedJumps.has(pendingJumpRef.current);

@@ -1,4 +1,5 @@
 import { useMemo, useState, type RefObject } from "react";
+import { Switch } from "@/components/ui";
 import { isImeComposing } from "@/lib/keyboard";
 import {
   ClipboardCheck,
@@ -831,31 +832,16 @@ export function RequestTabsPane({
                   关闭后将直接返回 301 / 302 响应头与 Location 目标地址
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={activeReq.followRedirects}
-                onClick={() =>
+              <Switch
+                ariaLabel="自动跟随 HTTP 重定向"
+                checked={activeReq.followRedirects}
+                onChange={(checked) =>
                   onChangeReq({
                     ...activeReq,
-                    followRedirects: !activeReq.followRedirects,
+                    followRedirects: checked,
                   })
                 }
-                className="w-10 h-5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 flex items-center"
-                style={{
-                  backgroundColor: activeReq.followRedirects
-                    ? "var(--accent-primary)"
-                    : "var(--bg-active)",
-                  justifyContent: activeReq.followRedirects
-                    ? "flex-end"
-                    : "flex-start",
-                }}
-              >
-                <span
-                  className="w-4 h-4 rounded-full block"
-                  style={{ backgroundColor: "var(--accent-fg)" }}
-                />
-              </button>
+              />
             </div>
           </div>
         )}

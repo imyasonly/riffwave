@@ -1,30 +1,67 @@
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, FileText, FolderOpen, Home, RefreshCw } from "lucide-react";
-import { CheckpointDrawer } from "@/components/layout/CheckpointDrawer";
-import { CommandPalette } from "@/components/layout/CommandPalette";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { AlertTriangle, FileText, FolderOpen, Home, Loader2, RefreshCw } from "lucide-react";
 import { IconRail } from "@/components/layout/IconRail";
-import { KeymapSettingsModal } from "@/components/layout/KeymapSettingsModal";
 import { NativeContextMenuGuard } from "@/components/layout/NativeContextMenuGuard";
 import { OpenWorkspaceConfirmModal } from "@/components/layout/OpenWorkspaceConfirmModal";
-import { SettingsCenterModal } from "@/components/layout/SettingsCenterModal";
 import { SplashIconHandoff, StartupSplash } from "@/components/layout/StartupSplash";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { ToastStack } from "@/components/layout/ToastStack";
 import { TopHeader } from "@/components/layout/TopHeader";
-import { WorkspaceLaunchpad } from "@/components/layout/WorkspaceLaunchpad";
 import { WorkbenchBottomPanel } from "@/components/terminal/WorkbenchBottomPanel";
-import { AiStudioWorkspace } from "@/components/workspaces/AiStudioWorkspace";
-import { ModelGatewayHubModal } from "@/components/workspaces/ai-studio/ModelGatewayHubModal";
-import { PluginsConnectorsModal } from "@/components/workspaces/ai-studio/PluginsConnectorsModal";
-import { ApiLabWorkspace } from "@/components/workspaces/ApiLabWorkspace";
-import { CodeDiffWorkspace } from "@/components/workspaces/CodeDiffWorkspace";
-import { DatabaseWorkspace } from "@/components/workspaces/DatabaseWorkspace";
-import { DeployOpsWorkspace } from "@/components/workspaces/DeployOpsWorkspace";
-import { KeymapProvider } from "@/context/KeymapContext";
+import { KeymapProvider, useKeymap } from "@/context/KeymapContext";
 import { ToastProvider } from "@/context/ToastContext";
 import { WorkbenchProvider, useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
 import { isTauriRuntime } from "@/lib/riffwave-api";
+
+const LazyAiStudioWorkspace = lazy(() =>
+  import("@/components/workspaces/AiStudioWorkspace").then((m) => ({ default: m.AiStudioWorkspace }))
+);
+const LazyCodeDiffWorkspace = lazy(() =>
+  import("@/components/workspaces/CodeDiffWorkspace").then((m) => ({ default: m.CodeDiffWorkspace }))
+);
+const LazyApiLabWorkspace = lazy(() =>
+  import("@/components/workspaces/ApiLabWorkspace").then((m) => ({ default: m.ApiLabWorkspace }))
+);
+const LazyDatabaseWorkspace = lazy(() =>
+  import("@/components/workspaces/DatabaseWorkspace").then((m) => ({ default: m.DatabaseWorkspace }))
+);
+const LazyDeployOpsWorkspace = lazy(() =>
+  import("@/components/workspaces/DeployOpsWorkspace").then((m) => ({ default: m.DeployOpsWorkspace }))
+);
+const LazySettingsCenterModal = lazy(() =>
+  import("@/components/layout/SettingsCenterModal").then((m) => ({ default: m.SettingsCenterModal }))
+);
+const LazyKeymapSettingsModal = lazy(() =>
+  import("@/components/layout/KeymapSettingsModal").then((m) => ({ default: m.KeymapSettingsModal }))
+);
+const LazyModelGatewayHubModal = lazy(() =>
+  import("@/components/workspaces/ai-studio/ModelGatewayHubModal").then((m) => ({ default: m.ModelGatewayHubModal }))
+);
+const LazyPluginsConnectorsModal = lazy(() =>
+  import("@/components/workspaces/ai-studio/PluginsConnectorsModal").then((m) => ({ default: m.PluginsConnectorsModal }))
+);
+const LazyCommandPalette = lazy(() =>
+  import("@/components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
+const LazyCheckpointDrawer = lazy(() =>
+  import("@/components/layout/CheckpointDrawer").then((m) => ({ default: m.CheckpointDrawer }))
+);
+const LazyWorkspaceLaunchpad = lazy(() =>
+  import("@/components/layout/WorkspaceLaunchpad").then((m) => ({ default: m.WorkspaceLaunchpad }))
+);
+
+function WorkspaceLoadingFallback() {
+  return (
+    <div
+      className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]"
+      style={{ backgroundColor: "var(--bg-canvas)" }}
+    >
+      <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+      <span>加载工作区…</span>
+    </div>
+  );
+}
 
 class WorkspaceErrorBoundary extends Component<
   { resetKey: string; children: ReactNode },
@@ -158,7 +195,13 @@ function WorkbenchShell() {
     splashReplayNonce,
     splashCinematic,
     setSplashFlying,
+    settingsOpen,
+    modelHubOpen,
+    pluginsHubOpen,
+    commandPaletteOpen,
+    checkpointDrawerOpen,
   } = useWorkbench();
+  const { keymapModalOpen } = useKeymap();
   const isAiEnabled = enabledModules.includes("ai");
   const isCodeEnabled = enabledModules.includes("code");
   const isApiEnabled = enabledModules.includes("api");
@@ -173,6 +216,19 @@ function WorkbenchShell() {
   const [codeMounted, setCodeMounted] = useState(false);
   const [aiMounted, setAiMounted] = useState(() => isAiEnabled && activeTab === "ai" && !launchpadOpen);
   const [dbMounted, setDbMounted] = useState(() => isDbEnabled && activeTab === "db" && !launchpadOpen);
+  const [opsMounted, setOpsMounted] = useState(() => isOpsEnabled && activeTab === "ops" && !launchpadOpen);
+  const [settingsEverOpened, setSettingsEverOpened] = useState(settingsOpen);
+  const [keymapEverOpened, setKeymapEverOpened] = useState(keymapModalOpen);
+  const [modelHubEverOpened, setModelHubEverOpened] = useState(modelHubOpen);
+  const [pluginsEverOpened, setPluginsEverOpened] = useState(pluginsHubOpen);
+  const [commandPaletteEverOpened, setCommandPaletteEverOpened] = useState(commandPaletteOpen);
+  const [checkpointEverOpened, setCheckpointEverOpened] = useState(checkpointDrawerOpen);
+  useEffect(() => { if (settingsOpen) setSettingsEverOpened(true); }, [settingsOpen]);
+  useEffect(() => { if (keymapModalOpen) setKeymapEverOpened(true); }, [keymapModalOpen]);
+  useEffect(() => { if (modelHubOpen) setModelHubEverOpened(true); }, [modelHubOpen]);
+  useEffect(() => { if (pluginsHubOpen) setPluginsEverOpened(true); }, [pluginsHubOpen]);
+  useEffect(() => { if (commandPaletteOpen) setCommandPaletteEverOpened(true); }, [commandPaletteOpen]);
+  useEffect(() => { if (checkpointDrawerOpen) setCheckpointEverOpened(true); }, [checkpointDrawerOpen]);
   const [showSplash, setShowSplash] = useState(
     () => !isTauriRuntime() && preferences.startupSplashEnabled
   );
@@ -211,9 +267,18 @@ function WorkbenchShell() {
     }
   }, [activeTab, isDbEnabled, launchpadOpen]);
 
+  useEffect(() => {
+    if (!isOpsEnabled) {
+      setOpsMounted(false);
+    } else if (!launchpadOpen && activeTab === "ops") {
+      setOpsMounted(true);
+    }
+  }, [activeTab, isOpsEnabled, launchpadOpen]);
+
   const showCode = !launchpadOpen && isCodeEnabled && isCodeOrGit;
   const showAi = !launchpadOpen && isAiEnabled && activeTab === "ai";
   const showDb = !launchpadOpen && isDbEnabled && activeTab === "db";
+  const showOps = !launchpadOpen && isOpsEnabled && activeTab === "ops";
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
@@ -223,48 +288,56 @@ function WorkbenchShell() {
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
             <WorkspaceErrorBoundary resetKey={launchpadOpen ? "launchpad" : activeTab}>
-              {aiMounted && isAiEnabled && (
-                <div className={showAi ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
-                  <AiStudioWorkspace />
-                </div>
-              )}
-              {codeMounted && isCodeEnabled && canRenderCode && (
-                <div className={showCode ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
-                  <CodeDiffWorkspace />
-                </div>
-              )}
-              {apiMounted && isApiEnabled && hasWorkspace && (
-                <div className={activeTab === "api" && !launchpadOpen ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
-                  <ApiLabWorkspace key={workspacePath} />
-                </div>
-              )}
-              {dbMounted && isDbEnabled && (
-                <div className={showDb ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
-                  <DatabaseWorkspace />
-                </div>
-              )}
-              {launchpadOpen ? (
-                <WorkspaceLaunchpad />
-              ) : (
-                <>
-                  {isCodeEnabled && isCodeOrGit && !canRenderCode && <EmptyWorkspaceGate moduleName="Code & Git" />}
-                  {isApiEnabled && activeTab === "api" && !hasWorkspace && <EmptyWorkspaceGate moduleName="API Lab" />}
-                  {isOpsEnabled && activeTab === "ops" && <DeployOpsWorkspace />}
-                </>
-              )}
+              <Suspense fallback={<WorkspaceLoadingFallback />}>
+                {aiMounted && isAiEnabled && (
+                  <div className={showAi ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                    <LazyAiStudioWorkspace />
+                  </div>
+                )}
+                {codeMounted && isCodeEnabled && canRenderCode && (
+                  <div className={showCode ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                    <LazyCodeDiffWorkspace />
+                  </div>
+                )}
+                {apiMounted && isApiEnabled && hasWorkspace && (
+                  <div className={activeTab === "api" && !launchpadOpen ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                    <LazyApiLabWorkspace key={workspacePath} />
+                  </div>
+                )}
+                {dbMounted && isDbEnabled && (
+                  <div className={showDb ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                    <LazyDatabaseWorkspace />
+                  </div>
+                )}
+                {opsMounted && isOpsEnabled && (
+                  <div className={showOps ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                    <LazyDeployOpsWorkspace />
+                  </div>
+                )}
+                {launchpadOpen ? (
+                  <LazyWorkspaceLaunchpad />
+                ) : (
+                  <>
+                    {isCodeEnabled && isCodeOrGit && !canRenderCode && <EmptyWorkspaceGate moduleName="Code & Git" />}
+                    {isApiEnabled && activeTab === "api" && !hasWorkspace && <EmptyWorkspaceGate moduleName="API Lab" />}
+                  </>
+                )}
+              </Suspense>
             </WorkspaceErrorBoundary>
           </main>
           <WorkbenchBottomPanel />
         </div>
       </div>
       <StatusBar />
-      <CheckpointDrawer />
-      <CommandPalette />
       <OpenWorkspaceConfirmModal />
-      <SettingsCenterModal />
-      <KeymapSettingsModal />
-      <ModelGatewayHubModal />
-      <PluginsConnectorsModal />
+      <Suspense fallback={null}>
+        {checkpointEverOpened && <LazyCheckpointDrawer />}
+        {commandPaletteEverOpened && <LazyCommandPalette />}
+        {settingsEverOpened && <LazySettingsCenterModal />}
+        {keymapEverOpened && <LazyKeymapSettingsModal />}
+        {modelHubEverOpened && <LazyModelGatewayHubModal />}
+        {pluginsEverOpened && <LazyPluginsConnectorsModal />}
+      </Suspense>
       <ToastStack />
       <NativeContextMenuGuard />
       <SplashIconHandoff onFlyingChange={setSplashFlying} />

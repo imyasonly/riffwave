@@ -67,10 +67,11 @@ fn initialize_result(params: &Value) -> Value {
         .get("protocolVersion")
         .and_then(Value::as_str)
         .unwrap_or(LATEST_PROTOCOL_VERSION);
-    let negotiated = SUPPORTED_PROTOCOL_VERSIONS
-        .contains(&requested)
-        .then_some(requested)
-        .unwrap_or(LATEST_PROTOCOL_VERSION);
+    let negotiated = if SUPPORTED_PROTOCOL_VERSIONS.contains(&requested) {
+        requested
+    } else {
+        LATEST_PROTOCOL_VERSION
+    };
     json!({
         "protocolVersion": negotiated,
         "capabilities": {

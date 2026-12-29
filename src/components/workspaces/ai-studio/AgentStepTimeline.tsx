@@ -443,9 +443,9 @@ export function AgentStepTimeline({
                     borderColor: call.isError ? "var(--status-err)" : "var(--code-border)",
                   }}
                 >
-                  <summary className="list-none flex items-center gap-2 px-2.5 py-1.5 text-footnote cursor-pointer select-none hover:bg-[var(--bg-hover)] transition-colors" style={{ backgroundColor: "var(--code-header-bg)" }}>
-                    <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0 transition-transform duration-150 group-open/tool:rotate-90" />
-                    <Terminal className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                  <summary className="list-none flex items-center gap-2 px-2.5 py-1.5 text-footnote cursor-pointer select-none hover:bg-[var(--code-hover)] transition-colors" style={{ backgroundColor: "var(--code-header-bg)" }}>
+                    <ChevronRight className="w-3 h-3 text-[var(--code-muted)] shrink-0 transition-transform duration-150 group-open/tool:rotate-90" />
+                    <Terminal className="w-3.5 h-3.5 text-[var(--code-muted)] shrink-0" />
                     <span className="font-mono-code text-caption text-[var(--code-text)] truncate flex-1">
                       {call.summary || "run_command"}
                     </span>
@@ -459,7 +459,7 @@ export function AgentStepTimeline({
                       {call.isError ? "失败" : "成功"}
                     </span>
                     {call.durationMs > 0 && (
-                      <span className="font-mono-code text-caption text-[var(--text-muted)] shrink-0">
+                      <span className="font-mono-code text-caption text-[var(--code-muted)] shrink-0">
                         {call.durationMs} ms
                       </span>
                     )}

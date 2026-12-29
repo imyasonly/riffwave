@@ -722,6 +722,84 @@ pub async fn db_test_connection(
 }
 
 #[tauri::command]
+pub async fn db_test_connection_draft(
+    state: State<'_, DbState>,
+    ops_state: State<'_, OpsState>,
+    connection: UiDbConnectionProfile,
+) -> Result<DbConnectionTestResult, String> {
+    let id = connection.id.trim().to_string();
+    let existing = if !id.is_empty() {
+        state
+            .data
+            .lock()
+            .ok()
+            .and_then(|guard| guard.connections.iter().find(|c| c.id == id).cloned())
+    } else {
+        None
+    };
+
+    let password = match connection.password.as_deref() {
+        Some(p) if !p.is_empty() => Some(p.to_string()),
+        _ => existing.as_ref().and_then(|e| e.password.clone()),
+    };
+    let uri = match connection.uri.as_deref() {
+        Some(u) if !u.is_empty() => Some(u.to_string()),
+        _ => existing.as_ref().and_then(|e| e.uri.clone()),
+    };
+
+    let temp_id = if id.is_empty() {
+        format!("__draft_{}", Uuid::new_v4())
+    } else {
+        format!("__draft_{id}")
+    };
+
+    let profile = DbConnectionProfile {
+        id: temp_id.clone(),
+        name: connection.name.trim().to_string(),
+        group: connection.group.trim().to_string(),
+        engine: connection.engine,
+        environment: connection.environment,
+        host: connection.host.trim().to_string(),
+        port: if connection.port == 0 {
+            connection.engine.default_port()
+        } else {
+            connection.port
+        },
+        database: connection.database.filter(|s| !s.trim().is_empty()),
+        username: connection.username.filter(|s| !s.trim().is_empty()),
+        password,
+        file_path: connection.file_path.filter(|s| !s.trim().is_empty()),
+        auth_source: connection.auth_source.filter(|s| !s.trim().is_empty()),
+        uri,
+        tls_mode: connection.tls_mode,
+        read_only: connection.read_only,
+        mcp_access: connection.mcp_access,
+        ssh_host_id: connection.ssh_host_id.filter(|s| !s.trim().is_empty()),
+        connect_timeout_secs: connection.connect_timeout_secs.max(5),
+        notes: connection.notes.filter(|s| !s.trim().is_empty()),
+        last_connected_at: None,
+    };
+
+    let ep = state.resolve_endpoint(&profile, &ops_state).await?;
+    let res = driver_for(profile.engine)
+        .test_connection(&profile, ep.as_ref())
+        .await
+        .map_err(|e| e.to_string());
+    state.drop_tunnel(&temp_id).await;
+    let res = res?;
+
+    if existing.is_some() {
+        state.mark_status(
+            &id,
+            if res.ok { "online" } else { "offline" },
+            Some(res.latency_ms),
+            res.server_version.clone(),
+        );
+    }
+    Ok(res)
+}
+
+#[tauri::command]
 pub fn db_parse_uri(uri: String) -> Result<ParsedDbUri, String> {
     parse_connection_uri(&uri).map_err(|e| e.to_string())
 }

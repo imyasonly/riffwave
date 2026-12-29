@@ -165,11 +165,23 @@ export function ExplorerSidebar({
   const isFiltering = deferredFilter.trim().length > 0;
 
   useEffect(() => {
+    const typeAhead = typeAheadRef.current;
     return () => {
       if (locatePulseTimerRef.current !== null) window.clearTimeout(locatePulseTimerRef.current);
       if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      if (typeAhead.timer !== null) window.clearTimeout(typeAhead.timer);
     };
   }, []);
+
+  useEffect(() => {
+    setTreeFilter("");
+    setInlineAction(null);
+    setInlineValue("");
+    setConfirmDeletePath(null);
+    setContextMenu(null);
+    setLocatePulsePath(null);
+    pendingLocateRef.current = null;
+  }, [workspacePath]);
 
   useEffect(() => {
     const el = treeScrollRef.current;

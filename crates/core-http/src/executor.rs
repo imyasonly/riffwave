@@ -15,6 +15,8 @@ use crate::models::{
 };
 
 const MAX_DIAGNOSTIC_EXCERPT_CHARS: usize = 4096;
+pub const MAX_RESPONSE_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_PRETTY_JSON_BYTES: usize = 2 * 1024 * 1024;
 
 /// Reusable HTTP execution helper for RiffWave API Lab.
 #[derive(Debug, Clone, Default)]
@@ -299,39 +301,65 @@ async fn execute_internal(
         });
     }
 
-    let bytes = match response.bytes().await {
-        Ok(b) => b,
-        Err(err) => {
-            let elapsed_ms = started.elapsed().as_millis() as u64;
-            let http_err = if err.is_timeout() {
-                HttpError::Timeout { timeout_ms }
-            } else {
-                HttpError::Transport(format!("failed reading response body: {err}"))
-            };
-            if capture_transport_errors {
-                return Ok(ResponseSnapshot {
-                    status_code,
-                    status_text,
-                    duration_ms: elapsed_ms,
-                    size_bytes: 0,
-                    headers: resp_headers,
-                    content_type,
-                    raw_body: String::new(),
-                    pretty_body: String::new(),
-                    is_json: false,
-                    final_url: effective_url,
-                    transport_error: Some(http_err.to_string()),
-                    timestamp: Utc::now(),
-                });
+    let mut response = response;
+    let mut bytes = Vec::with_capacity(
+        response
+            .content_length()
+            .map(|n| (n as usize).min(MAX_RESPONSE_BODY_BYTES))
+            .unwrap_or(0),
+    );
+    let mut body_truncated = false;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = MAX_RESPONSE_BODY_BYTES.saturating_sub(bytes.len());
+                if chunk.len() > remaining {
+                    bytes.extend_from_slice(&chunk[..remaining]);
+                    body_truncated = true;
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
             }
-            return Err(http_err);
+            Ok(None) => break,
+            Err(err) => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                let http_err = if err.is_timeout() {
+                    HttpError::Timeout { timeout_ms }
+                } else {
+                    HttpError::Transport(format!("failed reading response body: {err}"))
+                };
+                if capture_transport_errors {
+                    return Ok(ResponseSnapshot {
+                        status_code,
+                        status_text,
+                        duration_ms: elapsed_ms,
+                        size_bytes: 0,
+                        headers: resp_headers,
+                        content_type,
+                        raw_body: String::new(),
+                        pretty_body: String::new(),
+                        is_json: false,
+                        final_url: effective_url,
+                        transport_error: Some(http_err.to_string()),
+                        timestamp: Utc::now(),
+                    });
+                }
+                return Err(http_err);
+            }
         }
-    };
+    }
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let size_bytes = bytes.len();
-    let raw_body = String::from_utf8_lossy(&bytes).into_owned();
-    let (pretty_body, is_json) = format_response_body(&raw_body);
+    let mut raw_body = String::from_utf8_lossy(&bytes).into_owned();
+    let (pretty_body, is_json) = if body_truncated {
+        raw_body.push_str("\n\n... [响应体超过 10 MiB，已安全截断]");
+        (raw_body.clone(), false)
+    } else if raw_body.len() <= MAX_PRETTY_JSON_BYTES {
+        format_response_body(&raw_body)
+    } else {
+        (raw_body.clone(), false)
+    };
 
     Ok(ResponseSnapshot {
         status_code,

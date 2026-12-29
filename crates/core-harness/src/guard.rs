@@ -249,7 +249,7 @@ impl KeyHealthEntry {
             KeyHealthState::AuthFailed => (KeyHealthState::AuthFailed, 0),
             KeyHealthState::Cooling | KeyHealthState::QuotaExhausted => {
                 if self.cooldown_until_ms > now_ms {
-                    let rem_secs = (self.cooldown_until_ms - now_ms + 999) / 1000;
+                    let rem_secs = (self.cooldown_until_ms - now_ms).div_ceil(1000);
                     (self.state, rem_secs)
                 } else {
                     (KeyHealthState::Healthy, 0)

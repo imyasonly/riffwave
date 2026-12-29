@@ -552,10 +552,15 @@ impl DbDriver for MssqlDriver {
                 let wheres: Vec<String> = primary_key
                     .iter()
                     .map(|(k, v)| {
-                        let s = format!("{} = @P{idx}", quote_ident(DbEngine::Mssql, k));
-                        idx += 1;
-                        params.push(json_value_to_string_opt(v));
-                        s
+                        let qcol = quote_ident(DbEngine::Mssql, k);
+                        if v.is_null() {
+                            format!("{qcol} IS NULL")
+                        } else {
+                            let s = format!("{qcol} = @P{idx}");
+                            idx += 1;
+                            params.push(json_value_to_string_opt(v));
+                            s
+                        }
                     })
                     .collect();
                 (
@@ -567,13 +572,20 @@ impl DbDriver for MssqlDriver {
                 if primary_key.is_empty() {
                     return Err(DbError::InvalidConfig("primary_key is required".to_string()));
                 }
+                let mut idx = 1usize;
                 let mut params = Vec::new();
                 let wheres: Vec<String> = primary_key
                     .iter()
-                    .enumerate()
-                    .map(|(i, (k, v))| {
-                        params.push(json_value_to_string_opt(v));
-                        format!("{} = @P{}", quote_ident(DbEngine::Mssql, k), i + 1)
+                    .map(|(k, v)| {
+                        let qcol = quote_ident(DbEngine::Mssql, k);
+                        if v.is_null() {
+                            format!("{qcol} IS NULL")
+                        } else {
+                            let s = format!("{qcol} = @P{idx}");
+                            idx += 1;
+                            params.push(json_value_to_string_opt(v));
+                            s
+                        }
                     })
                     .collect();
                 (format!("DELETE FROM {fq} WHERE {}", wheres.join(" AND ")), params)
@@ -724,11 +736,18 @@ impl DbDriver for MssqlDriver {
             .flatten()
             .and_then(|r| r.get::<&str, _>(0).map(|s| s.lines().next().unwrap_or(s).to_string()))
             .unwrap_or_default();
-        let db_count = client
+        let db_count = match client
             .query("SELECT COUNT(*) FROM sys.databases WHERE state = 0", &[])
             .await
-            .ok()
-            .and_then(|_| None);
+        {
+            Ok(stream) => stream
+                .into_row()
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.get::<i32, _>(0).map(|n| n.max(0) as u64)),
+            Err(_) => None,
+        };
         let sess_rows = client
             .query(
                 "SELECT TOP 50 CAST(session_id AS VARCHAR(20)), COALESCE(login_name, ''), \

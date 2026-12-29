@@ -360,7 +360,7 @@ export function FileHistoryBlameModal({
             style={{ backgroundColor: "var(--code-bg)" }}
           >
             {loadingBlame ? (
-              <div className="py-16 text-center text-footnote text-[var(--text-muted)]">
+              <div className="py-16 text-center text-footnote text-[var(--code-muted)]">
                 正在计算逐行 Git Blame 注解...
               </div>
             ) : blameError ? (
@@ -368,7 +368,7 @@ export function FileHistoryBlameModal({
                 无法获取 Blame 信息：{blameError}
               </div>
             ) : blameLines.length === 0 ? (
-              <div className="py-16 text-center text-footnote text-[var(--text-muted)]">
+              <div className="py-16 text-center text-footnote text-[var(--code-muted)]">
                 暂无 Blame 数据（文件为空或尚未被 Git 追踪）。
               </div>
             ) : (
@@ -382,7 +382,7 @@ export function FileHistoryBlameModal({
                   return (
                     <div
                       key={line.lineno}
-                      className="flex items-stretch hover:bg-[var(--bg-hover)]"
+                      className="flex items-stretch hover:bg-[var(--code-hover)]"
                       style={{
                         borderTop:
                           !prevSame && idx > 0 ? "1px solid var(--code-border)" : undefined,

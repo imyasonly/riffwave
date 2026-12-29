@@ -1,6 +1,6 @@
 import { GitFileList, GitTreeToggle } from "../git-pro/GitFileList";
 import { GitRepoPicker } from "../git-pro/GitRepoPicker";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -44,7 +44,9 @@ import type {
   GraphCommitNode,
 } from "@/types/riffwave";
 import type { ReviewSource } from "./review";
-import { GitProWorkspace } from "../GitProWorkspace";
+const LazyGitProWorkspace = lazy(() =>
+  import("../GitProWorkspace").then((m) => ({ default: m.GitProWorkspace }))
+);
 import {
   GRAPH_LANE_COLORS,
   splitFilePath,
@@ -65,6 +67,7 @@ interface GitBottomDockProps {
   workspacePath: string;
   gitStatus: GitRepoStatus | null;
   checkpointsCount: number;
+  isWorkspaceVisible?: boolean;
   onReview: (source: ReviewSource) => void;
   activePanel: BottomDockPanel;
   onChangePanel: (panel: BottomDockPanel) => void;
@@ -99,6 +102,7 @@ export function GitBottomDock({
   workspacePath,
   gitStatus,
   checkpointsCount,
+  isWorkspaceVisible = true,
   onReview,
   activePanel,
   onChangePanel,
@@ -1366,11 +1370,19 @@ export function GitBottomDock({
             )
           ) : (
             <div className="flex-1 flex min-h-0 overflow-hidden">
-              <GitProWorkspace
-                embeddedSubView={panelMeta[activePanel].fullView}
-                hideToolbar
-                isVisible
-              />
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
+                    正在加载 Git 视图...
+                  </div>
+                }
+              >
+                <LazyGitProWorkspace
+                  embeddedSubView={panelMeta[activePanel].fullView}
+                  hideToolbar
+                  isVisible={isWorkspaceVisible}
+                />
+              </Suspense>
             </div>
           )}
         </div>

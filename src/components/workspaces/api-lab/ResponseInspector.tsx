@@ -1,12 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertOctagon,
   Check,
   Copy,
+  Download,
   Loader2,
+  Search,
   Send,
   Sparkles,
   WrapText,
+  X,
 } from "lucide-react";
 import { formatBytes, tokenizeCodeLine } from "@/lib/syntax";
 import type { HttpResponseSnapshot } from "@/types/riffwave";
@@ -35,6 +38,16 @@ export function ResponseInspector({
   const [wrapLines, setWrapLines] = useState(true);
   const [copiedBody, setCopiedBody] = useState(false);
   const [copiedHeaderIdx, setCopiedHeaderIdx] = useState<number | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!response) {
+      setSearchOpen(false);
+      setSearchQuery("");
+    }
+  }, [response]);
 
   const isErrorResponse = Boolean(
     response &&
@@ -62,6 +75,47 @@ export function ResponseInspector({
     if (!prettyText) return [];
     return prettyText.split("\n");
   }, [prettyText]);
+
+  const rawLines = useMemo(() => {
+    if (!response) return [];
+    const text = response.bodyRaw || response.errorMessage || "";
+    return text ? text.split("\n") : [];
+  }, [response]);
+
+  const searchLower = searchQuery.trim().toLowerCase();
+  const activeSearchSource = resTab === "raw" ? rawLines : prettyLines;
+  const matchingLineEntries = useMemo(() => {
+    if (!searchLower) return null;
+    const out: Array<{ index: number; line: string }> = [];
+    for (let i = 0; i < activeSearchSource.length; i++) {
+      if (activeSearchSource[i].toLowerCase().includes(searchLower)) {
+        out.push({ index: i, line: activeSearchSource[i] });
+      }
+    }
+    return out;
+  }, [activeSearchSource, searchLower]);
+
+  const handleDownloadResponse = () => {
+    if (!response) return;
+    const body =
+      resTab === "headers"
+        ? response.headers.map((h) => `${h.key}: ${h.value}`).join("\n")
+        : resTab === "raw"
+          ? response.bodyRaw
+          : prettyText;
+    const ext = resTab === "headers" ? "txt" : jsonDetected ? "json" : "txt";
+    const mime = ext === "json" ? "application/json;charset=utf-8" : "text/plain;charset=utf-8";
+    const blob = new Blob([body], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `response-${response.status || "body"}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onCopyFeedback("已下载响应文件");
+  };
 
   const handleCopyResponse = async () => {
     if (!response) return;
@@ -187,24 +241,60 @@ export function ResponseInspector({
               </div>
 
               {resTab !== "headers" && (
-                <button
-                  type="button"
-                  onClick={() => setWrapLines((v) => !v)}
-                  className="rw-btn rw-btn-ghost p-1"
-                  style={
-                    wrapLines
-                      ? {
-                          backgroundColor: "var(--bg-selected)",
-                          color: "var(--text-primary)",
-                        }
-                      : undefined
-                  }
-                  title={wrapLines ? "关闭自动换行" : "开启自动换行"}
-                  aria-label="切换自动换行"
-                >
-                  <WrapText className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchOpen((v) => {
+                        const next = !v;
+                        if (next) requestAnimationFrame(() => searchInputRef.current?.focus());
+                        else setSearchQuery("");
+                        return next;
+                      });
+                    }}
+                    className="rw-btn rw-btn-ghost p-1"
+                    style={
+                      searchOpen
+                        ? {
+                            backgroundColor: "var(--bg-selected)",
+                            color: "var(--text-primary)",
+                          }
+                        : undefined
+                    }
+                    title="搜索响应内容"
+                    aria-label="搜索响应内容"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWrapLines((v) => !v)}
+                    className="rw-btn rw-btn-ghost p-1"
+                    style={
+                      wrapLines
+                        ? {
+                            backgroundColor: "var(--bg-selected)",
+                            color: "var(--text-primary)",
+                          }
+                        : undefined
+                    }
+                    title={wrapLines ? "关闭自动换行" : "开启自动换行"}
+                    aria-label="切换自动换行"
+                  >
+                    <WrapText className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
+
+              <button
+                type="button"
+                onClick={handleDownloadResponse}
+                className="rw-btn rw-btn-ghost p-1"
+                title="下载响应文件"
+                aria-label="下载响应文件"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -228,6 +318,48 @@ export function ResponseInspector({
           )}
         </div>
       </div>
+
+      {/* Optional Response Inline Search Bar */}
+      {response && resTab !== "headers" && searchOpen && (
+        <div
+          className="px-3 py-1.5 border-b flex items-center gap-2 shrink-0"
+          style={{
+            backgroundColor: "var(--bg-inset)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearchOpen(false);
+                setSearchQuery("");
+              }
+            }}
+            placeholder="过滤响应行（支持 JSON 字段名或值）..."
+            className="rw-input flex-1 max-w-[360px] py-0.5 px-2 text-caption font-mono-code"
+          />
+          {matchingLineEntries !== null && (
+            <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)] shrink-0">
+              匹配 {matchingLineEntries.length} / 共 {activeSearchSource.length} 行
+            </span>
+          )}
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="rw-btn rw-btn-ghost p-0.5"
+              aria-label="清空搜索"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Inline Error / Diagnostic Banner with 1-Click AI Handoff */}
       {isErrorResponse && response && (
@@ -385,7 +517,30 @@ export function ResponseInspector({
               color: "var(--code-text)",
             }}
           >
-            {resTab === "raw" ? (
+            {matchingLineEntries !== null ? (
+              matchingLineEntries.length === 0 ? (
+                <div className="text-[var(--text-muted)]">无匹配行</div>
+              ) : (
+                <div>
+                  {matchingLineEntries.map(({ index, line }) => (
+                    <div key={index} className="flex">
+                      <span className="w-10 text-right pr-3 text-[var(--syn-comment)] select-none shrink-0 tabular-nums">
+                        {index + 1}
+                      </span>
+                      <span
+                        className={`flex-1 min-w-0 ${
+                          wrapLines
+                            ? "whitespace-pre-wrap break-all"
+                            : "whitespace-pre"
+                        }`}
+                      >
+                        {line}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : resTab === "raw" ? (
               <pre
                 className={`m-0 ${
                   wrapLines ? "whitespace-pre-wrap break-all" : "whitespace-pre"

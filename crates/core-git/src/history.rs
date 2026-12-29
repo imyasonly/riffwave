@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn merges_name_status_and_numstat_with_renames_and_binary() {
         let ns = b"M\0src/app.rs\0R100\0old.txt\0new.txt\0A\0img.png\0";
-        let num = b"12\t3\tsrc/app.rs\00\t0\t\0old.txt\0new.txt\0-\t-\timg.png\0";
+        let num = b"12\t3\tsrc/app.rs\x000\t0\t\0old.txt\0new.txt\0-\t-\timg.png\0";
         let files = merge_name_status_and_numstat(ns, num);
         assert_eq!(files.len(), 3);
 

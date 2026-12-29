@@ -468,11 +468,11 @@ export function ModelGatewayHubModal() {
                   className="px-3 py-2 border-b flex items-center justify-between text-footnote"
                   style={{ backgroundColor: "var(--code-header-bg)", borderColor: "var(--code-border)" }}
                 >
-                  <span className="text-[var(--text-secondary)] font-medium">{item.title}</span>
+                  <span className="text-[var(--code-text)] font-medium">{item.title}</span>
                   <button
                     type="button"
                     onClick={() => copySnippet(item.id, item.code)}
-                    className="flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] cursor-pointer"
                   >
                     {copiedId === item.id ? (
                       <>

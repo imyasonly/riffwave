@@ -1214,7 +1214,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
       }
 
       // Enter auto-indent matching leading whitespace (+2 after block opener)
-      if (e.key === "Enter" && !mod && !e.altKey) {
+      if (e.key === "Enter" && !mod && !e.altKey && !isImeComposing(e)) {
         e.preventDefault();
         const el = e.currentTarget;
         const val = el.value;

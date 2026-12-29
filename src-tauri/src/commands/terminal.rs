@@ -141,6 +141,9 @@ impl TerminalState {
             };
             std::mem::take(&mut *guard)
         };
+        if let Ok(mut bguard) = self.backlogs.lock() {
+            bguard.clear();
+        }
         for (_, mut sess) in sessions.drain() {
             let _ = sess.killer.kill();
         }
@@ -334,7 +337,7 @@ fn resolve_terminal_cwd(requested: Option<&str>) -> PathBuf {
 
 fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
@@ -864,6 +867,9 @@ pub fn terminal_kill(state: State<'_, TerminalState>, id: String) -> Result<(), 
             .map_err(|_| "终端状态锁异常".to_string())?;
         guard.remove(&id)
     };
+    if let Ok(mut bguard) = state.backlogs.lock() {
+        bguard.remove(&id);
+    }
     if let Some(mut sess) = maybe {
         let _ = sess.killer.kill();
     }
@@ -975,6 +981,24 @@ mod tests {
         }
 
         state.kill_all();
+        assert!(state.sessions.lock().unwrap().is_empty());
+        assert!(state.backlogs.lock().unwrap().is_empty());
         assert!(saw_marker, "expected real PTY output RIFFWAVE_PTY_OK in backlog");
+    }
+
+    #[test]
+    fn kill_all_clears_retained_backlogs() {
+        let state = TerminalState::default();
+        let mut b = TerminalBacklog::default();
+        b.push("hello backlog");
+        state
+            .backlogs
+            .lock()
+            .unwrap()
+            .insert("term-99".to_string(), Arc::new(Mutex::new(b)));
+        assert_eq!(state.backlogs.lock().unwrap().len(), 1);
+        state.kill_all();
+        assert!(state.backlogs.lock().unwrap().is_empty());
+        assert!(state.sessions.lock().unwrap().is_empty());
     }
 }

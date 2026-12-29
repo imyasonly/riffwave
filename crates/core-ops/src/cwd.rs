@@ -250,15 +250,11 @@ fn strip_env_prefixes(mut s: &str) -> &str {
 }
 
 fn is_safe_prompt_path(path: &str) -> bool {
-    if path.is_empty()
+    !(path.is_empty()
         || path.contains("  ")
         || path
             .bytes()
-            .any(|b| matches!(b, b';' | b'|' | b'"' | b'\'' | b'=' | b':' | b'<' | b'>'))
-    {
-        return false;
-    }
-    true
+            .any(|b| matches!(b, b';' | b'|' | b'"' | b'\'' | b'=' | b':' | b'<' | b'>')))
 }
 
 /// Strictly parses standard Linux shell prompts ending with `#`, `$`, or `%`

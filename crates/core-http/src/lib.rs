@@ -26,7 +26,7 @@ pub use discovery::discover_workspace_routes;
 pub use error::HttpError;
 pub use executor::{
     execute_request, execute_request_capturing_errors, format_response_body, into_diagnostic,
-    transport_error_to_diagnostic, HttpExecutor,
+    transport_error_to_diagnostic, HttpExecutor, MAX_RESPONSE_BODY_BYTES,
 };
 pub use history::{RequestHistory, DEFAULT_HISTORY_CAPACITY};
 pub use interpolate::{interpolate_str, resolve_request};
@@ -111,6 +111,14 @@ mod tests {
                                 String::new(),
                                 r#"{"ok":true}"#.to_string(),
                                 "application/json",
+                            )
+                        } else if target.starts_with("/oversized") {
+                            let body = "A".repeat(MAX_RESPONSE_BODY_BYTES + 128 * 1024);
+                            (
+                                "HTTP/1.1 200 OK",
+                                String::new(),
+                                body,
+                                "text/plain",
                             )
                         } else if method == "HEAD" {
                             (
@@ -663,5 +671,47 @@ mod tests {
         let routes = discover_workspace_routes(&workspace).expect("discover routes");
         assert!(routes.iter().any(|r| r.path == "/api/visible"));
         assert!(!routes.iter().any(|r| r.path == "/api/hidden"));
+    }
+
+    #[test]
+    fn request_history_truncates_oversized_bodies_safely() {
+        let mut history = RequestHistory::new(4);
+        let huge = "中".repeat(70 * 1024);
+        let req = RequestSpec::new("Huge", HttpMethod::Get, "http://127.0.0.1/huge");
+        let resp = ResponseSnapshot {
+            status_code: 200,
+            status_text: "OK".to_string(),
+            duration_ms: 10,
+            size_bytes: huge.len(),
+            headers: Vec::new(),
+            content_type: Some("text/plain".to_string()),
+            raw_body: huge.clone(),
+            pretty_body: huge,
+            is_json: false,
+            final_url: "http://127.0.0.1/huge".to_string(),
+            transport_error: None,
+            timestamp: Utc::now(),
+        };
+        let entry = history.record(req, resp, None);
+        assert!(entry.response.raw_body.contains("历史记录体已截断"));
+        assert!(entry.response.pretty_body.contains("历史记录体已截断"));
+        assert!(entry.response.raw_body.chars().count() < 66 * 1024);
+    }
+
+    #[tokio::test]
+    async fn execute_request_caps_oversized_response_body() {
+        let (addr, server_handle) = spawn_mock_http_server().await;
+        let req = RequestSpec::new(
+            "Oversized",
+            HttpMethod::Get,
+            format!("http://{addr}/oversized"),
+        );
+        let res = execute_request(&req, None)
+            .await
+            .expect("oversized response is truncated cleanly");
+        assert_eq!(res.size_bytes, MAX_RESPONSE_BODY_BYTES);
+        assert!(!res.is_json);
+        assert!(res.raw_body.contains("已安全截断"));
+        server_handle.abort();
     }
 }

@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   RefreshCw,
+  Search,
   ShieldCheck,
   X,
   XCircle,
 } from "lucide-react";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { DbAuditQueryResultDto, DbConnectionProfileDto } from "@/types/riffwave";
+import { downloadTextFile } from "./sqlUtils";
 
 interface DbAuditLogModalProps {
   open: boolean;
@@ -34,22 +37,65 @@ const ACTION_OPTIONS = [
 
 export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const reqSeqRef = useRef(0);
   const [connFilter, setConnFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
+  const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<DbAuditQueryResultDto | null>(null);
 
+  const filteredEntries = useMemo(() => {
+    const entries = data?.entries ?? [];
+    const q = keyword.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(
+      (e) =>
+        (e.summary ?? "").toLowerCase().includes(q) ||
+        (e.detail ?? "").toLowerCase().includes(q) ||
+        (e.connectionName ?? "").toLowerCase().includes(q) ||
+        (e.action ?? "").toLowerCase().includes(q)
+    );
+  }, [data?.entries, keyword]);
+
+  const exportAudit = (fmt: "json" | "csv") => {
+    if (filteredEntries.length === 0) return;
+    if (fmt === "json") {
+      downloadTextFile("db-audit-log.json", JSON.stringify(filteredEntries, null, 2), "application/json;charset=utf-8");
+    } else {
+      const esc = (v: unknown) => {
+        const s = v === null || v === undefined ? "" : String(v);
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const lines = [
+        "seq,ts,connectionName,engine,action,ok,durationMs,summary,detail",
+        ...filteredEntries.map((e) =>
+          [e.seq, e.ts, e.connectionName, e.engine, e.action, e.ok, e.durationMs, e.summary, e.detail ?? ""]
+            .map(esc)
+            .join(",")
+        ),
+      ];
+      downloadTextFile("db-audit-log.csv", lines.join("\n"), "text/csv;charset=utf-8");
+    }
+  };
+
   const loadAudit = async (cid: string, act: string) => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await riffwaveApi.dbQueryAuditLog({
         connectionId: cid || undefined,
         action: act || undefined,
         limit: 150,
       });
-      setData(res);
+      if (seq === reqSeqRef.current) setData(res);
+    } catch (err) {
+      if (seq === reqSeqRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   };
 
@@ -59,8 +105,10 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
     if (open) {
       if (!dialog.open) dialog.showModal();
       void loadAudit(connFilter, actionFilter);
-    } else if (dialog.open) {
-      dialog.close();
+    } else {
+      reqSeqRef.current += 1;
+      setLoading(false);
+      if (dialog.open) dialog.close();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -171,21 +219,65 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
               </option>
             ))}
           </select>
+
+          <div className="relative">
+            <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder="搜索 SQL / 摘要..."
+              className="rw-input py-1 pl-6 pr-2 text-footnote w-[170px]"
+            />
+          </div>
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void loadAudit(connFilter, actionFilter)}
-          className="rw-btn py-1 px-2.5 text-footnote"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          刷新校验
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={filteredEntries.length === 0}
+            onClick={() => exportAudit("csv")}
+            className="rw-btn py-1 px-2 text-caption"
+          >
+            <Download className="w-3 h-3" />
+            CSV
+          </button>
+          <button
+            type="button"
+            disabled={filteredEntries.length === 0}
+            onClick={() => exportAudit("json")}
+            className="rw-btn py-1 px-2 text-caption"
+          >
+            <Download className="w-3 h-3" />
+            JSON
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadAudit(connFilter, actionFilter)}
+            className="rw-btn py-1 px-2.5 text-footnote"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            刷新校验
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-auto rw-scroll">
-        {!data || data.entries.length === 0 ? (
+        {errorMsg && (
+          <div
+            className="m-4 rounded-[var(--radius-sm)] border px-3 py-2 text-footnote flex items-center gap-2"
+            style={{
+              backgroundColor: "var(--status-err-soft)",
+              borderColor: "var(--status-err)",
+              color: "var(--status-err)",
+            }}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>读取审计日志失败：{errorMsg}</span>
+          </div>
+        )}
+        {!data || filteredEntries.length === 0 ? (
           <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
             {loading ? "正在校验审计哈希链..." : "暂无符合条件的数据库审计记录"}
           </div>
@@ -206,7 +298,7 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
               </tr>
             </thead>
             <tbody>
-              {data.entries.map((e) => (
+              {filteredEntries.map((e) => (
                 <tr
                   key={e.seq}
                   className="border-b last:border-b-0 hover:bg-[var(--bg-hover)] text-footnote"

@@ -356,13 +356,12 @@ fn walk_tree_bfs(
     ));
 
     while let Some((dir, depth, parent_matchers)) = queue.pop_front() {
-        // Respect entry budget for subdirectories (depth > 1), never truncate workspace root.
-        if depth > 1 {
-            if let Some(limit) = options.max_entries {
-                if *total_entries >= limit {
-                    *truncated = true;
-                    break;
-                }
+        // BFS visits all depth-1 root entries first (so normal workspaces with max_entries = 20_000
+        // always load root items before giant subdirectories), while still enforcing max_entries strictly.
+        if let Some(limit) = options.max_entries {
+            if *total_entries >= limit {
+                *truncated = true;
+                break;
             }
         }
 
@@ -412,12 +411,10 @@ fn walk_tree_bfs(
         let mut flat_children = Vec::with_capacity(raw.len());
 
         for (entry_path, name, is_dir, size_bytes, is_ignored, is_hidden) in raw {
-            if depth > 1 {
-                if let Some(limit) = options.max_entries {
-                    if *total_entries >= limit {
-                        *truncated = true;
-                        break;
-                    }
+            if let Some(limit) = options.max_entries {
+                if *total_entries >= limit {
+                    *truncated = true;
+                    break;
                 }
             }
             *total_entries += 1;

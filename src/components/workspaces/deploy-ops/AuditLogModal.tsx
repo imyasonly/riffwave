@@ -40,22 +40,30 @@ const ACTION_OPTIONS = [
 
 export function AuditLogModal({ open, hosts, onClose }: AuditLogModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const reqSeqRef = useRef(0);
   const [hostFilter, setHostFilter] = useState("");
   const [actionFilter, setActionFilter] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<AuditQueryResultDto | null>(null);
 
   const loadAudit = async (hid: string, act: string) => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await riffwaveApi.opsQueryAuditLog({
         hostId: hid || undefined,
         action: act || undefined,
         limit: 150,
       });
-      setData(res);
+      if (seq === reqSeqRef.current) setData(res);
+    } catch (err) {
+      if (seq === reqSeqRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   };
 
@@ -65,8 +73,10 @@ export function AuditLogModal({ open, hosts, onClose }: AuditLogModalProps) {
     if (open) {
       if (!dialog.open) dialog.showModal();
       void loadAudit(hostFilter, actionFilter);
-    } else if (dialog.open) {
-      dialog.close();
+    } else {
+      reqSeqRef.current += 1;
+      setLoading(false);
+      if (dialog.open) dialog.close();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -195,6 +205,19 @@ export function AuditLogModal({ open, hosts, onClose }: AuditLogModalProps) {
 
       {/* Table */}
       <div className="flex-1 min-h-0 overflow-auto rw-scroll">
+        {errorMsg && (
+          <div
+            className="m-4 rounded-[var(--radius-sm)] border px-3 py-2 text-footnote flex items-center gap-2"
+            style={{
+              backgroundColor: "var(--status-err-soft)",
+              borderColor: "var(--status-err)",
+              color: "var(--status-err)",
+            }}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>读取审计日志失败：{errorMsg}</span>
+          </div>
+        )}
         {!data || data.entries.length === 0 ? (
           <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
             {loading ? "正在校验审计哈希链..." : "暂无符合条件的运维审计记录"}

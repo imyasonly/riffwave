@@ -219,10 +219,14 @@ export function KeymapProvider({ children }: { children: React.ReactNode }) {
       return matched;
     };
 
-    const hasSequencePrefix = (stroke: string): boolean => {
+    const hasSequencePrefix = (stroke: string, target: EventTarget | null): boolean => {
+      // Never swallow shell shortcuts (e.g. Ctrl+K kill-to-EOL) inside terminals
+      if (target instanceof Element && target.closest(".xterm")) return false;
+      const inEditable = isEditableElement(target);
       const table = bindingsRef.current;
       const prefix = `${stroke} `;
       for (const action of KEYMAP_ACTIONS) {
+        if (inEditable && !action.allowInInput) continue;
         if (table[action.id]?.some((c) => c !== DOUBLE_SHIFT_CHORD && c.startsWith(prefix))) {
           return true;
         }
@@ -299,7 +303,7 @@ export function KeymapProvider({ children }: { children: React.ReactNode }) {
       }
 
       // 3) If stroke is a prefix of any 2-step sequence, arm the buffer
-      if (hasSequencePrefix(stroke)) {
+      if (hasSequencePrefix(stroke, e.target)) {
         pendingPrefixRef.current = {
           stroke,
           expiresAt: now + CHORD_SEQUENCE_WINDOW_MS,

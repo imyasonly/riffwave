@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use core_bridge::{DiagnosticContext, PromptLocale};
@@ -22,7 +22,7 @@ use crate::agent::guard::{
     LoopGuardAction, PermissionAction, PermissionMode, RepeatToolGuard, ToolCategory,
 };
 use crate::agent::session::{SessionEvent, SessionStore, TodoItem, ToolCallRecord};
-use crate::agent::tools::{ToolExecContext, ToolExecResult, ToolRegistry};
+use crate::agent::tools::{ReadTracker, ToolExecContext, ToolExecResult, ToolRegistry};
 use crate::cli::AgentStreamEvent;
 use crate::config::{HarnessConfigStore, TokenUsage, UsageRecord, WireProtocol};
 use crate::direct_chat::ChatMessage;
@@ -235,8 +235,7 @@ impl NativeAgentRunner {
             req.system_prompt.as_deref(),
         );
 
-        let read_tracker: Arc<Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let read_tracker: ReadTracker = Arc::new(Mutex::new(HashMap::new()));
         let mut loop_guard = RepeatToolGuard::default();
         let mut total_usage = TokenUsage::default();
         let mut all_tool_records: Vec<ToolCallRecord> = Vec::new();
@@ -793,7 +792,7 @@ impl NativeAgentRunner {
         tool_args: &Value,
         summary: &str,
         args_json: &str,
-        read_tracker: &Arc<Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>>,
+        read_tracker: &ReadTracker,
         tx: &mpsc::Sender<AgentStreamEvent>,
         cancel: &Arc<Notify>,
     ) -> (ToolExecResult, u64) {

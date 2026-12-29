@@ -15,6 +15,7 @@ import type {
 } from "@/types/riffwave";
 import { splitFilePath } from "./types";
 import { parseDraft, resolveDraft } from "./conflictDraft";
+import { isImeComposing } from "@/lib/keyboard";
 
 interface Draft {
   original: string;
@@ -370,6 +371,27 @@ export function ConflictSolverView({
                 readOnly={blocked}
                 value={mergedDraft}
                 onChange={(e) => update(e.target.value)}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                    e.preventDefault();
+                    if (!blocked && remainingMarkers === 0) {
+                      void handleResolveClick();
+                    }
+                    return;
+                  }
+                  if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey && !blocked) {
+                    e.preventDefault();
+                    const el = e.currentTarget;
+                    const start = el.selectionStart ?? mergedDraft.length;
+                    const end = el.selectionEnd ?? mergedDraft.length;
+                    const next = `${mergedDraft.slice(0, start)}  ${mergedDraft.slice(end)}`;
+                    update(next);
+                    requestAnimationFrame(() => {
+                      el.setSelectionRange(start + 2, start + 2);
+                    });
+                  }
+                }}
                 spellCheck={false}
                 className="flex-1 min-h-0 w-full p-3 bg-transparent border-0 outline-none resize-none overflow-y-auto rw-scroll font-mono-code text-footnote leading-[1.6]"
                 style={{ color: "var(--code-text)" }}

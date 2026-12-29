@@ -14,18 +14,10 @@ use tauri::State;
 
 use crate::commands::bridge::{context_to_ui, UiDiagnosticContext};
 
+#[derive(Default)]
 pub struct HttpState {
     history: Mutex<std::collections::VecDeque<(String, UiHttpHistoryItem)>>,
     index: std::sync::Arc<Mutex<RouteIndex>>,
-}
-
-impl Default for HttpState {
-    fn default() -> Self {
-        Self {
-            history: Default::default(),
-            index: Default::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

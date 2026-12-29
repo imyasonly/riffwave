@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   History,
   ChevronDown,
@@ -32,7 +32,11 @@ import { GitConsoleTab } from "./GitConsoleTab";
 import { OutputConsoleTab } from "./OutputConsoleTab";
 import { SessionTools } from "./SessionTools";
 import { snapshot, safeHistory, type readLayout } from "./terminalHistory";
-import { TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
+import type { TerminalPaneHandle } from "./TerminalPane";
+
+const LazyTerminalPane = lazy(() =>
+  import("./TerminalPane").then((m) => ({ default: m.TerminalPane }))
+);
 
 const KEY_PANEL_HEIGHT = "rw.bottomPanelHeight.v1";
 const DEFAULT_HEIGHT = 290;
@@ -1226,41 +1230,52 @@ export function WorkbenchBottomPanel() {
                         </button>
                       </div>
                     )}
-                    <TerminalPane
-                      ref={(inst) => {
-                        if (inst) paneRefs.current.set(pane.id, inst);
-                        else paneRefs.current.delete(pane.id);
-                      }}
-                      sessionId={pane.id}
-                      onFind={openSearch}
-                      onCommand={remember}
-                      onResults={(index, count) => setMatches({ index, count })}
-                      profileId={pane.profileId}
-                      exited={pane.exited}
-                      isVisible={grpVisible}
-                      isActive={grp.activePaneId === pane.id}
-                      onFocus={() =>
-                        setGroups((prev) =>
-                          prev.map((g) =>
-                            g.groupId === grp.groupId ? { ...g, activePaneId: pane.id } : g
-                          )
-                        )
+                    <Suspense
+                      fallback={
+                        <div
+                          className="flex-1 flex items-center justify-center text-caption text-[var(--text-muted)]"
+                          style={{ backgroundColor: "var(--code-bg)" }}
+                        >
+                          加载终端…
+                        </div>
                       }
-                      onExited={(code) =>
-                        setGroups((prev) =>
-                          prev.map((g) =>
-                            g.groupId === grp.groupId
-                              ? {
-                                  ...g,
-                                  panes: g.panes.map((p) =>
-                                    p.id === pane.id ? { ...p, exited: true, exitCode: code } : p
-                                  ),
-                                }
-                              : g
+                    >
+                      <LazyTerminalPane
+                        ref={(inst) => {
+                          if (inst) paneRefs.current.set(pane.id, inst);
+                          else paneRefs.current.delete(pane.id);
+                        }}
+                        sessionId={pane.id}
+                        onFind={openSearch}
+                        onCommand={remember}
+                        onResults={(index, count) => setMatches({ index, count })}
+                        profileId={pane.profileId}
+                        exited={pane.exited}
+                        isVisible={grpVisible}
+                        isActive={grp.activePaneId === pane.id}
+                        onFocus={() =>
+                          setGroups((prev) =>
+                            prev.map((g) =>
+                              g.groupId === grp.groupId ? { ...g, activePaneId: pane.id } : g
+                            )
                           )
-                        )
-                      }
-                    />
+                        }
+                        onExited={(code) =>
+                          setGroups((prev) =>
+                            prev.map((g) =>
+                              g.groupId === grp.groupId
+                                ? {
+                                    ...g,
+                                    panes: g.panes.map((p) =>
+                                      p.id === pane.id ? { ...p, exited: true, exitCode: code } : p
+                                    ),
+                                  }
+                                : g
+                            )
+                          )
+                        }
+                      />
+                    </Suspense>
                   </div>
                 ))}
               </div>

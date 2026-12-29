@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
+import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import {
   ArrowDown,
@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isImeComposing } from "@/lib/keyboard";
-import { resolveComputedMonoFont, toHexColor } from "@/lib/monaco";
+import { buildXtermTheme, resolveComputedMonoFont } from "@/lib/theme-colors";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { HostProfileDto, QuickCommandDto, SshShellSessionDto } from "@/types/riffwave";
 import {
@@ -38,55 +38,9 @@ import {
   saveCommandHistory,
 } from "./commandHistory";
 
-function readCss(name: string, fallback: string): string {
-  if (typeof document === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-function buildXtermTheme(mode: "dark" | "light"): ITheme {
-  const isDark = mode === "dark";
-  const bg = toHexColor(readCss("--code-bg", isDark ? "#0d0e11" : "#faf9f5"), isDark ? "#0d0e11" : "#faf9f5");
-  const fg = toHexColor(readCss("--code-text", isDark ? "#e6e8ec" : "#22211d"), isDark ? "#e6e8ec" : "#22211d");
-  const accent = toHexColor(readCss("--accent-primary", "#e56b24"), "#e56b24");
-  const cyan = toHexColor(readCss("--accent-cyan", isDark ? "#58a6ff" : "#2a6ea6"), isDark ? "#58a6ff" : "#2a6ea6");
-  const ok = toHexColor(readCss("--status-ok", isDark ? "#34c77b" : "#247854"), isDark ? "#34c77b" : "#247854");
-  const warn = toHexColor(readCss("--status-warn", isDark ? "#e5a534" : "#b67218"), isDark ? "#e5a534" : "#b67218");
-  const err = toHexColor(readCss("--status-err", isDark ? "#ef6461" : "#b83333"), isDark ? "#ef6461" : "#b83333");
-  const kw = toHexColor(readCss("--syn-kw", isDark ? "#c792ea" : "#8b3e82"), isDark ? "#c792ea" : "#8b3e82");
-  const muted = toHexColor(readCss("--text-muted", isDark ? "#727885" : "#76736a"), isDark ? "#727885" : "#76736a");
-  const selection = toHexColor(
-    readCss("--accent-primary-soft", isDark ? "#e56b2440" : "#c85a3230"),
-    isDark ? "#e56b2440" : "#c85a3230"
-  );
-
-  return {
-    background: bg,
-    foreground: fg,
-    cursor: accent,
-    cursorAccent: bg,
-    selectionBackground: selection,
-    black: isDark ? "#1a1c22" : "#2b2924",
-    red: err,
-    green: ok,
-    yellow: warn,
-    blue: cyan,
-    magenta: kw,
-    cyan,
-    white: isDark ? "#d8dce3" : "#e5e3db",
-    brightBlack: muted,
-    brightRed: err,
-    brightGreen: ok,
-    brightYellow: warn,
-    brightBlue: cyan,
-    brightMagenta: kw,
-    brightCyan: cyan,
-    brightWhite: isDark ? "#f4f5f7" : "#1e1d1a",
-  };
-}
-
 interface SshTerminalPaneProps {
   host: HostProfileDto;
+  validHostIds?: string[];
   isTauri: boolean;
   quickCommands: QuickCommandDto[];
   onSaveQuickCommand: (item: QuickCommandDto) => Promise<void>;
@@ -105,6 +59,7 @@ interface ShellTabState extends SshShellSessionDto {
 
 export function SshTerminalPane({
   host,
+  validHostIds,
   isTauri,
   quickCommands,
   onSaveQuickCommand,
@@ -115,8 +70,24 @@ export function SshTerminalPane({
   onMaybeHostKeyError,
 }: SshTerminalPaneProps) {
   const { theme, themePreset, preferences, notify } = useWorkbench();
-  const [tabs, setTabs] = useState<ShellTabState[]>([]);
-  const [activeTabId, setActiveTabId] = useState("");
+  const [tabsByHost, setTabsByHost] = useState<Record<string, ShellTabState[]>>({});
+  const [activeTabIdByHost, setActiveTabIdByHost] = useState<Record<string, string>>({});
+  const tabsByHostRef = useRef<Record<string, ShellTabState[]>>({});
+  tabsByHostRef.current = tabsByHost;
+  const hostIdRef = useRef(host.id);
+  hostIdRef.current = host.id;
+  const tabs = useMemo(() => tabsByHost[host.id] ?? [], [tabsByHost, host.id]);
+  const activeTabId = activeTabIdByHost[host.id] ?? "";
+  const setTabsForHost = (targetHostId: string, updater: (prev: ShellTabState[]) => ShellTabState[]) => {
+    setTabsByHost((prev) => ({
+      ...prev,
+      [targetHostId]: updater(prev[targetHostId] ?? []),
+    }));
+  };
+  const setActiveTabId = (nextId: string) => {
+    const hid = hostIdRef.current;
+    setActiveTabIdByHost((prev) => ({ ...prev, [hid]: nextId }));
+  };
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -210,15 +181,16 @@ export function SshTerminalPane({
 
   const openNewShell = async () => {
     if (!isTauri || connecting) return;
+    const targetHostId = host.id;
     setConnecting(true);
     setConnectError(null);
     const cols = termRef.current?.cols ?? 100;
     const rows = termRef.current?.rows ?? 28;
     try {
-      const sess = await riffwaveApi.opsShellOpen(host.id, cols, rows);
+      const sess = await riffwaveApi.opsShellOpen(targetHostId, cols, rows);
       const next: ShellTabState = { ...sess, exited: false, exitCode: null, cwd: null };
-      setTabs((prev) => [...prev, next]);
-      setActiveTabId(sess.sessionId);
+      setTabsForHost(targetHostId, (prev) => [...prev, next]);
+      setActiveTabIdByHost((prev) => ({ ...prev, [targetHostId]: sess.sessionId }));
     } catch (err) {
       if (onMaybeHostKeyError(err, openNewShell)) {
         return;
@@ -232,13 +204,19 @@ export function SshTerminalPane({
   };
 
   const closeShellTab = (sessionId: string) => {
+    const targetHostId = host.id;
     if (isTauri) {
       void riffwaveApi.opsShellClose(sessionId);
     }
-    setTabs((prev) => {
-      const next = prev.filter((t) => t.sessionId !== sessionId);
-      setActiveTabId((cur) => (cur === sessionId ? (next[next.length - 1]?.sessionId ?? "") : cur));
-      return next;
+    setTabsByHost((prev) => {
+      const curList = prev[targetHostId] ?? [];
+      const next = curList.filter((t) => t.sessionId !== sessionId);
+      setActiveTabIdByHost((curMap) => ({
+        ...curMap,
+        [targetHostId]:
+          curMap[targetHostId] === sessionId ? (next[next.length - 1]?.sessionId ?? "") : (curMap[targetHostId] ?? ""),
+      }));
+      return { ...prev, [targetHostId]: next };
     });
   };
 
@@ -246,6 +224,7 @@ export function SshTerminalPane({
   useEffect(() => {
     const el = hostRef.current;
     const sessionId = activeTab?.sessionId;
+    const tabHostId = host.id;
     if (!el || !sessionId) return;
 
     const term = new XTerm({
@@ -259,7 +238,7 @@ export function SshTerminalPane({
       scrollback: 15000,
       convertEol: false,
       allowProposedApi: true,
-      theme: buildXtermTheme(theme),
+      theme: buildXtermTheme(theme, themePreset),
     });
 
     const fitAddon = new FitAddon();
@@ -385,7 +364,7 @@ export function SshTerminalPane({
             "riffwave:ops-shell-cwd",
             (ev) => {
               if (!mounted || ev.payload.sessionId !== sessionId) return;
-              setTabs((prev) =>
+              setTabsForHost(tabHostId, (prev) =>
                 prev.map((t) =>
                   t.sessionId === sessionId ? { ...t, cwd: ev.payload.cwd } : t
                 )
@@ -402,7 +381,7 @@ export function SshTerminalPane({
                   ev.payload.exitCode !== null ? `，退出码 ${ev.payload.exitCode}` : ""
                 }]\x1b[0m`
               );
-              setTabs((prev) =>
+              setTabsForHost(tabHostId, (prev) =>
                 prev.map((t) =>
                   t.sessionId === sessionId
                     ? { ...t, exited: true, exitCode: ev.payload.exitCode }
@@ -433,13 +412,13 @@ export function SshTerminalPane({
           pendingOut.length = 0;
           attached = true;
           if (snap.cwd) {
-            setTabs((prev) =>
+            setTabsForHost(tabHostId, (prev) =>
               prev.map((t) => (t.sessionId === sessionId ? { ...t, cwd: snap.cwd } : t))
             );
             onCwdDetectedRef.current?.(snap.cwd);
           }
           if (snap.exited) {
-            setTabs((prev) =>
+            setTabsForHost(tabHostId, (prev) =>
               prev.map((t) =>
                 t.sessionId === sessionId ? { ...t, exited: true, exitCode: snap.exitCode } : t
               )
@@ -477,7 +456,14 @@ export function SshTerminalPane({
   }, [activeTab?.sessionId, isTauri]);
 
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = buildXtermTheme(theme);
+    if (termRef.current) termRef.current.options.theme = buildXtermTheme(theme, themePreset);
+    const onThemeApplied = (ev: Event) => {
+      if (!termRef.current) return;
+      const detail = (ev as CustomEvent<{ mode?: "dark" | "light"; preset?: typeof themePreset }>).detail;
+      termRef.current.options.theme = buildXtermTheme(detail?.mode ?? theme, detail?.preset ?? themePreset);
+    };
+    window.addEventListener("riffwave:theme-applied", onThemeApplied);
+    return () => window.removeEventListener("riffwave:theme-applied", onThemeApplied);
   }, [theme, themePreset]);
 
   useEffect(() => {
@@ -490,10 +476,8 @@ export function SshTerminalPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preferences.codeFont, preferences.cjkFont, preferences.codeFontSize, preferences.codeFontWeight]);
 
-  // Reset tabs cleanly when switching hosts
+  // Reset transient UI state when switching hosts while preserving open SSH shell tabs per host
   useEffect(() => {
-    setTabs([]);
-    setActiveTabId("");
     setConnectError(null);
     setFindOpen(false);
     setPendingPaste("");
@@ -501,6 +485,44 @@ export function SshTerminalPane({
     setHistoryOpen(false);
     setSendToAll(false);
   }, [host.id]);
+
+  // Close & prune cached SSH shell sessions belonging to deleted hosts
+  useEffect(() => {
+    if (!validHostIds) return;
+    const validSet = new Set(validHostIds);
+    const current = tabsByHostRef.current;
+    const removedHostIds = Object.keys(current).filter((hid) => !validSet.has(hid));
+    if (removedHostIds.length === 0) return;
+    if (isTauri) {
+      for (const hid of removedHostIds) {
+        for (const tab of current[hid] ?? []) {
+          if (!tab.exited) void riffwaveApi.opsShellClose(tab.sessionId);
+        }
+      }
+    }
+    setTabsByHost((prev) => {
+      const next = { ...prev };
+      for (const hid of removedHostIds) delete next[hid];
+      return next;
+    });
+    setActiveTabIdByHost((prev) => {
+      const next = { ...prev };
+      for (const hid of removedHostIds) delete next[hid];
+      return next;
+    });
+  }, [validHostIds, isTauri]);
+
+  // Close all remaining SSH PTY sessions on unmount
+  useEffect(() => {
+    return () => {
+      if (!isTauri) return;
+      for (const list of Object.values(tabsByHostRef.current)) {
+        for (const tab of list) {
+          if (!tab.exited) void riffwaveApi.opsShellClose(tab.sessionId);
+        }
+      }
+    };
+  }, [isTauri]);
 
   // Keep bottom command bar popovers mutually exclusive & dismiss on outside click
   useEffect(() => {
@@ -773,7 +795,7 @@ export function SshTerminalPane({
                 setFindOpen(false);
                 searchRef.current?.clearDecorations();
                 termRef.current?.focus();
-              } else if (e.key === "Enter" && findQuery) {
+              } else if (e.key === "Enter" && !isImeComposing(e) && findQuery) {
                 if (e.shiftKey) searchRef.current?.findPrevious(findQuery);
                 else searchRef.current?.findNext(findQuery);
               }

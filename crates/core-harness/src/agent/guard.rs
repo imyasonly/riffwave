@@ -619,6 +619,21 @@ impl JobRegistry {
         }
     }
 
+    /// Cancels every running background job (used during application shutdown).
+    pub fn stop_all(&self) -> usize {
+        let mut guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stopped = 0usize;
+        for job in guard.values_mut() {
+            if let Some(tx) = job.cancel_tx.take() {
+                job.info.status = "stopping".to_string();
+                if tx.send(()).is_ok() {
+                    stopped += 1;
+                }
+            }
+        }
+        stopped
+    }
+
     /// Lists background jobs (optionally filtered to a single session).
     pub fn list_jobs(&self, session_id: Option<&str>) -> Vec<BackgroundJobInfo> {
         let guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
@@ -680,5 +695,44 @@ pub fn build_shell_command(command: &str) -> Command {
         let mut cmd = Command::new("bash");
         cmd.args(["-lc", command]);
         cmd
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_registry_stop_all_signals_all_running_jobs() {
+        let reg = JobRegistry::default();
+        let (tx1, mut rx1) = oneshot::channel::<()>();
+        let (tx2, mut rx2) = oneshot::channel::<()>();
+        {
+            let mut guard = reg.jobs.lock().unwrap();
+            for (id, tx) in [("j1", tx1), ("j2", tx2)] {
+                guard.insert(
+                    id.to_string(),
+                    ManagedJob {
+                        info: BackgroundJobInfo {
+                            id: id.to_string(),
+                            session_id: "s1".to_string(),
+                            command: "echo test".to_string(),
+                            cwd: String::new(),
+                            status: "running".to_string(),
+                            started_at: String::new(),
+                            exit_code: None,
+                            output_preview: String::new(),
+                        },
+                        output: String::new(),
+                        read_cursor: 0,
+                        cancel_tx: Some(tx),
+                    },
+                );
+            }
+        }
+        assert_eq!(reg.stop_all(), 2);
+        assert!(rx1.try_recv().is_ok());
+        assert!(rx2.try_recv().is_ok());
+        assert_eq!(reg.stop_all(), 0);
     }
 }

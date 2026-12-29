@@ -72,7 +72,7 @@ export function OutputConsoleTab() {
 
       <div
         className="flex-1 min-h-0 overflow-auto rw-scroll p-2.5 space-y-1.5 font-mono-code text-caption selectable"
-        style={{ backgroundColor: "var(--code-bg)" }}
+        style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {visible.length === 0 ? (
           <div className="h-full min-h-[120px] flex flex-col items-center justify-center gap-1 font-sans text-[var(--text-muted)]">

@@ -139,7 +139,14 @@ export function GitProWorkspace({
     tab: "remotes" | "config" | "cleanup" | "patch";
   }>({ open: false, tab: "remotes" });
 
+  const graphReqRef = useRef(0);
+  const worktreesReqRef = useRef(0);
+  const reflogReqRef = useRef(0);
+
   useEffect(() => {
+    graphReqRef.current += 1;
+    worktreesReqRef.current += 1;
+    reflogReqRef.current += 1;
     setSelectedFile("");
     setSelectedStaged(false);
     setFileDiff(null);
@@ -214,6 +221,7 @@ export function GitProWorkspace({
         setGraphHasMore(false);
         return;
       }
+      const seq = ++graphReqRef.current;
       if (append) setLoadingMoreGraph(true);
       else setLoadingGraph(true);
       try {
@@ -233,6 +241,7 @@ export function GitProWorkspace({
           regexSearch: graphFilters.regexSearch,
           caseSensitive: graphFilters.caseSensitive,
         });
+        if (seq !== graphReqRef.current) return;
         setGraphHasMore(page.hasMore);
         if (append) {
           setCommits((prev) => {
@@ -254,11 +263,14 @@ export function GitProWorkspace({
           });
         }
       } catch (err) {
+        if (seq !== graphReqRef.current) return;
         if (!append) setCommits([]);
         notify("warn", "加载提交图谱失败", err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingGraph(false);
-        setLoadingMoreGraph(false);
+        if (seq === graphReqRef.current) {
+          setLoadingGraph(false);
+          setLoadingMoreGraph(false);
+        }
       }
     },
     [commits.length, gitStatus, graphFilters, notify, workspacePath]
@@ -284,14 +296,15 @@ export function GitProWorkspace({
   // Load Worktrees when repo connects or switching to Worktrees view
   const loadWorktrees = useCallback(async () => {
     if (!workspacePath.trim() || !gitStatus) return;
+    const seq = ++worktreesReqRef.current;
     setLoadingWorktrees(true);
     try {
       const list = await riffwaveApi.gitListWorktrees(workspacePath);
-      setWorktrees(list);
+      if (seq === worktreesReqRef.current) setWorktrees(list);
     } catch {
-      setWorktrees([]);
+      if (seq === worktreesReqRef.current) setWorktrees([]);
     } finally {
-      setLoadingWorktrees(false);
+      if (seq === worktreesReqRef.current) setLoadingWorktrees(false);
     }
   }, [gitStatus, workspacePath]);
 
@@ -394,14 +407,15 @@ export function GitProWorkspace({
 
   const loadReflog = useCallback(async () => {
     if (!workspacePath.trim()) return;
+    const seq = ++reflogReqRef.current;
     setLoadingReflog(true);
     try {
       const list = await riffwaveApi.gitListReflog(workspacePath, 80);
-      setReflogEntries(list);
+      if (seq === reflogReqRef.current) setReflogEntries(list);
     } catch {
-      setReflogEntries([]);
+      if (seq === reflogReqRef.current) setReflogEntries([]);
     } finally {
-      setLoadingReflog(false);
+      if (seq === reflogReqRef.current) setLoadingReflog(false);
     }
   }, [workspacePath]);
 
@@ -1385,6 +1399,7 @@ export function GitProWorkspace({
 
           {subView === "rebase" && (
             <InteractiveRebaseView
+              key={workspacePath}
               workspacePath={workspacePath}
               gitStatus={gitStatus}
               ontoRef={ontoRef}
@@ -1418,6 +1433,7 @@ export function GitProWorkspace({
 
           {subView === "worktrees" && (
             <WorktreesView
+              key={workspacePath}
               workspacePath={workspacePath}
               gitStatus={gitStatus}
               worktrees={worktrees}

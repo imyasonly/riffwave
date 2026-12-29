@@ -3412,6 +3412,16 @@ export const riffwaveApi = {
     }));
   },
 
+  async dbTestConnectionDraft(
+    connection: DbConnectionProfileDto
+  ): Promise<DbConnectionTestResultDto> {
+    return callBackend("db_test_connection_draft", { connection }, () => ({
+      ok: false,
+      latencyMs: 0,
+      error: "浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。",
+    }));
+  },
+
   async dbParseUri(uri: string): Promise<ParsedDbUriDto> {
     return callBackend("db_parse_uri", { uri }, () => parseBrowserDbUri(uri));
   },

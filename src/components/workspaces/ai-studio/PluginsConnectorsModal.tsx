@@ -89,6 +89,45 @@ const HUB_TABS: Array<{ id: PluginsHubTab; label: string }> = [
   { id: "plugins", label: "自定义工具插件" },
 ];
 
+function splitShellArgs(input: string): string[] {
+  const args: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  let tokenStarted = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < input.length && (input[i + 1] === '"' || input[i + 1] === "\\")) {
+        cur += input[i + 1];
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        cur += ch;
+      }
+      tokenStarted = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      tokenStarted = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (tokenStarted) {
+        args.push(cur);
+        cur = "";
+        tokenStarted = false;
+      }
+      continue;
+    }
+    cur += ch;
+    tokenStarted = true;
+  }
+  if (tokenStarted) args.push(cur);
+  return args;
+}
+
 export function PluginsConnectorsModal() {
   const {
     pluginsHubOpen,
@@ -142,12 +181,19 @@ export function PluginsConnectorsModal() {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (pluginsHubOpen && !dialog.open) {
+      setSkillScope(hasWorkspace ? "workspace" : "global");
       dialog.showModal();
       void refreshExtensions();
     } else if (!pluginsHubOpen && dialog.open) {
       dialog.close();
     }
-  }, [pluginsHubOpen, refreshExtensions]);
+  }, [hasWorkspace, pluginsHubOpen, refreshExtensions]);
+
+  useEffect(() => {
+    if (!hasWorkspace && skillScope === "workspace") {
+      setSkillScope("global");
+    }
+  }, [hasWorkspace, skillScope]);
 
   const parseKvLines = (raw: string): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -175,10 +221,7 @@ export function PluginsConnectorsModal() {
   const handleSaveMcp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mcpName.trim()) return;
-    const argsList = mcpArgs
-      .split(/\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const argsList = splitShellArgs(mcpArgs);
     const cfg: McpServerConfigDto = {
       id: `mcp-${mcpName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "_")}`,
       name: mcpName.trim(),
@@ -277,7 +320,7 @@ export function PluginsConnectorsModal() {
           ? {
               kind: "command",
               executable: plugExe.trim(),
-              args: plugArgs.split(/\s+/).filter(Boolean),
+              args: splitShellArgs(plugArgs),
             }
           : {
               kind: "webhook",

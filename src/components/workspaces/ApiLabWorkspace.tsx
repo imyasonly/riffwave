@@ -36,6 +36,17 @@ import {
 } from "./api-lab/utils";
 
 const SPLIT_STORAGE_KEY = "rw.apilab.split.v1";
+const SPLIT_RATIO_KEY = "rw.apilab.splitRatio.v1";
+
+function loadSplitRatio(): number {
+  try {
+    const n = Number(localStorage.getItem(SPLIT_RATIO_KEY));
+    if (Number.isFinite(n) && n >= 20 && n <= 80) return n;
+  } catch {
+    // ignore
+  }
+  return 50;
+}
 
 export function ApiLabWorkspace() {
   const {
@@ -89,6 +100,9 @@ export function ApiLabWorkspace() {
     }
   );
 
+  const [splitRatio, setSplitRatio] = useState<number>(loadSplitRatio);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const splitWrapRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
 
   // Load persisted collections, environments & history whenever workspace changes
@@ -633,17 +647,20 @@ export function ApiLabWorkspace() {
               </div>
             )}
 
-            {/* Split Request Config / Response Inspector */}
+            {/* Resizable Split Request Config / Response Inspector */}
             <div
-              className={`flex-1 min-h-0 grid ${
-                effectiveSplit === "horizontal" ? "grid-cols-2" : "grid-rows-2"
+              ref={splitWrapRef}
+              className={`flex-1 min-h-0 flex ${
+                effectiveSplit === "horizontal" ? "flex-row" : "flex-col"
               }`}
             >
               <div
-                className={`min-w-0 min-h-0 flex flex-col ${
-                  effectiveSplit === "horizontal" ? "border-r" : "border-b"
-                }`}
-                style={{ borderColor: "var(--border-subtle)" }}
+                className="min-w-0 min-h-0 flex flex-col"
+                style={{
+                  flexBasis: `${splitRatio}%`,
+                  flexGrow: 0,
+                  flexShrink: 0,
+                }}
               >
                 <RequestTabsPane
                   key={activeReq.id}
@@ -652,13 +669,63 @@ export function ApiLabWorkspace() {
                 />
               </div>
 
-              <ResponseInspector
-                isTauri={isTauri}
-                sending={sending}
-                response={response}
-                onHandoffToAi={handleHandoffToAi}
-                onCopyFeedback={(msg) => notify("success", msg)}
+              <div
+                role="separator"
+                aria-orientation={effectiveSplit === "horizontal" ? "vertical" : "horizontal"}
+                aria-label="调整请求与响应分栏比例"
+                data-orientation={effectiveSplit === "horizontal" ? "vertical" : "horizontal"}
+                data-dragging={draggingSplit ? "true" : "false"}
+                className="rw-resizer"
+                title="拖动调整比例，双击重置为 50%"
+                onDoubleClick={() => {
+                  setSplitRatio(50);
+                  try {
+                    localStorage.setItem(SPLIT_RATIO_KEY, "50");
+                  } catch {
+                    // ignore
+                  }
+                }}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setDraggingSplit(true);
+                }}
+                onPointerMove={(e) => {
+                  if (!draggingSplit || !splitWrapRef.current) return;
+                  const rect = splitWrapRef.current.getBoundingClientRect();
+                  const raw =
+                    effectiveSplit === "horizontal"
+                      ? ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100
+                      : ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+                  const clamped = Math.max(20, Math.min(80, Math.round(raw * 10) / 10));
+                  setSplitRatio(clamped);
+                }}
+                onPointerUp={(e) => {
+                  if (!draggingSplit) return;
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  setDraggingSplit(false);
+                  try {
+                    localStorage.setItem(SPLIT_RATIO_KEY, String(splitRatio));
+                  } catch {
+                    // ignore
+                  }
+                }}
+                onPointerCancel={() => setDraggingSplit(false)}
               />
+
+              <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                <ResponseInspector
+                  isTauri={isTauri}
+                  sending={sending}
+                  response={response}
+                  onHandoffToAi={handleHandoffToAi}
+                  onCopyFeedback={(msg) => notify("success", msg)}
+                />
+              </div>
             </div>
           </>
         ) : (

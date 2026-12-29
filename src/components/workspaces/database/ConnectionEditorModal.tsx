@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Database,
   Eye,
   EyeOff,
@@ -15,6 +17,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -25,6 +28,7 @@ import type {
   HostProfileDto,
 } from "@/types/riffwave";
 import { DB_ENGINES, getEngineMeta } from "./engineMeta";
+import { buildConnectionUri, parseDbeaverConnectionsJson, parseMultiLineUris } from "./sqlUtils";
 
 interface ConnectionEditorModalProps {
   open: boolean;
@@ -79,6 +83,99 @@ export function ConnectionEditorModal({
   const [testResult, setTestResult] = useState<DbConnectionTestResultDto | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [showBatchImport, setShowBatchImport] = useState(false);
+  const [copiedUri, setCopiedUri] = useState(false);
+  const [batchText, setBatchText] = useState("");
+  const [batchPreview, setBatchPreview] = useState<Array<{ dto: DbConnectionProfileDto; checked: boolean }>>([]);
+  const [importingBatch, setImportingBatch] = useState(false);
+
+  const handleParseBatch = async () => {
+    setErrorMsg("");
+    const raw = batchText.trim();
+    if (!raw) return;
+    try {
+      const results: DbConnectionProfileDto[] = [];
+      if (raw.startsWith("{")) {
+        const parsed = parseDbeaverConnectionsJson(raw);
+        for (const p of parsed) {
+          results.push({
+            id: p.id || `db-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: p.name || "导入连接",
+            group: p.group || "DBeaver 导入",
+            engine: p.engine || "postgres",
+            environment: p.environment || "local",
+            host: p.host ?? "127.0.0.1",
+            port: p.port ?? 5432,
+            database: p.database ?? null,
+            filePath: p.filePath ?? null,
+            username: p.username ?? null,
+            password: null,
+            hasPassword: false,
+            hasUri: false,
+            tlsMode: p.tlsMode || "disable",
+            readOnly: false,
+            mcpAccess: true,
+            connectTimeoutSecs: 30,
+            status: "unknown",
+          });
+        }
+      } else {
+        const uris = parseMultiLineUris(raw);
+        for (const u of uris) {
+          const parsed = await riffwaveApi.dbParseUri(u).catch(() => null);
+          if (!parsed) continue;
+          const engMeta = getEngineMeta(parsed.engine);
+          results.push({
+            id: `db-uri-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: `${engMeta.shortName} · ${parsed.database || parsed.host || "imported"}`,
+            group: "URI 导入",
+            engine: parsed.engine,
+            environment: "local",
+            host: parsed.host || "127.0.0.1",
+            port: parsed.port || engMeta.defaultPort,
+            database: parsed.database ?? null,
+            filePath: parsed.filePath ?? null,
+            username: parsed.username ?? null,
+            password: parsed.password ?? null,
+            hasPassword: Boolean(parsed.password),
+            hasUri: false,
+            authSource: parsed.authSource ?? null,
+            tlsMode: parsed.tlsMode || "disable",
+            readOnly: false,
+            mcpAccess: true,
+            connectTimeoutSecs: 30,
+            status: "unknown",
+          });
+        }
+      }
+      if (results.length === 0) {
+        setErrorMsg("未识别出可导入的数据库连接（支持 DBeaver data-sources.json 或每行一个 URI）");
+        return;
+      }
+      setBatchPreview(results.map((dto) => ({ dto, checked: true })));
+    } catch (err) {
+      setErrorMsg(`解析批量导入失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleConfirmBatchImport = async () => {
+    const selected = batchPreview.filter((x) => x.checked).map((x) => x.dto);
+    if (selected.length === 0) return;
+    setImportingBatch(true);
+    try {
+      for (let i = 0; i < selected.length; i++) {
+        await onSave(selected[i], { select: i === selected.length - 1, silent: true });
+      }
+      setBatchText("");
+      setBatchPreview([]);
+      setShowBatchImport(false);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImportingBatch(false);
+    }
+  };
 
   const meta = getEngineMeta(engine);
   const isSqlite = engine === "sqlite";
@@ -262,8 +359,8 @@ export function ConnectionEditorModal({
     setTesting(true);
     setTestResult(null);
     try {
-      await onSave(dto, { select: false, silent: true });
-      const res = await riffwaveApi.dbTestConnection(dto.id);
+      // Test draft directly in memory without creating ghost saved connections on Cancel
+      const res = await riffwaveApi.dbTestConnectionDraft(dto);
       setTestResult(res);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -383,7 +480,13 @@ export function ConnectionEditorModal({
               type="text"
               value={uriDraft}
               onChange={(e) => setUriDraft(e.target.value)}
-              placeholder="粘贴连接 URI 自动填充，例如 postgres://user:pass@host:5432/db"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !isImeComposing(e)) {
+                  e.preventDefault();
+                  void handleParseUri();
+                }
+              }}
+              placeholder="粘贴连接 URI 按回车填充，例如 postgres://user:pass@host:5432/db"
               className="flex-1 bg-transparent border-0 text-footnote font-mono-code text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] min-w-0"
             />
             <button
@@ -393,7 +496,98 @@ export function ConnectionEditorModal({
             >
               解析填充
             </button>
+            {editingConnection && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(buildConnectionUri(editingConnection));
+                  setCopiedUri(true);
+                  window.setTimeout(() => setCopiedUri(false), 1500);
+                }}
+                className="rw-btn py-1 px-2 text-caption shrink-0"
+                title="复制脱敏连接 URI"
+              >
+                {copiedUri ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
+                {copiedUri ? "已复制" : "复制 URI"}
+              </button>
+            )}
           </div>
+
+          {!editingConnection && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowBatchImport((v) => !v)}
+                className="inline-flex items-center gap-1 text-caption text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showBatchImport ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                从 DBeaver JSON / 多行 URI 批量导入
+              </button>
+              {showBatchImport && (
+                <div
+                  className="rounded-[var(--radius-sm)] border p-3 space-y-2"
+                  style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
+                >
+                  <textarea
+                    value={batchText}
+                    onChange={(e) => setBatchText(e.target.value)}
+                    placeholder={"粘贴 DBeaver data-sources.json 内容，或每行一个连接 URI：\npostgres://user:pass@localhost:5432/app\nmysql://root:pass@localhost:3306/shop"}
+                    className="rw-input w-full min-h-[84px] p-2 font-mono-code text-caption"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-micro text-[var(--text-muted)]">
+                      支持 Postgres / MySQL / MariaDB / SQLite / MSSQL / ClickHouse / Redis / MongoDB
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleParseBatch()}
+                      className="rw-btn py-1 px-2.5 text-caption shrink-0"
+                    >
+                      解析预览
+                    </button>
+                  </div>
+                  {batchPreview.length > 0 && (
+                    <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                      <div className="max-h-[140px] overflow-y-auto rw-scroll space-y-1">
+                        {batchPreview.map((item, idx) => (
+                          <label
+                            key={item.dto.id}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-caption cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={item.checked}
+                                onChange={(e) =>
+                                  setBatchPreview((prev) =>
+                                    prev.map((x, i) => (i === idx ? { ...x, checked: e.target.checked } : x))
+                                  )
+                                }
+                              />
+                              <span className="font-medium truncate">{item.dto.name}</span>
+                            </span>
+                            <span className="font-mono-code text-micro text-[var(--text-muted)] shrink-0">
+                              {getEngineMeta(item.dto.engine).shortName} · {item.dto.host || item.dto.filePath}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={importingBatch || !batchPreview.some((x) => x.checked)}
+                          onClick={() => void handleConfirmBatchImport()}
+                          className="rw-btn rw-btn-primary py-1 px-3 text-caption"
+                        >
+                          {importingBatch ? "导入中..." : `导入选中 (${batchPreview.filter((x) => x.checked).length})`}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Engine Selector Grid */}
           <div className="space-y-1.5">
@@ -631,14 +825,24 @@ export function ConnectionEditorModal({
 
           {environment === "production" && !readOnly && (
             <div
-              className="rounded-[var(--radius-sm)] border px-3 py-2 text-caption"
+              className="rounded-[var(--radius-sm)] border px-3 py-2 text-caption flex items-center justify-between gap-2 flex-wrap"
               style={{
                 backgroundColor: "var(--status-warn-soft)",
                 borderColor: "var(--status-warn)",
                 color: "var(--status-warn)",
               }}
             >
-              提示：生产环境未开启只读保护锁。执行 DROP / TRUNCATE / 无 WHERE 更新或删除时仍会触发二次确认。
+              <span>
+                提示：生产环境未开启只读保护锁。执行 DROP / TRUNCATE / 无 WHERE 更新或删除时仍会触发二次确认。
+              </span>
+              <button
+                type="button"
+                onClick={() => setReadOnly(true)}
+                className="rw-btn py-0.5 px-2 text-micro shrink-0"
+              >
+                <Lock className="w-2.5 h-2.5" />
+                立即开启只读锁
+              </button>
             </div>
           )}
 

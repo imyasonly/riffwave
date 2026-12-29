@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Check,
   ChevronDown,
@@ -85,8 +86,8 @@ export function TopHeader() {
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
     let active = true;
-    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-      const win = getCurrentWindow();
+    const win = getCurrentWindow();
+    void (async () => {
       try {
         const max = await win.isMaximized();
         if (active) setIsMaximized(max);
@@ -101,7 +102,7 @@ export function TopHeader() {
       } catch {
         // ignore
       }
-    });
+    })();
     return () => {
       active = false;
       unlisten?.();
@@ -110,14 +111,12 @@ export function TopHeader() {
 
   const handleMinimize = useCallback(() => {
     if (!isTauri) return;
-    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
-      getCurrentWindow().minimize()
-    );
+    void getCurrentWindow().minimize();
   }, [isTauri]);
 
   const handleToggleMaximize = useCallback(() => {
     if (!isTauri) return;
-    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+    void (async () => {
       const win = getCurrentWindow();
       await win.toggleMaximize();
       try {
@@ -125,14 +124,12 @@ export function TopHeader() {
       } catch {
         // ignore
       }
-    });
+    })();
   }, [isTauri]);
 
   const handleCloseWindow = useCallback(() => {
     if (!isTauri) return;
-    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
-      getCurrentWindow().close()
-    );
+    void getCurrentWindow().close();
   }, [isTauri]);
 
   // Clean Esc + click-outside dismissal with zero click-through bugs

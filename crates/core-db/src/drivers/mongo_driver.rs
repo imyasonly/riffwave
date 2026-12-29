@@ -172,14 +172,21 @@ pub async fn mongo_query(
                 })
                 .transpose()?
                 .unwrap_or_default();
-            let cursor = coll
+            let mut cursor = coll
                 .aggregate(pipeline_docs)
                 .await
                 .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-            let docs: Vec<Document> = cursor
-                .try_collect()
+            let mut docs = Vec::with_capacity(limit.min(256) + 1);
+            while let Some(doc) = cursor
+                .try_next()
                 .await
-                .map_err(|e| DbError::QueryFailed(e.to_string()))?;
+                .map_err(|e| DbError::QueryFailed(e.to_string()))?
+            {
+                docs.push(doc);
+                if docs.len() > limit {
+                    break;
+                }
+            }
             Ok(docs_to_query_result(docs, limit, started, assessment.kind.as_str()))
         }
         _ => {

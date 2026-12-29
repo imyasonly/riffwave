@@ -57,6 +57,15 @@ pub fn strip_sql_comments_and_literals(sql: &str) -> String {
             out.push(' ');
             continue;
         }
+        // MySQL line comment #
+        if b == b'#' {
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
         // Block comment /* ... */
         if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
             i += 2;
@@ -224,6 +233,12 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
             in_line_comment = true;
             current.push_str("--");
             i += 2;
+            continue;
+        }
+        if b == b'#' {
+            in_line_comment = true;
+            current.push('#');
+            i += 1;
             continue;
         }
         if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {

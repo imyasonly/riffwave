@@ -105,14 +105,21 @@
   --code-header-bg: #14161b;
   --code-border: rgba(255, 255, 255, 0.08);
   --code-text: #e6e8ec;
+  --code-muted: #9aa2b0;
+  --code-hover: rgba(255, 255, 255, 0.08);
   --inline-code-bg: rgba(255, 255, 255, 0.07);
   --inline-code-fg: #e2e5eb;
 
-  /* Diff Tints */
+  /* Diff Tints (Winc 3-color semantic palette: Added / Deleted / Modified) */
   --diff-add-bg: rgba(52, 199, 123, 0.12);
   --diff-add-word: rgba(52, 199, 123, 0.28);
+  --diff-add-edge: rgba(52, 199, 123, 0.42);
   --diff-del-bg: rgba(239, 100, 97, 0.13);
   --diff-del-word: rgba(239, 100, 97, 0.30);
+  --diff-del-edge: rgba(239, 100, 97, 0.42);
+  --diff-mod-bg: rgba(96, 165, 250, 0.13);
+  --diff-mod-word: rgba(96, 165, 250, 0.30);
+  --diff-mod-edge: rgba(96, 165, 250, 0.44);
 
   /* Syntax Highlighting */
   --syn-kw: #c792ea;
@@ -149,7 +156,7 @@
   --folder-leaf-fg: #99a0ad;
   --overflow-row-bg: #232730;
   --overflow-row-selected-bg: #272c36;
-  --overflow-row-border: rgba(255, 255, 255, 0.22);
+  --overflow-row-border: rgba(255, 255, 255, 0.16);
   --overflow-dir-fg: #c2c8d4;
   --shadow-row-overflow: 0 6px 24px -2px rgba(0, 0, 0, 0.78), 0 2px 6px rgba(0, 0, 0, 0.45);
 }
@@ -209,13 +216,20 @@ html[data-theme-preset="paper"] {
   --code-header-bg: #f1efe7;
   --code-border: rgba(30, 29, 26, 0.11);
   --code-text: #22211d;
+  --code-muted: #6c6960;
+  --code-hover: rgba(30, 29, 26, 0.07);
   --inline-code-bg: rgba(30, 29, 26, 0.065);
   --inline-code-fg: #2b2924;
 
   --diff-add-bg: rgba(36, 120, 84, 0.10);
   --diff-add-word: rgba(36, 120, 84, 0.22);
+  --diff-add-edge: rgba(36, 120, 84, 0.38);
   --diff-del-bg: rgba(184, 51, 51, 0.09);
   --diff-del-word: rgba(184, 51, 51, 0.21);
+  --diff-del-edge: rgba(184, 51, 51, 0.36);
+  --diff-mod-bg: rgba(35, 93, 150, 0.10);
+  --diff-mod-word: rgba(35, 93, 150, 0.24);
+  --diff-mod-edge: rgba(35, 93, 150, 0.36);
 
   --syn-kw: #8b3e82;
   --syn-fn: #235d96;
@@ -238,7 +252,7 @@ html[data-theme-preset="paper"] {
   --folder-leaf-fg: #5c5951;
   --overflow-row-bg: #e5e1d4;
   --overflow-row-selected-bg: #ece8dc;
-  --overflow-row-border: rgba(30, 29, 26, 0.28);
+  --overflow-row-border: rgba(30, 29, 26, 0.18);
   --overflow-dir-fg: #4a4842;
   --shadow-row-overflow: 0 6px 20px -2px rgba(30, 29, 26, 0.22), 0 2px 6px rgba(30, 29, 26, 0.12);
 }
@@ -300,13 +314,20 @@ html[data-theme-preset="porcelain"] {
   --code-header-bg: #19191c;
   --code-border: rgba(0, 0, 0, 0.14);
   --code-text: #ededef;
+  --code-muted: #a1a1aa;
+  --code-hover: rgba(255, 255, 255, 0.10);
   --inline-code-bg: #f0f0f2;
   --inline-code-fg: #171717;
 
   --diff-add-bg: rgba(21, 128, 61, 0.09);
   --diff-add-word: rgba(21, 128, 61, 0.22);
+  --diff-add-edge: rgba(21, 128, 61, 0.36);
   --diff-del-bg: rgba(220, 38, 38, 0.08);
   --diff-del-word: rgba(220, 38, 38, 0.20);
+  --diff-del-edge: rgba(220, 38, 38, 0.34);
+  --diff-mod-bg: rgba(37, 99, 235, 0.09);
+  --diff-mod-word: rgba(37, 99, 235, 0.22);
+  --diff-mod-edge: rgba(37, 99, 235, 0.34);
 
   --syn-kw: #c084fc;
   --syn-fn: #60a5fa;
@@ -329,7 +350,7 @@ html[data-theme-preset="porcelain"] {
   --folder-leaf-fg: #52525b;
   --overflow-row-bg: #ececef;
   --overflow-row-selected-bg: #f4f4f6;
-  --overflow-row-border: rgba(0, 0, 0, 0.24);
+  --overflow-row-border: rgba(0, 0, 0, 0.16);
   --overflow-dir-fg: #3f3f46;
   --shadow-row-overflow: 0 6px 20px -2px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.10);
 }
@@ -390,13 +411,20 @@ html[data-theme-preset="terminal"] {
   --code-header-bg: #141419;
   --code-border: #27272f;
   --code-text: #ececf0;
+  --code-muted: #9a9aa8;
+  --code-hover: rgba(255, 255, 255, 0.08);
   --inline-code-bg: #1c1c23;
   --inline-code-fg: #86efac;
 
   --diff-add-bg: rgba(34, 197, 94, 0.13);
   --diff-add-word: rgba(34, 197, 94, 0.28);
+  --diff-add-edge: rgba(34, 197, 94, 0.44);
   --diff-del-bg: rgba(248, 113, 113, 0.14);
   --diff-del-word: rgba(248, 113, 113, 0.30);
+  --diff-del-edge: rgba(248, 113, 113, 0.44);
+  --diff-mod-bg: rgba(56, 189, 248, 0.13);
+  --diff-mod-word: rgba(56, 189, 248, 0.30);
+  --diff-mod-edge: rgba(56, 189, 248, 0.44);
 
   --syn-kw: #c084fc;
   --syn-fn: #60a5fa;
@@ -419,7 +447,7 @@ html[data-theme-preset="terminal"] {
   --folder-leaf-fg: #9a9aa8;
   --overflow-row-bg: #22222b;
   --overflow-row-selected-bg: #202b25;
-  --overflow-row-border: #464654;
+  --overflow-row-border: rgba(255, 255, 255, 0.18);
   --overflow-dir-fg: #c4c4d0;
   --shadow-row-overflow: 0 6px 24px -2px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.55);
 }
@@ -1085,42 +1113,106 @@ textarea:focus-visible,
     font-weight: 600;
   }
 
-  .rw-switch {
+  button.rw-switch {
     position: relative;
     display: inline-flex;
     align-items: center;
     width: 36px;
     height: 20px;
     border-radius: 999px;
-    border: 1px solid transparent;
-    background-color: var(--border-strong);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-active);
     padding: 2px;
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color var(--dur-fast) var(--ease-out);
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
 
-  .rw-switch[data-checked="true"] {
+  button.rw-switch[data-checked="true"] {
     background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
   }
 
-  .rw-switch:disabled {
+  button.rw-switch:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  button.rw-switch:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 
   .rw-switch-thumb {
     width: 14px;
     height: 14px;
     border-radius: 999px;
-    background-color: #ffffff;
+    background-color: var(--text-primary);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-    transition: transform var(--dur-base) var(--ease-spring);
+    transition:
+      transform var(--dur-base) var(--ease-spring),
+      background-color var(--dur-fast) var(--ease-out);
     transform: translateX(0);
   }
 
-  .rw-switch[data-checked="true"] .rw-switch-thumb {
+  button.rw-switch[data-checked="true"] .rw-switch-thumb {
     transform: translateX(16px);
+    background-color: var(--accent-fg);
+  }
+
+  /* Accessible binary switch (native checkbox with cross-browser WebView2 styling) */
+  input[type="checkbox"].rw-switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 34px;
+    height: 19px;
+    border-radius: 9999px;
+    background-color: var(--bg-active);
+    border: 1px solid var(--border-default);
+    cursor: pointer;
+    flex-shrink: 0;
+    margin: 0;
+    accent-color: var(--accent-primary);
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+
+  input[type="checkbox"].rw-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 9999px;
+    background-color: var(--text-primary);
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  input[type="checkbox"].rw-switch:checked {
+    background-color: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+
+  input[type="checkbox"].rw-switch:checked::after {
+    transform: translateX(15px);
+    background-color: var(--accent-fg);
+  }
+
+  input[type="checkbox"].rw-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  input[type="checkbox"].rw-switch:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 
   .rw-match {
@@ -1363,6 +1455,93 @@ textarea:focus-visible,
   cursor: pointer !important;
 }
 
+/* Restore Monaco's content-box height math on diff unchanged-region drag handles
+   so .center sits flush inside the 24px view zone instead of overlapping lines above by 4px */
+.monaco-editor .diff-hidden-lines .top,
+.monaco-editor .diff-hidden-lines .bottom {
+  box-sizing: content-box;
+}
+
+.monaco-editor .diff-hidden-lines {
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.monaco-editor .diff-hidden-lines .center {
+  box-sizing: border-box;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* ==================== Winc × Rebased Custom Diff Engine ==================== */
+.rw-diff-surface {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  --rw-diff-code-fg: var(--text-primary);
+}
+
+/* Porcelain keeps dark fenced markdown blocks in CSS, so override syntax tokens
+   on the light diff canvas for crisp readability. */
+html[data-theme-preset="porcelain"] .rw-diff-surface {
+  --code-text: #171717;
+  --syn-comment: #6e6e77;
+  --syn-kw: #7c3aed;
+  --syn-str: #15803d;
+  --syn-num: #c2410c;
+  --syn-type: #0369a1;
+  --syn-fn: #1d4ed8;
+  --syn-key: #1e40af;
+  --shiki-foreground: #171717;
+  --shiki-token-constant: #c2410c;
+  --shiki-token-string: #15803d;
+  --shiki-token-comment: #6e6e77;
+  --shiki-token-keyword: #7c3aed;
+  --shiki-token-parameter: #1e40af;
+  --shiki-token-function: #1d4ed8;
+  --shiki-token-string-expression: #15803d;
+  --shiki-token-punctuation: #52525b;
+  --shiki-token-link: #0369a1;
+}
+
+.rw-diff-textarea {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--accent-primary);
+  background: transparent;
+  resize: none;
+  border: 0;
+  outline: none;
+  overflow: hidden;
+  box-shadow: none !important;
+}
+
+.rw-diff-textarea::selection {
+  background-color: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+@keyframes rw-diff-pulse {
+  0% {
+    background-color: color-mix(in srgb, var(--accent-primary) 28%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.rw-diff-pulse-overlay {
+  animation: rw-diff-pulse 640ms var(--ease-out) forwards;
+}
+
+.rw-diff-hide-scroll {
+  scrollbar-width: none;
+}
+
+.rw-diff-hide-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* Git Tree Indent Guides & Winc-style In-Place Path Overflow */
 .rw-tree-guide {
   background-color: var(--tree-guide);
@@ -1380,6 +1559,14 @@ textarea:focus-visible,
 [data-git-expanded="true"]:has(> [data-git-selected="true"]) > [data-git-selected="true"] {
   background-color: var(--overflow-row-selected-bg) !important;
 }
+[data-git-expanded="true"][data-git-spilled="true"] {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  box-shadow:
+    inset 1px 0 0 var(--overflow-row-border),
+    inset 0 1px 0 var(--overflow-row-border),
+    inset 0 -1px 0 var(--overflow-row-border);
+}
 /* Use visibility: hidden (not display: none) so row text width never oscillates on hover */
 [data-git-expanded="true"] [data-git-row-tail] {
   visibility: hidden;
@@ -1395,6 +1582,7 @@ textarea:focus-visible,
   background: transparent;
   color: inherit;
   overflow: visible;
+  pointer-events: none;
   z-index: 9999;
 }
 
@@ -1454,50 +1642,6 @@ html[data-vt="theme"]::view-transition-new(root) {
 html.rw-dragging-hops,
 html.rw-dragging-hops * {
   cursor: grabbing !important;
-}
-
-/* Accessible binary switch (native switch attr with cross-browser WebView2 fallback) */
-.rw-switch {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  width: 34px;
-  height: 19px;
-  border-radius: 9999px;
-  background-color: var(--bg-active);
-  border: 1px solid var(--border-default);
-  cursor: pointer;
-  flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--accent-primary);
-  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-}
-.rw-switch::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 9999px;
-  background-color: var(--text-primary);
-  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
-}
-.rw-switch:checked {
-  background-color: var(--accent-primary);
-  border-color: var(--accent-primary);
-}
-.rw-switch:checked::after {
-  transform: translateX(15px);
-  background-color: var(--accent-fg);
-}
-.rw-switch:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.rw-switch:focus-visible {
-  outline: 2px solid var(--accent-primary);
-  outline-offset: 2px;
 }
 
 /* ==================== Collapsible IconRail & Module Vanish VFX ==================== */

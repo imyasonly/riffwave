@@ -251,6 +251,9 @@ mod tests {
     fn guardrails_resist_comment_and_string_tricks() {
         assert_eq!(classify_sql("SELECT 'DROP TABLE users' FROM t").kind, StatementKind::ReadOnly);
         assert_eq!(classify_sql("-- DROP TABLE users\nSELECT 1").kind, StatementKind::ReadOnly);
+        assert_eq!(classify_sql("# DROP TABLE users\nSELECT 1").kind, StatementKind::ReadOnly);
+        assert_eq!(classify_sql("# note\nDROP TABLE users").kind, StatementKind::Destructive);
+        assert_eq!(split_sql_statements("# comment ; inside\nSELECT 1").len(), 1);
         assert_eq!(classify_sql("/* comment */ SELECT * FROM x").kind, StatementKind::ReadOnly);
         assert_eq!(classify_sql("DELETE FROM users").kind, StatementKind::Destructive);
         assert_eq!(classify_sql("UPDATE users SET active = 0").kind, StatementKind::Destructive);
@@ -269,6 +272,12 @@ mod tests {
             StatementKind::WriteDml
         );
         assert_eq!(classify_mongo_operation("drop_collection", None).kind, StatementKind::Destructive);
+
+        assert!(drivers::sql_common::sanitize_where_filter(Some("id > 0 /* unclosed")).is_err());
+        let wrapped = drivers::sql_common::sanitize_where_filter(Some("id > 0 -- note"))
+            .unwrap()
+            .expect("non-empty wrapped filter");
+        assert!(wrapped.starts_with('(') && wrapped.ends_with("\n)"));
     }
 
     #[test]

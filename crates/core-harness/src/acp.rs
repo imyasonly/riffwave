@@ -382,7 +382,7 @@ fn read_model_list(selects: &[&Value]) -> Option<AcpOptionList> {
         .find(|c| c.get("category").and_then(Value::as_str) == Some("model"))
         .or_else(|| {
             selects.iter().find(|c| {
-                c.get("category").map_or(true, Value::is_null)
+                c.get("category").is_none_or(Value::is_null)
                     && c.get("id").and_then(Value::as_str) == Some("model")
             })
         })?;
@@ -818,13 +818,15 @@ struct AcpToolFold {
     completed_order: Vec<ToolCallRecord>,
 }
 
+type ToolUpdateDelta = (String, String, String, String, String);
+
 impl AcpToolFold {
     fn clear_turn(&mut self) {
         self.records.clear();
         self.completed_order.clear();
     }
 
-    fn apply(&mut self, update: &Value) -> (Option<(String, String, String, String, String)>, Option<ToolCallRecord>) {
+    fn apply(&mut self, update: &Value) -> (Option<ToolUpdateDelta>, Option<ToolCallRecord>) {
         let call_id = update
             .get("toolCallId")
             .and_then(Value::as_str)
@@ -904,7 +906,7 @@ fn is_readable_reason(text: &str) -> bool {
         || (clean.starts_with('[')
             && clean[1..]
                 .trim_start()
-                .starts_with(|c| matches!(c, '{' | '[' | '"' | ']')));
+                .starts_with(['{', '[', '"', ']']));
     if looks_json {
         return false;
     }
@@ -1490,19 +1492,19 @@ impl LiveAcpSession {
         let caps = init_res.get("agentCapabilities").unwrap_or(&Value::Null);
         let can_resume = caps
             .pointer("/sessionCapabilities/resume")
-            .map_or(false, |v| !v.is_null());
+            .is_some_and(|v| !v.is_null());
         let can_load = caps
             .get("loadSession")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         self.supports_delete.store(
             caps.pointer("/sessionCapabilities/delete")
-                .map_or(false, |v| !v.is_null()),
+                .is_some_and(|v| !v.is_null()),
             Ordering::SeqCst,
         );
         self.supports_close.store(
             caps.pointer("/sessionCapabilities/close")
-                .map_or(false, |v| !v.is_null()),
+                .is_some_and(|v| !v.is_null()),
             Ordering::SeqCst,
         );
 
@@ -1819,6 +1821,36 @@ impl AcpSessionManager {
         }
     }
 
+    /// Non-blocking shutdown for `RunEvent::Exit` to avoid orphan ACP child processes.
+    pub fn shutdown_all_sync(&self) -> usize {
+        let drained: Vec<Arc<LiveAcpSession>> = match self.sessions.try_lock() {
+            Ok(mut guard) => guard.drain().map(|(_, s)| s).collect(),
+            Err(_) => return 0,
+        };
+        let count = drained.len();
+        for s in drained {
+            s.dead.store(true, Ordering::SeqCst);
+            if let Ok(mut rt) = s.reader_task.try_lock() {
+                if let Some(h) = rt.take() {
+                    h.abort();
+                }
+            }
+            if let Ok(mut child) = s.child.try_lock() {
+                #[cfg(windows)]
+                if let Some(pid) = child.id() {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    let _ = std::process::Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &pid.to_string()])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .spawn();
+                }
+                let _ = child.start_kill();
+            }
+        }
+        count
+    }
+
     /// Sends one user prompt turn, reusing the persistent child process whenever possible.
     pub async fn send_turn(
         &self,
@@ -1827,7 +1859,7 @@ impl AcpSessionManager {
         cancel: Arc<Notify>,
     ) -> Result<AcpSessionResult> {
         let existing = self.sessions.lock().await.get(&req.session_id).cloned();
-        let reuse = existing.as_ref().map_or(false, |s| {
+        let reuse = existing.as_ref().is_some_and(|s| {
             !s.dead.load(Ordering::SeqCst)
                 && s.agent_id == req.profile.id
                 && s.working_dir == req.working_dir

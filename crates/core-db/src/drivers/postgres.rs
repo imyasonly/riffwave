@@ -1,10 +1,11 @@
 //! Pure-Rust PostgreSQL driver powered by `sqlx` (`tls-rustls-ring-webpki`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
+use futures_util::TryStreamExt;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgSslMode};
 use sqlx::{ConnectOptions, Connection, Row};
 
@@ -61,6 +62,85 @@ async fn connect_pg(
         .map_err(|_| DbError::Timeout(format!("PostgreSQL connection timed out after {}s", timeout.as_secs())))?
         .map_err(|e| DbError::ConnectionFailed(format!("PostgreSQL connect failed: {e}")))?;
     Ok(conn)
+}
+
+fn pg_cast_type(data_type: &str, udt_name: &str) -> Option<String> {
+    let dt = data_type.trim().to_ascii_lowercase();
+    let udt = udt_name.trim();
+    if udt.is_empty() {
+        return None;
+    }
+    if matches!(
+        udt.to_ascii_lowercase().as_str(),
+        "text" | "varchar" | "bpchar" | "char" | "name"
+    ) || matches!(dt.as_str(), "text" | "character varying" | "character")
+    {
+        return None;
+    }
+    if let Some(elem) = udt.strip_prefix('_') {
+        let base = match elem.to_ascii_lowercase().as_str() {
+            "int2" | "int4" | "int8" | "float4" | "float8" | "numeric" | "bool" | "uuid"
+            | "json" | "jsonb" | "date" | "time" | "timestamp" | "timestamptz" | "bytea"
+            | "text" | "varchar" | "inet" | "cidr" => elem.to_ascii_lowercase(),
+            other => quote_ident(DbEngine::Postgres, other),
+        };
+        return Some(format!("{base}[]"));
+    }
+    let mapped = match udt.to_ascii_lowercase().as_str() {
+        "int2" | "int4" | "int8" | "float4" | "float8" | "numeric" | "bool" | "uuid" | "json"
+        | "jsonb" | "date" | "time" | "timetz" | "timestamp" | "timestamptz" | "bytea"
+        | "inet" | "cidr" | "macaddr" | "interval" | "bit" | "varbit" | "xml" => {
+            udt.to_ascii_lowercase()
+        }
+        _ if dt == "user-defined" => quote_ident(DbEngine::Postgres, udt),
+        _ => return None,
+    };
+    Some(mapped)
+}
+
+async fn fetch_pg_column_types(
+    conn: &mut PgConnection,
+    schema: Option<&str>,
+    table: &str,
+) -> HashMap<String, Option<String>> {
+    let schema_name = schema
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public");
+    let rows = sqlx::query(
+        "SELECT column_name, data_type, udt_name \
+         FROM information_schema.columns \
+         WHERE table_schema = $1 AND table_name = $2",
+    )
+    .bind(schema_name)
+    .bind(table)
+    .fetch_all(conn)
+    .await
+    .unwrap_or_default();
+    let mut map = HashMap::with_capacity(rows.len());
+    for r in rows {
+        let name: String = r.try_get("column_name").unwrap_or_default();
+        let data_type: String = r.try_get("data_type").unwrap_or_default();
+        let udt_name: String = r.try_get("udt_name").unwrap_or_default();
+        if !name.is_empty() {
+            map.insert(name, pg_cast_type(&data_type, &udt_name));
+        }
+    }
+    map
+}
+
+fn pg_param_expr(idx: usize, cast_type: Option<&str>, raw_val: &serde_json::Value) -> (String, Option<String>) {
+    if let Some(ct) = cast_type {
+        if ct.eq_ignore_ascii_case("bytea") {
+            if let serde_json::Value::String(s) = raw_val {
+                if let Some(b64) = s.strip_prefix("base64:") {
+                    return (format!("decode(${idx}, 'base64')"), Some(b64.to_string()));
+                }
+            }
+        }
+        return (format!("CAST(${idx} AS {ct})"), json_value_to_string_opt(raw_val));
+    }
+    (format!("${idx}"), json_value_to_string_opt(raw_val))
 }
 
 fn qualify_pg_table(schema: Option<&str>, table: &str) -> Result<String, DbError> {
@@ -419,6 +499,42 @@ impl DbDriver for PostgresDriver {
 
         let started = Instant::now();
         let mut conn = connect_pg(profile, ep, req.database.as_deref()).await?;
+        let total_estimate: Option<i64> = if let Some(ref w) = where_clause {
+            sqlx::query(&format!("SELECT COUNT(*)::bigint AS cnt FROM {fq} WHERE {w}"))
+                .fetch_optional(&mut conn)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| r.try_get::<i64, _>("cnt").ok())
+        } else {
+            let schema_name = req.schema.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("public");
+            let fast_est = sqlx::query(
+                "SELECT COALESCE(c.reltuples::bigint, -1) AS est \
+                 FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND c.relname = $2",
+            )
+            .bind(schema_name)
+            .bind(&req.table)
+            .fetch_optional(&mut conn)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| r.try_get::<i64, _>("est").ok())
+            .filter(|&v| v >= 0);
+            if fast_est.is_none_or(|v| v <= 50_000) {
+                sqlx::query(&format!("SELECT COUNT(*)::bigint AS cnt FROM {fq}"))
+                    .fetch_optional(&mut conn)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|r| r.try_get::<i64, _>("cnt").ok())
+                    .or(fast_est)
+            } else {
+                fast_est
+            }
+        };
+
         let rows = sqlx::query(&sql)
             .fetch_all(&mut conn)
             .await
@@ -435,7 +551,7 @@ impl DbDriver for PostgresDriver {
             affected_rows: None,
             duration_ms: started.elapsed().as_millis() as u64,
             truncated,
-            total_estimate: None,
+            total_estimate,
             statement_kind: "read_only".to_string(),
             message: None,
         })
@@ -455,21 +571,33 @@ impl DbDriver for PostgresDriver {
         }
         let fq = qualify_pg_table(schema, table)?;
         let mut conn = connect_pg(profile, ep, database).await?;
+        let col_types = fetch_pg_column_types(&mut conn, schema, table).await;
 
         let affected = match mutation {
             DbRowMutation::Insert { values } => {
                 if values.is_empty() {
                     return Err(DbError::InvalidConfig("insert values cannot be empty".to_string()));
                 }
-                let cols: Vec<String> = values
-                    .keys()
-                    .map(|k| quote_ident(DbEngine::Postgres, k))
-                    .collect();
-                let params: Vec<String> = (1..=cols.len()).map(|i| format!("${i}")).collect();
-                let sql = format!("INSERT INTO {fq} ({}) VALUES ({})", cols.join(", "), params.join(", "));
+                let mut cols = Vec::with_capacity(values.len());
+                let mut exprs = Vec::with_capacity(values.len());
+                let mut binds: Vec<Option<String>> = Vec::new();
+                let mut idx = 1usize;
+                for (k, v) in values {
+                    cols.push(quote_ident(DbEngine::Postgres, k));
+                    if v.is_null() {
+                        exprs.push("NULL".to_string());
+                    } else {
+                        let cast = col_types.get(k).and_then(|o| o.as_deref());
+                        let (expr, bound) = pg_param_expr(idx, cast, v);
+                        idx += 1;
+                        exprs.push(expr);
+                        binds.push(bound);
+                    }
+                }
+                let sql = format!("INSERT INTO {fq} ({}) VALUES ({})", cols.join(", "), exprs.join(", "));
                 let mut q = sqlx::query(&sql);
-                for v in values.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -484,29 +612,37 @@ impl DbDriver for PostgresDriver {
                     return Err(DbError::InvalidConfig("primary_key and changes are required".to_string()));
                 }
                 let mut idx = 1usize;
-                let sets: Vec<String> = changes
-                    .keys()
-                    .map(|k| {
-                        let s = format!("{} = ${idx}", quote_ident(DbEngine::Postgres, k));
+                let mut sets = Vec::with_capacity(changes.len());
+                let mut binds: Vec<Option<String>> = Vec::new();
+                for (k, v) in changes {
+                    let qcol = quote_ident(DbEngine::Postgres, k);
+                    if v.is_null() {
+                        sets.push(format!("{qcol} = NULL"));
+                    } else {
+                        let cast = col_types.get(k).and_then(|o| o.as_deref());
+                        let (expr, bound) = pg_param_expr(idx, cast, v);
                         idx += 1;
-                        s
-                    })
-                    .collect();
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .map(|k| {
-                        let s = format!("{} = ${idx}", quote_ident(DbEngine::Postgres, k));
+                        sets.push(format!("{qcol} = {expr}"));
+                        binds.push(bound);
+                    }
+                }
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(DbEngine::Postgres, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        let cast = col_types.get(k).and_then(|o| o.as_deref());
+                        let (expr, bound) = pg_param_expr(idx, cast, v);
                         idx += 1;
-                        s
-                    })
-                    .collect();
+                        wheres.push(format!("{qcol} = {expr}"));
+                        binds.push(bound);
+                    }
+                }
                 let sql = format!("UPDATE {fq} SET {} WHERE {}", sets.join(", "), wheres.join(" AND "));
                 let mut q = sqlx::query(&sql);
-                for v in changes.values() {
-                    q = q.bind(json_value_to_string_opt(v));
-                }
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -517,15 +653,25 @@ impl DbDriver for PostgresDriver {
                 if primary_key.is_empty() {
                     return Err(DbError::InvalidConfig("primary_key is required".to_string()));
                 }
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .enumerate()
-                    .map(|(i, k)| format!("{} = ${}", quote_ident(DbEngine::Postgres, k), i + 1))
-                    .collect();
+                let mut idx = 1usize;
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                let mut binds: Vec<Option<String>> = Vec::new();
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(DbEngine::Postgres, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        let cast = col_types.get(k).and_then(|o| o.as_deref());
+                        let (expr, bound) = pg_param_expr(idx, cast, v);
+                        idx += 1;
+                        wheres.push(format!("{qcol} = {expr}"));
+                        binds.push(bound);
+                    }
+                }
                 let sql = format!("DELETE FROM {fq} WHERE {}", wheres.join(" AND "));
                 let mut q = sqlx::query(&sql);
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -572,13 +718,26 @@ impl DbDriver for PostgresDriver {
         for stmt in &stmts {
             let kind = classify_sql(stmt).kind;
             if returns_rows_hint(kind, stmt) {
-                let rows = sqlx::query(stmt)
-                    .fetch_all(&mut conn)
-                    .await
-                    .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-                let truncated = rows.len() > limit;
-                let columns = rows.first().map(pg_columns).unwrap_or_default();
-                let data = rows.iter().take(limit).map(decode_pg_row).collect();
+                let mut columns = Vec::new();
+                let mut data = Vec::new();
+                let mut truncated = false;
+                {
+                    let mut stream = sqlx::query(stmt).fetch(&mut conn);
+                    while let Some(row) = stream
+                        .try_next()
+                        .await
+                        .map_err(|e| DbError::QueryFailed(e.to_string()))?
+                    {
+                        if data.is_empty() {
+                            columns = pg_columns(&row);
+                        }
+                        if data.len() >= limit {
+                            truncated = true;
+                            break;
+                        }
+                        data.push(decode_pg_row(&row));
+                    }
+                }
                 last = DbQueryResult {
                     columns,
                     rows: data,
@@ -732,5 +891,36 @@ impl DbDriver for PostgresDriver {
             active_sessions,
             collected_at: Utc::now().to_rfc3339(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pg_cast_type_maps_scalars_arrays_and_enums() {
+        assert_eq!(pg_cast_type("integer", "int4"), Some("int4".to_string()));
+        assert_eq!(pg_cast_type("bigint", "int8"), Some("int8".to_string()));
+        assert_eq!(pg_cast_type("boolean", "bool"), Some("bool".to_string()));
+        assert_eq!(pg_cast_type("uuid", "uuid"), Some("uuid".to_string()));
+        assert_eq!(pg_cast_type("jsonb", "jsonb"), Some("jsonb".to_string()));
+        assert_eq!(pg_cast_type("ARRAY", "_text"), Some("text[]".to_string()));
+        assert_eq!(pg_cast_type("ARRAY", "_int4"), Some("int4[]".to_string()));
+        assert_eq!(pg_cast_type("USER-DEFINED", "order_status"), Some("\"order_status\"".to_string()));
+        assert_eq!(pg_cast_type("character varying", "varchar"), None);
+        assert_eq!(pg_cast_type("text", "text"), None);
+    }
+
+    #[test]
+    fn pg_param_expr_handles_bytea_base64_and_casts() {
+        let (expr, val) = pg_param_expr(2, Some("bytea"), &json!("base64:aGVsbG8="));
+        assert_eq!(expr, "decode($2, 'base64')");
+        assert_eq!(val, Some("aGVsbG8=".to_string()));
+
+        let (expr2, val2) = pg_param_expr(1, Some("int4"), &json!("42"));
+        assert_eq!(expr2, "CAST($1 AS int4)");
+        assert_eq!(val2, Some("42".to_string()));
     }
 }

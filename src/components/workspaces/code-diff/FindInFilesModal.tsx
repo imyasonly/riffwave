@@ -224,6 +224,9 @@ export function FindInFilesModal({
 }: FindInFilesModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const includeGlobInputRef = useRef<HTMLInputElement>(null);
+  const excludeGlobInputRef = useRef<HTMLInputElement>(null);
   const activeRowRef = useRef<HTMLButtonElement>(null);
   const searchSeqRef = useRef(0);
   const previewSeqRef = useRef(0);
@@ -505,9 +508,26 @@ export function FindInFilesModal({
         orderedMatches.length ? (i - 1 + orderedMatches.length) % orderedMatches.length : 0
       );
     } else if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) {
-      if (e.target === queryInputRef.current && orderedMatches.length === 0) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button")) {
+        return;
+      }
+      if (target === replaceInputRef.current) {
+        e.preventDefault();
+        if (!replaceBusy && query.trim() && isTauri) {
+          void handleDryRunReplace();
+        }
+      } else if (target === includeGlobInputRef.current || target === excludeGlobInputRef.current) {
         e.preventDefault();
         void runSearch();
+      } else if (target === queryInputRef.current) {
+        if (orderedMatches.length === 0) {
+          e.preventDefault();
+          void runSearch();
+        } else if (activeMatch) {
+          e.preventDefault();
+          openMatchAndClose(activeMatch);
+        }
       } else if (activeMatch) {
         e.preventDefault();
         openMatchAndClose(activeMatch);
@@ -734,6 +754,7 @@ export function FindInFilesModal({
             <div className="relative flex-1 min-w-0">
               <Replace className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={replaceInputRef}
                 type="text"
                 value={replacement}
                 onChange={(e) => {
@@ -818,6 +839,7 @@ export function FindInFilesModal({
             <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
               <span className="shrink-0">包含</span>
               <input
+                ref={includeGlobInputRef}
                 type="text"
                 value={includeGlobRaw}
                 onChange={(e) => setIncludeGlobRaw(e.target.value)}
@@ -828,6 +850,7 @@ export function FindInFilesModal({
             <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
               <span className="shrink-0">排除</span>
               <input
+                ref={excludeGlobInputRef}
                 type="text"
                 value={excludeGlobRaw}
                 onChange={(e) => setExcludeGlobRaw(e.target.value)}
@@ -1155,10 +1178,10 @@ export function FindInFilesModal({
                         className="w-[7px] h-[7px] rounded-full shrink-0"
                         style={{ backgroundColor: getLanguageDotColor(activeMatch.path) }}
                       />
-                      <span className="text-footnote font-mono-code font-medium text-[var(--text-primary)] truncate">
+                      <span className="text-footnote font-mono-code font-medium text-[var(--code-text)] truncate">
                         {getFileName(activeMatch.path)}
                       </span>
-                      <span className="text-caption font-mono-code text-[var(--text-muted)] truncate">
+                      <span className="text-caption font-mono-code text-[var(--code-muted)] truncate">
                         {getParentDir(activeMatch.path)}
                       </span>
                     </div>
@@ -1174,7 +1197,7 @@ export function FindInFilesModal({
 
                   <div className="flex-1 min-h-0 overflow-auto rw-scroll py-2">
                     {previewLoading ? (
-                      <div className="py-10 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
+                      <div className="py-10 flex items-center justify-center gap-2 text-footnote text-[var(--code-muted)]">
                         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
                         <span>加载代码预览...</span>
                       </div>
@@ -1186,7 +1209,7 @@ export function FindInFilesModal({
                         无法预览该文件：{previewError}
                       </div>
                     ) : previewWindow?.isBinary ? (
-                      <div className="px-4 py-6 text-footnote text-[var(--text-muted)]">
+                      <div className="px-4 py-6 text-footnote text-[var(--code-muted)]">
                         二进制文件暂不支持代码预览
                       </div>
                     ) : previewWindow ? (

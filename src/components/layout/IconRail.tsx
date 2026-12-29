@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Settings } from "lucide-react";
 import {
-  ModuleVanishFx,
   pickRandomSummonEffect,
   pickRandomVanishEffect,
   type ModuleFxEffectId,
   type SummonEffectId,
   type VanishBurstRequest,
   type VanishEffectId,
-} from "@/components/layout/ModuleVanishFx";
+} from "@/components/layout/moduleFxTypes";
+
+const LazyModuleVanishFx = lazy(() =>
+  import("@/components/layout/ModuleVanishFx").then((m) => ({ default: m.ModuleVanishFx }))
+);
 import { Tooltip } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
@@ -532,7 +535,11 @@ export function IconRail() {
       </div>
 
       {/* Rendered outside the clipped rail shell so vanish & summon particles fly freely across the canvas */}
-      <ModuleVanishFx bursts={bursts} onBurstDone={handleBurstDone} />
+      {bursts.length > 0 && (
+        <Suspense fallback={null}>
+          <LazyModuleVanishFx bursts={bursts} onBurstDone={handleBurstDone} />
+        </Suspense>
+      )}
     </>
   );
 }

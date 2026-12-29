@@ -168,6 +168,14 @@ export function MetricsView({
   const containerCount = metrics?.containers.length ?? 0;
 
   useEffect(() => {
+    setConfirmKillPid(null);
+    setProcFilter("");
+    setContainerFilter("");
+    setCopiedPid(null);
+    setBusyContainer(null);
+  }, [host.id]);
+
+  useEffect(() => {
     setDetailTab((cur) => sanitizeOverviewDetailTab(cur, containerCount));
   }, [host.id, containerCount]);
 

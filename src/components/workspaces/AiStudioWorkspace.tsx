@@ -421,7 +421,8 @@ export function AiStudioWorkspace() {
         }
       }
     ).then((fn) => {
-      unlisten = fn;
+      if (mounted) unlisten = fn;
+      else fn();
     });
     return () => {
       mounted = false;
@@ -757,8 +758,9 @@ export function AiStudioWorkspace() {
   );
 
   const handleStop = async () => {
-    if (!activeThread) return;
-    await riffwaveApi.cancelAiSession(activeThread.id).catch(() => false);
+    const targetSid = sendingThreadRef.current ?? activeThread?.id;
+    if (!targetSid) return;
+    await riffwaveApi.cancelAiSession(targetSid).catch(() => false);
     resetLiveRunState();
     notify("info", "已停止生成");
   };

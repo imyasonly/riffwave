@@ -112,6 +112,11 @@ export function OpenTabsStrip({
     return dups;
   }, [tabs]);
 
+  useEffect(() => {
+    tabScrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    setConfirmCloseId(null);
+  }, [activeTabId]);
+
   if (tabs.length === 0 && !canReopenClosed && !leftSlot && !rightSlot) return null;
 
   // Keep pinned tabs grouped to the left while preserving relative order inside each group
@@ -119,11 +124,6 @@ export function OpenTabsStrip({
     ...tabs.filter((t) => Boolean(t.pinned)),
     ...tabs.filter((t) => !t.pinned),
   ];
-
-  useEffect(() => {
-    tabScrollRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
-    setConfirmCloseId(null);
-  }, [activeTabId]);
 
   const isTabDirty = (tab: PaneTab) => dirtyPaths.has(editableTabPath(tab) ?? "");
 

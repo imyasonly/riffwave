@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
+use futures_util::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{ConnectOptions, Connection, Row};
 
@@ -297,7 +298,7 @@ impl DbDriver for SqliteDriver {
             sql.push_str(&format!(" WHERE {w}"));
             count_sql.push_str(&format!(" WHERE {w}"));
         }
-        if let Some(ref col) = req.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(col) = req.order_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let dir = if req.order_dir.as_deref().is_some_and(|d| d.eq_ignore_ascii_case("desc")) {
                 "DESC"
             } else {
@@ -396,10 +397,17 @@ impl DbDriver for SqliteDriver {
                     .keys()
                     .map(|k| format!("{} = ?", quote_ident(DbEngine::Sqlite, k)))
                     .collect();
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .map(|k| format!("{} = ?", quote_ident(DbEngine::Sqlite, k)))
-                    .collect();
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                let mut pk_binds = Vec::new();
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(DbEngine::Sqlite, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        wheres.push(format!("{qcol} = ?"));
+                        pk_binds.push(json_value_to_string_opt(v));
+                    }
+                }
                 let sql = format!(
                     "UPDATE {q_table} SET {} WHERE {}",
                     sets.join(", "),
@@ -409,8 +417,8 @@ impl DbDriver for SqliteDriver {
                 for v in changes.values() {
                     q = q.bind(json_value_to_string_opt(v));
                 }
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in pk_binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -423,14 +431,21 @@ impl DbDriver for SqliteDriver {
                         "primary_key is required for delete".to_string(),
                     ));
                 }
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .map(|k| format!("{} = ?", quote_ident(DbEngine::Sqlite, k)))
-                    .collect();
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                let mut pk_binds = Vec::new();
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(DbEngine::Sqlite, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        wheres.push(format!("{qcol} = ?"));
+                        pk_binds.push(json_value_to_string_opt(v));
+                    }
+                }
                 let sql = format!("DELETE FROM {q_table} WHERE {}", wheres.join(" AND "));
                 let mut q = sqlx::query(&sql);
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in pk_binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -480,17 +495,26 @@ impl DbDriver for SqliteDriver {
         for stmt in &stmts {
             let stmt_kind = classify_sql(stmt).kind;
             if returns_rows_hint(stmt_kind, stmt) {
-                let rows = sqlx::query(stmt)
-                    .fetch_all(&mut conn)
-                    .await
-                    .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-                let truncated = rows.len() > limit;
-                let columns = rows.first().map(sqlite_columns).unwrap_or_default();
-                let data = rows
-                    .iter()
-                    .take(limit)
-                    .map(decode_sqlite_row)
-                    .collect::<Vec<_>>();
+                let mut columns = Vec::new();
+                let mut data = Vec::new();
+                let mut truncated = false;
+                {
+                    let mut stream = sqlx::query(stmt).fetch(&mut conn);
+                    while let Some(row) = stream
+                        .try_next()
+                        .await
+                        .map_err(|e| DbError::QueryFailed(e.to_string()))?
+                    {
+                        if data.is_empty() {
+                            columns = sqlite_columns(&row);
+                        }
+                        if data.len() >= limit {
+                            truncated = true;
+                            break;
+                        }
+                        data.push(decode_sqlite_row(&row));
+                    }
+                }
                 last_result = DbQueryResult {
                     columns,
                     rows: data,
@@ -617,5 +641,136 @@ impl DbDriver for SqliteDriver {
             active_sessions: Vec::new(),
             collected_at: Utc::now().to_rfc3339(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{DbEnvironment, DbTlsMode};
+    use serde_json::{json, Map, Value};
+    use tempfile::NamedTempFile;
+
+    fn temp_profile(path: &str) -> DbConnectionProfile {
+        DbConnectionProfile {
+            id: "test-sqlite".to_string(),
+            name: "Test SQLite".to_string(),
+            group: String::new(),
+            engine: DbEngine::Sqlite,
+            environment: DbEnvironment::Local,
+            host: String::new(),
+            port: 0,
+            database: None,
+            username: None,
+            password: None,
+            file_path: Some(path.to_string()),
+            auth_source: None,
+            uri: None,
+            tls_mode: DbTlsMode::Disable,
+            read_only: false,
+            mcp_access: true,
+            ssh_host_id: None,
+            connect_timeout_secs: 5,
+            notes: None,
+            last_connected_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn mutate_row_matches_null_key_columns_with_is_null() {
+        let tmp = NamedTempFile::new().expect("temp sqlite file");
+        let profile = temp_profile(&tmp.path().to_string_lossy());
+        let driver = SqliteDriver;
+
+        driver
+            .execute_query(
+                &profile,
+                None,
+                None,
+                "CREATE TABLE kv (k TEXT, sub TEXT, val TEXT); \
+                 INSERT INTO kv (k, sub, val) VALUES ('alpha', NULL, 'old'); \
+                 INSERT INTO kv (k, sub, val) VALUES ('beta', 'x', 'keep');",
+                50,
+            )
+            .await
+            .expect("setup table");
+
+        let mut pk = Map::new();
+        pk.insert("k".to_string(), json!("alpha"));
+        pk.insert("sub".to_string(), Value::Null);
+        let mut changes = Map::new();
+        changes.insert("val".to_string(), json!("updated"));
+
+        let updated = driver
+            .mutate_row(
+                &profile,
+                None,
+                None,
+                None,
+                "kv",
+                &DbRowMutation::Update {
+                    primary_key: pk.clone(),
+                    changes,
+                },
+            )
+            .await
+            .expect("update with NULL key column");
+        assert_eq!(updated, 1);
+
+        let check = driver
+            .execute_query(
+                &profile,
+                None,
+                None,
+                "SELECT val FROM kv WHERE k = 'alpha' AND sub IS NULL",
+                10,
+            )
+            .await
+            .expect("verify update");
+        assert_eq!(check.rows, vec![vec![json!("updated")]]);
+
+        let deleted = driver
+            .mutate_row(
+                &profile,
+                None,
+                None,
+                None,
+                "kv",
+                &DbRowMutation::Delete { primary_key: pk },
+            )
+            .await
+            .expect("delete with NULL key column");
+        assert_eq!(deleted, 1);
+
+        let remaining = driver
+            .execute_query(&profile, None, None, "SELECT COUNT(*) FROM kv", 10)
+            .await
+            .expect("count remaining");
+        assert_eq!(remaining.rows, vec![vec![json!(1)]]);
+    }
+
+    #[tokio::test]
+    async fn execute_query_streams_and_truncates_at_max_rows() {
+        let tmp = NamedTempFile::new().expect("temp sqlite file");
+        let profile = temp_profile(&tmp.path().to_string_lossy());
+        let driver = SqliteDriver;
+
+        let mut sql = String::from("CREATE TABLE nums (n INTEGER);");
+        for i in 1..=20 {
+            sql.push_str(&format!(" INSERT INTO nums (n) VALUES ({i});"));
+        }
+        driver
+            .execute_query(&profile, None, None, &sql, 50)
+            .await
+            .expect("seed 20 rows");
+
+        let res = driver
+            .execute_query(&profile, None, None, "SELECT n FROM nums ORDER BY n", 5)
+            .await
+            .expect("stream truncated query");
+        assert_eq!(res.rows.len(), 5);
+        assert!(res.truncated);
+        assert_eq!(res.rows[0], vec![json!(1)]);
+        assert_eq!(res.rows[4], vec![json!(5)]);
     }
 }

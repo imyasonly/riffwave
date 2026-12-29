@@ -66,6 +66,21 @@ impl HarnessState {
             acp,
         }
     }
+
+    /// Non-blocking shutdown of active AI turns, background jobs, ACP processes, stdio MCP servers, and gateway.
+    pub fn shutdown_all(&self) {
+        if let Ok(mut tokens) = self.cancel_tokens.try_lock() {
+            for (_, notify) in tokens.drain() {
+                notify.notify_waiters();
+            }
+        }
+        self.jobs.stop_all();
+        self.acp.shutdown_all_sync();
+        self.mcp.shutdown_all();
+        if let Ok(mut gw) = self.gateway.try_lock() {
+            let _ = gw.take();
+        }
+    }
 }
 
 pub fn default_riffwave_data_dir() -> PathBuf {
@@ -1420,14 +1435,14 @@ pub fn harness_apply_local_imports(
     state
         .store
         .update_config(|cfg| {
-            let mut next_prio = cfg
+            let base_prio = cfg
                 .providers
                 .iter()
                 .map(|p| p.priority)
                 .max()
                 .unwrap_or(0);
             for (idx, item) in discovered.into_iter().enumerate() {
-                next_prio += 1;
+                let next_prio = base_prio + (idx as u32) + 1;
                 let id = format!(
                     "imp-{}-{}",
                     chrono::Utc::now().timestamp_millis(),

@@ -46,6 +46,8 @@ pub struct ToolExecResult {
 }
 
 /// Runtime context supplied to tool execution.
+pub type ReadTracker = Arc<Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>>;
+
 pub struct ToolExecContext<'a> {
     pub session_id: &'a str,
     pub workspace_root: &'a Path,
@@ -57,7 +59,7 @@ pub struct ToolExecContext<'a> {
     pub skills: &'a SkillRegistry,
     pub plugins: &'a PluginStore,
     pub clients: &'a HttpClientPair,
-    pub read_tracker: &'a Arc<Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>>,
+    pub read_tracker: &'a ReadTracker,
     pub tx: &'a mpsc::Sender<AgentStreamEvent>,
     pub cancel: &'a Arc<Notify>,
 }
@@ -436,7 +438,7 @@ fn tool_edit(args: &Value, summary: String, ctx: &ToolExecContext<'_>) -> ToolEx
             let current = (meta.len(), meta.modified().ok());
             let stale = {
                 let tracker = ctx.read_tracker.lock().unwrap_or_else(|e| e.into_inner());
-                tracker.get(&canon).map_or(false, |recorded| *recorded != current)
+                tracker.get(&canon).is_some_and(|recorded| *recorded != current)
             };
             if stale {
                 return err_result(
@@ -523,15 +525,15 @@ struct PatchHunk {
 
 fn parse_apply_patch(input: &str) -> Result<Vec<PatchOp>> {
     let mut owned: Vec<String> = input.replace("\r\n", "\n").lines().map(ToString::to_string).collect();
-    while owned.first().map_or(false, |l| l.trim().is_empty()) {
+    while owned.first().is_some_and(|l| l.trim().is_empty()) {
         owned.remove(0);
     }
-    while owned.last().map_or(false, |l| l.trim().is_empty()) {
+    while owned.last().is_some_and(|l| l.trim().is_empty()) {
         owned.pop();
     }
     if owned.len() >= 4
         && matches!(owned[0].trim(), "<<EOF" | "<<'EOF'" | "<<\"EOF\"")
-        && owned.last().map_or(false, |l| l.trim_end().ends_with("EOF"))
+        && owned.last().is_some_and(|l| l.trim_end().ends_with("EOF"))
     {
         owned.remove(0);
         owned.pop();
@@ -974,7 +976,7 @@ fn tool_glob(args: &Value, summary: String, ctx: &ToolExecContext<'_>) -> ToolEx
         hits.push((rel, mtime));
     }
 
-    hits.sort_by(|a, b| b.1.cmp(&a.1));
+    hits.sort_by_key(|a| std::cmp::Reverse(a.1));
     let total = hits.len();
     let shown: Vec<String> = hits.into_iter().take(max_results).map(|(p, _)| p).collect();
     let content = if shown.is_empty() {
@@ -1475,7 +1477,27 @@ async fn tool_web_fetch(
     };
 
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    if is_blocked_ssrf_host(resp.url().host_str()) {
+        return err_result(
+            summary,
+            "Blocked redirect to loopback/private network URL for SSRF safety.".into(),
+        );
+    }
+    const MAX_WEB_FETCH_BYTES: usize = 2 * 1024 * 1024;
+    let mut resp = resp;
+    let mut buf = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = MAX_WEB_FETCH_BYTES.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= MAX_WEB_FETCH_BYTES {
+            break;
+        }
+    }
+    let body = String::from_utf8_lossy(&buf).into_owned();
     let readable = strip_html_to_text(&body);
     let truncated: String = readable.chars().take(max_chars).collect();
     ToolExecResult {
@@ -1512,6 +1534,19 @@ fn tool_skill(args: &Value, summary: String, ctx: &ToolExecContext<'_>) -> ToolE
     }
 }
 
+fn is_blocked_ipv4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    let is_cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || is_cgnat
+}
+
 fn is_blocked_ssrf_host(host: Option<&str>) -> bool {
     let Some(h) = host else { return true };
     let clean = h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
@@ -1520,10 +1555,20 @@ fn is_blocked_ssrf_host(host: Option<&str>) -> bool {
     }
     if let Ok(ip) = clean.parse::<IpAddr>() {
         return match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            IpAddr::V4(v4) => is_blocked_ipv4(v4),
+            IpAddr::V6(v6) => {
+                if let Some(mapped) = v6.to_ipv4_mapped() {
+                    return is_blocked_ipv4(mapped);
+                }
+                let s0 = v6.segments()[0];
+                let is_unique_local = (s0 & 0xfe00) == 0xfc00;
+                let is_link_local = (s0 & 0xffc0) == 0xfe80;
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || is_unique_local
+                    || is_link_local
             }
-            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
         };
     }
     false
@@ -1890,4 +1935,27 @@ pub fn builtin_tool_metas() -> Vec<ToolMeta> {
             requires_approval_hint: false,
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssrf_guard_blocks_ipv4_mapped_cgnat_and_ipv6_local_ranges() {
+        assert!(is_blocked_ssrf_host(Some("localhost")));
+        assert!(is_blocked_ssrf_host(Some("sub.localhost")));
+        assert!(is_blocked_ssrf_host(Some("127.0.0.1")));
+        assert!(is_blocked_ssrf_host(Some("169.254.169.254")));
+        assert!(is_blocked_ssrf_host(Some("100.100.100.200")));
+        assert!(is_blocked_ssrf_host(Some("10.0.0.5")));
+        assert!(is_blocked_ssrf_host(Some("[::1]")));
+        assert!(is_blocked_ssrf_host(Some("[::ffff:127.0.0.1]")));
+        assert!(is_blocked_ssrf_host(Some("[::ffff:169.254.169.254]")));
+        assert!(is_blocked_ssrf_host(Some("[fc00::1]")));
+        assert!(is_blocked_ssrf_host(Some("[fd12:3456::1]")));
+        assert!(is_blocked_ssrf_host(Some("[fe80::1]")));
+        assert!(!is_blocked_ssrf_host(Some("1.1.1.1")));
+        assert!(!is_blocked_ssrf_host(Some("example.com")));
+    }
 }

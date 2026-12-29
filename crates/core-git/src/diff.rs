@@ -499,7 +499,7 @@ impl GitRepo {
         {
             return Err(GitError::InvalidOperation("仅支持撤回普通文本修改块".into()));
         }
-        let hunk = patch.hunks.get(index).ok_or_else(|| GitError::HunkNotFound {
+        let hunk = patch.hunks.get(index).ok_or(GitError::HunkNotFound {
             path: norm,
             index,
         })?;

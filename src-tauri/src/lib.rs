@@ -20,7 +20,7 @@ use commands::{
         db_mcp_stop_server, db_mcp_test_tool, db_mcp_update_settings, db_mongo_mutate,
         db_mongo_query, db_mutate_row, db_parse_uri, db_query_audit_log, db_redis_delete_key,
         db_redis_exec, db_redis_get_key, db_redis_scan_keys, db_redis_set_key,
-        db_save_connection, db_save_query, db_test_connection, DbState,
+        db_save_connection, db_save_query, db_test_connection, db_test_connection_draft, DbState,
     },
     git::{
         git_abort_operation, git_accept_conflict_side, git_add_ignore_rule, git_add_remote,
@@ -498,6 +498,7 @@ pub fn run() {
             db_save_connection,
             db_delete_connection,
             db_test_connection,
+            db_test_connection_draft,
             db_disconnect,
             db_parse_uri,
             db_get_schema_tree,
@@ -558,6 +559,9 @@ pub fn run() {
         if matches!(event, RunEvent::Exit) {
             if let Some(term_state) = app_handle.try_state::<TerminalState>() {
                 term_state.kill_all();
+            }
+            if let Some(harness_state) = app_handle.try_state::<HarnessState>() {
+                harness_state.shutdown_all();
             }
             if let Some(ops_state) = app_handle.try_state::<OpsState>() {
                 ops_state.shutdown_all();

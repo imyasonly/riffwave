@@ -127,8 +127,7 @@ fn folder_display_name(raw_path: &str) -> String {
     raw_path
         .trim_end_matches(['/', '\\'])
         .split(['/', '\\'])
-        .filter(|s| !s.is_empty())
-        .next_back()
+        .rfind(|s| !s.is_empty())
         .unwrap_or(raw_path)
         .to_string()
 }

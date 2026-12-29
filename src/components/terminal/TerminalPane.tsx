@@ -11,10 +11,10 @@ import { listen } from "@tauri-apps/api/event";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useWorkbench } from "@/context/WorkbenchContext";
-import { resolveComputedMonoFont, toHexColor } from "@/lib/monaco";
+import { buildXtermTheme, resolveComputedMonoFont } from "@/lib/theme-colors";
 import { riffwaveApi } from "@/lib/riffwave-api";
 
 export interface TerminalPaneHandle {
@@ -51,53 +51,6 @@ function looksLikeInteractivePrompt(term: Terminal, profileId?: string): boolean
     return /^PS\s+[^>]+>/i.test(full) || /(^|[^-=])[>❯➜λ$#%]$/.test(beforeCursor);
   }
   return /(^|[^-=])[$#%❯➜λ>]$/.test(beforeCursor);
-}
-
-function readCss(name: string, fallback: string): string {
-  if (typeof document === "undefined") return fallback;
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return v || fallback;
-}
-
-function buildXtermTheme(mode: "dark" | "light"): ITheme {
-  const isDark = mode === "dark";
-  const bg = toHexColor(readCss("--code-bg", isDark ? "#0d0e11" : "#faf9f5"), isDark ? "#0d0e11" : "#faf9f5");
-  const fg = toHexColor(readCss("--code-text", isDark ? "#e6e8ec" : "#22211d"), isDark ? "#e6e8ec" : "#22211d");
-  const accent = toHexColor(readCss("--accent-primary", "#e56b24"), "#e56b24");
-  const cyan = toHexColor(readCss("--accent-cyan", isDark ? "#58a6ff" : "#2a6ea6"), isDark ? "#58a6ff" : "#2a6ea6");
-  const ok = toHexColor(readCss("--status-ok", isDark ? "#34c77b" : "#247854"), isDark ? "#34c77b" : "#247854");
-  const warn = toHexColor(readCss("--status-warn", isDark ? "#e5a534" : "#b67218"), isDark ? "#e5a534" : "#b67218");
-  const err = toHexColor(readCss("--status-err", isDark ? "#ef6461" : "#b83333"), isDark ? "#ef6461" : "#b83333");
-  const kw = toHexColor(readCss("--syn-kw", isDark ? "#c792ea" : "#8b3e82"), isDark ? "#c792ea" : "#8b3e82");
-  const muted = toHexColor(readCss("--text-muted", isDark ? "#727885" : "#76736a"), isDark ? "#727885" : "#76736a");
-  const selection = toHexColor(
-    readCss("--accent-primary-soft", isDark ? "#e56b2440" : "#c85a3230"),
-    isDark ? "#e56b2440" : "#c85a3230"
-  );
-
-  return {
-    background: bg,
-    foreground: fg,
-    cursor: accent,
-    cursorAccent: bg,
-    selectionBackground: selection,
-    black: isDark ? "#1a1c22" : "#2b2924",
-    red: err,
-    green: ok,
-    yellow: warn,
-    blue: cyan,
-    magenta: kw,
-    cyan,
-    white: isDark ? "#d8dce3" : "#e5e3db",
-    brightBlack: muted,
-    brightRed: err,
-    brightGreen: ok,
-    brightYellow: warn,
-    brightBlue: cyan,
-    brightMagenta: kw,
-    brightCyan: cyan,
-    brightWhite: isDark ? "#f4f5f7" : "#1e1d1a",
-  };
 }
 
 export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
@@ -236,7 +189,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         scrollback: 15000,
         convertEol: false,
         allowProposedApi: true,
-        theme: buildXtermTheme(theme),
+        theme: buildXtermTheme(theme, themePreset),
       });
 
       const fitAddon = new FitAddon();
@@ -490,8 +443,16 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
 
     // Sync theme live without restarting shell
     useEffect(() => {
-      if (!termRef.current) return;
-      termRef.current.options.theme = buildXtermTheme(theme);
+      if (termRef.current) {
+        termRef.current.options.theme = buildXtermTheme(theme, themePreset);
+      }
+      const onThemeApplied = (ev: Event) => {
+        if (!termRef.current) return;
+        const detail = (ev as CustomEvent<{ mode?: "dark" | "light"; preset?: typeof themePreset }>).detail;
+        termRef.current.options.theme = buildXtermTheme(detail?.mode ?? theme, detail?.preset ?? themePreset);
+      };
+      window.addEventListener("riffwave:theme-applied", onThemeApplied);
+      return () => window.removeEventListener("riffwave:theme-applied", onThemeApplied);
     }, [theme, themePreset]);
 
     // Sync font live without restarting shell
@@ -536,7 +497,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           </button>
         )}
         {pendingPaste && (
-          <div className="absolute inset-0 z-20 bg-black/30 flex items-center justify-center p-2">
+          <div className="absolute inset-0 z-20 flex items-center justify-center p-2" style={{ backgroundColor: "var(--backdrop-color)" }}>
             <div role="dialog" aria-label="确认终端粘贴" className="rw-paste w-[540px] max-w-full max-h-full overflow-auto rw-scroll bg-[var(--bg-elevated)] border border-[var(--border-default)] rounded-[var(--radius-md)] p-3 text-footnote"
               onKeyDown={(e) => {
                 if (e.key === "Escape") { setPendingPaste(""); termRef.current?.focus(); }

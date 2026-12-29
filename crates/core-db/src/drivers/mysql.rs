@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
+use futures_util::TryStreamExt;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlSslMode};
 use sqlx::{ConnectOptions, Connection, Row};
 
@@ -132,6 +133,66 @@ impl DbDriver for MysqlDriver {
             .await
             .map_err(|e| DbError::QueryFailed(e.to_string()))?;
 
+        // Load tables/views across all non-system schemas in a single query when no single database is requested
+        let mut tables_by_db: BTreeMap<String, (Vec<DbObjectSummary>, Vec<DbObjectSummary>)> =
+            BTreeMap::new();
+        let all_rows = if let Some(target_db) = database_override.map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, \
+                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz \
+                 FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = ? \
+                 ORDER BY TABLE_SCHEMA, TABLE_NAME",
+            )
+            .bind(target_db)
+            .fetch_all(&mut conn)
+            .await
+            .unwrap_or_default()
+        } else {
+            sqlx::query(
+                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, \
+                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz \
+                 FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') \
+                 ORDER BY TABLE_SCHEMA, TABLE_NAME",
+            )
+            .fetch_all(&mut conn)
+            .await
+            .unwrap_or_default()
+        };
+
+        for r in all_rows {
+            let schema_name: String = r.try_get(0).unwrap_or_default();
+            let name: String = r.try_get(1).unwrap_or_default();
+            let ttype: String = r.try_get(2).unwrap_or_default();
+            let est: Option<i64> = r
+                .try_get::<u64, _>(3)
+                .ok()
+                .map(|v| v as i64)
+                .or_else(|| r.try_get::<i64, _>(3).ok());
+            let sz: Option<i64> = r
+                .try_get::<u64, _>(4)
+                .ok()
+                .map(|v| v as i64)
+                .or_else(|| r.try_get::<i64, _>(4).ok());
+            let obj = DbObjectSummary {
+                name,
+                object_type: if ttype.contains("VIEW") { "view" } else { "table" }.to_string(),
+                schema: Some(schema_name.clone()),
+                database: Some(schema_name.clone()),
+                row_estimate: est,
+                size_bytes: sz.filter(|&s| s > 0),
+            };
+            let entry = tables_by_db
+                .entry(schema_name.to_ascii_lowercase())
+                .or_default();
+            if ttype.contains("VIEW") {
+                entry.1.push(obj);
+            } else {
+                entry.0.push(obj);
+            }
+        }
+
         let mut databases = Vec::new();
         for dr in db_rows {
             let db_name: String = dr.try_get(0).unwrap_or_default();
@@ -144,40 +205,9 @@ impl DbDriver for MysqlDriver {
             let is_current = current_db
                 .as_deref()
                 .is_some_and(|c| c.eq_ignore_ascii_case(&db_name));
-            let mut tables = Vec::new();
-            let mut views = Vec::new();
-
-            if is_current || current_db.is_none() {
-                let rows = sqlx::query(
-                    "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz \
-                     FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
-                )
-                .bind(&db_name)
-                .fetch_all(&mut conn)
-                .await
+            let (tables, views) = tables_by_db
+                .remove(&db_name.to_ascii_lowercase())
                 .unwrap_or_default();
-                for r in rows {
-                    let name: String = r.try_get(0).unwrap_or_default();
-                    let ttype: String = r.try_get(1).unwrap_or_default();
-                    let est: Option<i64> = r.try_get::<u64, _>(2).ok().map(|v| v as i64)
-                        .or_else(|| r.try_get::<i64, _>(2).ok());
-                    let sz: Option<i64> = r.try_get::<u64, _>(3).ok().map(|v| v as i64)
-                        .or_else(|| r.try_get::<i64, _>(3).ok());
-                    let obj = DbObjectSummary {
-                        name,
-                        object_type: if ttype.contains("VIEW") { "view" } else { "table" }.to_string(),
-                        schema: Some(db_name.clone()),
-                        database: Some(db_name.clone()),
-                        row_estimate: est,
-                        size_bytes: sz.filter(|&s| s > 0),
-                    };
-                    if ttype.contains("VIEW") {
-                        views.push(obj);
-                    } else {
-                        tables.push(obj);
-                    }
-                }
-            }
 
             databases.push(DbDatabaseNode {
                 name: db_name.clone(),
@@ -354,6 +384,55 @@ impl DbDriver for MysqlDriver {
 
         let started = Instant::now();
         let mut conn = connect_mysql(profile, ep, target_db).await?;
+        let total_estimate: Option<i64> = if let Some(ref w) = where_clause {
+            sqlx::query(&format!("SELECT COUNT(*) AS cnt FROM {fq} WHERE {w}"))
+                .fetch_optional(&mut conn)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| {
+                    r.try_get::<i64, _>("cnt")
+                        .ok()
+                        .or_else(|| r.try_get::<u64, _>("cnt").ok().map(|v| v as i64))
+                })
+        } else {
+            let fast_est = if let Some(db) = target_db.filter(|s| !s.trim().is_empty()) {
+                sqlx::query(
+                    "SELECT TABLE_ROWS FROM information_schema.TABLES \
+                     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+                )
+                .bind(db)
+                .bind(&req.table)
+                .fetch_optional(&mut conn)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|r| {
+                    r.try_get::<u64, _>(0)
+                        .ok()
+                        .map(|v| v as i64)
+                        .or_else(|| r.try_get::<i64, _>(0).ok())
+                })
+            } else {
+                None
+            };
+            if fast_est.is_none_or(|v| v <= 50_000) {
+                sqlx::query(&format!("SELECT COUNT(*) AS cnt FROM {fq}"))
+                    .fetch_optional(&mut conn)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|r| {
+                        r.try_get::<i64, _>("cnt")
+                            .ok()
+                            .or_else(|| r.try_get::<u64, _>("cnt").ok().map(|v| v as i64))
+                    })
+                    .or(fast_est)
+            } else {
+                fast_est
+            }
+        };
+
         let rows = sqlx::query(&sql)
             .fetch_all(&mut conn)
             .await
@@ -370,7 +449,7 @@ impl DbDriver for MysqlDriver {
             affected_rows: None,
             duration_ms: started.elapsed().as_millis() as u64,
             truncated,
-            total_estimate: None,
+            total_estimate,
             statement_kind: "read_only".to_string(),
             message: None,
         })
@@ -423,17 +502,24 @@ impl DbDriver for MysqlDriver {
                     .keys()
                     .map(|k| format!("{} = ?", quote_ident(profile.engine, k)))
                     .collect();
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .map(|k| format!("{} = ?", quote_ident(profile.engine, k)))
-                    .collect();
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                let mut pk_binds = Vec::new();
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(profile.engine, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        wheres.push(format!("{qcol} = ?"));
+                        pk_binds.push(json_value_to_string_opt(v));
+                    }
+                }
                 let sql = format!("UPDATE {fq} SET {} WHERE {}", sets.join(", "), wheres.join(" AND "));
                 let mut q = sqlx::query(&sql);
                 for v in changes.values() {
                     q = q.bind(json_value_to_string_opt(v));
                 }
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in pk_binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -444,14 +530,21 @@ impl DbDriver for MysqlDriver {
                 if primary_key.is_empty() {
                     return Err(DbError::InvalidConfig("primary_key is required".to_string()));
                 }
-                let wheres: Vec<String> = primary_key
-                    .keys()
-                    .map(|k| format!("{} = ?", quote_ident(profile.engine, k)))
-                    .collect();
+                let mut wheres = Vec::with_capacity(primary_key.len());
+                let mut pk_binds = Vec::new();
+                for (k, v) in primary_key {
+                    let qcol = quote_ident(profile.engine, k);
+                    if v.is_null() {
+                        wheres.push(format!("{qcol} IS NULL"));
+                    } else {
+                        wheres.push(format!("{qcol} = ?"));
+                        pk_binds.push(json_value_to_string_opt(v));
+                    }
+                }
                 let sql = format!("DELETE FROM {fq} WHERE {}", wheres.join(" AND "));
                 let mut q = sqlx::query(&sql);
-                for v in primary_key.values() {
-                    q = q.bind(json_value_to_string_opt(v));
+                for b in pk_binds {
+                    q = q.bind(b);
                 }
                 q.execute(&mut conn)
                     .await
@@ -498,13 +591,26 @@ impl DbDriver for MysqlDriver {
         for stmt in &stmts {
             let kind = classify_sql(stmt).kind;
             if returns_rows_hint(kind, stmt) {
-                let rows = sqlx::query(stmt)
-                    .fetch_all(&mut conn)
-                    .await
-                    .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-                let truncated = rows.len() > limit;
-                let columns = rows.first().map(mysql_columns).unwrap_or_default();
-                let data = rows.iter().take(limit).map(decode_mysql_row).collect();
+                let mut columns = Vec::new();
+                let mut data = Vec::new();
+                let mut truncated = false;
+                {
+                    let mut stream = sqlx::query(stmt).fetch(&mut conn);
+                    while let Some(row) = stream
+                        .try_next()
+                        .await
+                        .map_err(|e| DbError::QueryFailed(e.to_string()))?
+                    {
+                        if data.is_empty() {
+                            columns = mysql_columns(&row);
+                        }
+                        if data.len() >= limit {
+                            truncated = true;
+                            break;
+                        }
+                        data.push(decode_mysql_row(&row));
+                    }
+                }
                 last = DbQueryResult {
                     columns,
                     rows: data,

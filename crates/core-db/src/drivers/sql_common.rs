@@ -15,18 +15,89 @@ use crate::error::DbError;
 use crate::guardrail::{strip_sql_comments_and_literals, StatementKind};
 use crate::models::DbResultColumn;
 
+fn has_unclosed_block_comment(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_line_comment {
+            if b == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if b == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if in_single {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            in_line_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'#' {
+            in_line_comment = true;
+            i += 1;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    in_block_comment
+}
+
 /// Validates an optional user-supplied `WHERE` clause filter for table browsing.
 pub fn sanitize_where_filter(raw: Option<&str>) -> Result<Option<String>, DbError> {
     let Some(filter) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
+    if has_unclosed_block_comment(filter) {
+        return Err(DbError::GuardrailBlocked(
+            "WHERE filter contains an unclosed block comment".to_string(),
+        ));
+    }
     let cleaned = strip_sql_comments_and_literals(filter);
     if cleaned.contains(';') {
         return Err(DbError::GuardrailBlocked(
             "WHERE filter must not contain semicolons".to_string(),
         ));
     }
-    Ok(Some(filter.to_string()))
+    // Trailing newline ensures any `--` or `#` comment inside `filter` cannot
+    // swallow the closing `)`, `ORDER BY`, or `LIMIT` appended by the caller.
+    Ok(Some(format!("({filter}\n)")))
 }
 
 pub fn json_value_to_string_opt(val: &Value) -> Option<String> {

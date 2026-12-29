@@ -207,23 +207,32 @@ pub async fn scan_keys(
         .map_err(|e| DbError::QueryFailed(e.to_string()))?;
 
     let mut summaries = Vec::with_capacity(keys.len());
-    for key in keys {
-        let key_type: String = redis::cmd("TYPE")
-            .arg(&key)
+    if !keys.is_empty() {
+        let mut pipe = redis::pipe();
+        for key in &keys {
+            pipe.cmd("TYPE").arg(key).cmd("TTL").arg(key);
+        }
+        let meta: Vec<RVal> = pipe
             .query_async(&mut conn)
             .await
-            .unwrap_or_else(|_| "unknown".to_string());
-        let ttl: i64 = redis::cmd("TTL")
-            .arg(&key)
-            .query_async(&mut conn)
-            .await
-            .unwrap_or(-1);
-        summaries.push(RedisKeySummary {
-            key,
-            key_type,
-            ttl,
-            size_hint: None,
-        });
+            .unwrap_or_default();
+        for (i, key) in keys.into_iter().enumerate() {
+            let key_type = match meta.get(i * 2) {
+                Some(RVal::SimpleString(s)) => s.clone(),
+                Some(RVal::BulkString(b)) => String::from_utf8_lossy(b).into_owned(),
+                _ => "unknown".to_string(),
+            };
+            let ttl = match meta.get(i * 2 + 1) {
+                Some(RVal::Int(n)) => *n,
+                _ => -1,
+            };
+            summaries.push(RedisKeySummary {
+                key,
+                key_type,
+                ttl,
+                size_hint: None,
+            });
+        }
     }
 
     Ok(RedisScanResult {
@@ -268,6 +277,8 @@ pub async fn get_key_detail(
         .await
         .ok();
 
+    const MAX_COLLECTION_PREVIEW: usize = 500;
+
     let value: Value = match key_type.as_str() {
         "string" => {
             let v: RVal = redis::cmd("GET")
@@ -278,41 +289,115 @@ pub async fn get_key_detail(
             rval_to_json(v)
         }
         "hash" => {
-            let v: RVal = redis::cmd("HGETALL")
+            let total_len: usize = redis::cmd("HLEN")
                 .arg(key)
                 .query_async(&mut conn)
                 .await
-                .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-            match v {
-                RVal::Array(items) => {
-                    let mut map = serde_json::Map::new();
+                .unwrap_or(0);
+            if total_len > MAX_COLLECTION_PREVIEW {
+                let mut map = serde_json::Map::new();
+                let mut cur = String::from("0");
+                loop {
+                    let (next_cur, items): (String, Vec<RVal>) = redis::cmd("HSCAN")
+                        .arg(key)
+                        .arg(&cur)
+                        .arg("COUNT")
+                        .arg(MAX_COLLECTION_PREVIEW)
+                        .query_async(&mut conn)
+                        .await
+                        .map_err(|e| DbError::QueryFailed(e.to_string()))?;
                     let mut it = items.into_iter();
                     while let (Some(k), Some(val)) = (it.next(), it.next()) {
-                        let ks = rval_to_json(k).as_str().unwrap_or("").to_string();
+                        let ks = match rval_to_json(k) {
+                            Value::String(s) => s,
+                            other => other.to_string(),
+                        };
                         map.insert(ks, rval_to_json(val));
+                        if map.len() >= MAX_COLLECTION_PREVIEW {
+                            break;
+                        }
                     }
-                    Value::Object(map)
+                    if map.len() >= MAX_COLLECTION_PREVIEW || next_cur == "0" {
+                        break;
+                    }
+                    cur = next_cur;
                 }
-                other => rval_to_json(other),
+                map.insert(
+                    "__riffwave_truncated__".to_string(),
+                    Value::String(format!("Showing first {} of {} fields", map.len(), total_len)),
+                );
+                Value::Object(map)
+            } else {
+                let v: RVal = redis::cmd("HGETALL")
+                    .arg(key)
+                    .query_async(&mut conn)
+                    .await
+                    .map_err(|e| DbError::QueryFailed(e.to_string()))?;
+                match v {
+                    RVal::Array(items) => {
+                        let mut map = serde_json::Map::new();
+                        let mut it = items.into_iter();
+                        while let (Some(k), Some(val)) = (it.next(), it.next()) {
+                            let ks = match rval_to_json(k) {
+                                Value::String(s) => s,
+                                other => other.to_string(),
+                            };
+                            map.insert(ks, rval_to_json(val));
+                        }
+                        Value::Object(map)
+                    }
+                    other => rval_to_json(other),
+                }
             }
         }
         "list" => {
             let v: RVal = redis::cmd("LRANGE")
                 .arg(key)
                 .arg(0)
-                .arg(499)
+                .arg((MAX_COLLECTION_PREVIEW - 1) as isize)
                 .query_async(&mut conn)
                 .await
                 .map_err(|e| DbError::QueryFailed(e.to_string()))?;
             rval_to_json(v)
         }
         "set" => {
-            let v: RVal = redis::cmd("SMEMBERS")
+            let total_len: usize = redis::cmd("SCARD")
                 .arg(key)
                 .query_async(&mut conn)
                 .await
-                .map_err(|e| DbError::QueryFailed(e.to_string()))?;
-            rval_to_json(v)
+                .unwrap_or(0);
+            if total_len > MAX_COLLECTION_PREVIEW {
+                let mut members = Vec::with_capacity(MAX_COLLECTION_PREVIEW);
+                let mut cur = String::from("0");
+                loop {
+                    let (next_cur, items): (String, Vec<RVal>) = redis::cmd("SSCAN")
+                        .arg(key)
+                        .arg(&cur)
+                        .arg("COUNT")
+                        .arg(MAX_COLLECTION_PREVIEW)
+                        .query_async(&mut conn)
+                        .await
+                        .map_err(|e| DbError::QueryFailed(e.to_string()))?;
+                    for item in items {
+                        members.push(rval_to_json(item));
+                        if members.len() >= MAX_COLLECTION_PREVIEW {
+                            break;
+                        }
+                    }
+                    if members.len() >= MAX_COLLECTION_PREVIEW || next_cur == "0" {
+                        break;
+                    }
+                    cur = next_cur;
+                }
+                Value::Array(members)
+            } else {
+                let v: RVal = redis::cmd("SMEMBERS")
+                    .arg(key)
+                    .query_async(&mut conn)
+                    .await
+                    .map_err(|e| DbError::QueryFailed(e.to_string()))?;
+                rval_to_json(v)
+            }
         }
         "zset" => {
             let v: RVal = redis::cmd("ZRANGE")

@@ -135,16 +135,19 @@ fn compute_rel_path(workspace_norm: &Path, repo_norm: &Path) -> Option<String> {
         let s = rel.to_string_lossy().replace('\\', "/");
         return Some(s.trim_matches('/').to_string());
     }
-    // Windows case-insensitive prefix fallback.
-    let prefix = if ws_key.ends_with('/') {
-        ws_key
-    } else {
-        format!("{ws_key}/")
-    };
-    if repo_key.starts_with(&prefix) {
-        let raw_repo = to_slash_string(repo_norm);
-        let skip_len = prefix.len().min(raw_repo.len());
-        return Some(raw_repo[skip_len..].trim_matches('/').to_string());
+    // Windows case-insensitive prefix fallback using path components so Unicode
+    // length-changing lowercasing (e.g. `İ` -> `i\u{307}`) never breaks UTF-8 slicing.
+    let ws_str = to_slash_string(workspace_norm);
+    let repo_str = to_slash_string(repo_norm);
+    let ws_segs: Vec<&str> = ws_str.split('/').filter(|s| !s.is_empty()).collect();
+    let repo_segs: Vec<&str> = repo_str.split('/').filter(|s| !s.is_empty()).collect();
+    if repo_segs.len() >= ws_segs.len()
+        && ws_segs
+            .iter()
+            .zip(repo_segs.iter())
+            .all(|(w, r)| w.to_lowercase() == r.to_lowercase())
+    {
+        return Some(repo_segs[ws_segs.len()..].join("/"));
     }
     None
 }
@@ -269,7 +272,7 @@ pub fn discover_repositories(
         }
     }
 
-    children.sort_by(|a, b| sort_key(&a.rel_path).cmp(&sort_key(&b.rel_path)));
+    children.sort_by_key(|a| sort_key(&a.rel_path));
     results.extend(children);
 
     // 3. Append user-added extra repository paths (validated through enclosing root).
@@ -296,7 +299,7 @@ pub fn discover_repositories(
             is_root,
         });
     }
-    extras.sort_by(|a, b| sort_key(&a.rel_path).cmp(&sort_key(&b.rel_path)));
+    extras.sort_by_key(|a| sort_key(&a.rel_path));
     results.extend(extras);
 
     // 4. Disambiguate duplicate basenames with rel_path (or parent/basename if outside).
@@ -436,5 +439,25 @@ mod tests {
         assert_eq!(repos.len(), 2);
         let names: Vec<&str> = repos.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["team-a/api", "team-b/api"]);
+    }
+
+    #[test]
+    fn compute_rel_path_handles_unicode_case_length_changes_without_panicking() {
+        // `İ` (2B) -> `i\u{307}` (3B) and `K` (3B) -> `k` (1B) change UTF-8 byte length on lowercase.
+        let ws = Path::new("C:/İstanbul/Kelvin/Work");
+        let repo = Path::new("C:/i\u{307}stanbul/kelvin/work/packages/中文目录");
+        let rel = compute_rel_path(ws, repo);
+        #[cfg(windows)]
+        assert_eq!(rel.as_deref(), Some("packages/中文目录"));
+        #[cfg(not(windows))]
+        let _ = rel;
+
+        // Exact matching Unicode case with mixed ASCII case never panics.
+        let ws2 = Path::new("C:/İstanbul/RepoRoot");
+        let repo2 = Path::new("C:/İstanbul/reporoot/services/api");
+        assert_eq!(
+            compute_rel_path(ws2, repo2).as_deref(),
+            Some("services/api")
+        );
     }
 }

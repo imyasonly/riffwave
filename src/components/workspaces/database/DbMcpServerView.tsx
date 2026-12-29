@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -23,6 +23,7 @@ import type {
   DbMcpCallEventDto,
   DbMcpSettingsDto,
   DbMcpStatusDto,
+  DbSchemaTreeDto,
 } from "@/types/riffwave";
 
 type McpSubPanel = "server" | "policy" | "clients" | "tools";
@@ -31,21 +32,69 @@ type ClientTab = "claude" | "cursor" | "stdio" | "curl";
 interface DbMcpServerViewProps {
   isTauri: boolean;
   connections: DbConnectionProfileDto[];
+  schemaTree?: DbSchemaTreeDto | null;
   liveEvents: DbMcpCallEventDto[];
   onConnectionsUpdated: (list: DbConnectionProfileDto[]) => void;
+  onOpenAuditLog?: () => void;
   onNotify: (kind: "success" | "info" | "warn" | "error", title: string, detail?: string) => void;
+}
+
+function buildMcpToolTemplate(
+  toolName: string,
+  connId: string,
+  dbName: string,
+  tableName: string
+): Record<string, unknown> {
+  switch (toolName) {
+    case "list_connections":
+      return {};
+    case "query_audit_log":
+      return { limit: 20 };
+    case "test_connection":
+    case "get_server_metrics":
+      return { connection_id: connId };
+    case "get_schema_tree":
+      return { connection_id: connId, database: dbName || undefined };
+    case "describe_table":
+      return { connection_id: connId, database: dbName || undefined, table: tableName };
+    case "fetch_table_data":
+      return { connection_id: connId, database: dbName || undefined, table: tableName, limit: 20, offset: 0 };
+    case "run_query":
+    case "explain_query":
+      return { connection_id: connId, database: dbName || undefined, query: `SELECT * FROM ${tableName} LIMIT 10;` };
+    case "mutate_row":
+      return { connection_id: connId, table: tableName, mutation: { op: "update", primary_key: { id: 1 }, changes: {} } };
+    case "redis_scan":
+      return { connection_id: connId, db_index: 0, pattern: "*", count: 50 };
+    case "redis_command":
+      return { connection_id: connId, db_index: 0, command: "PING" };
+    case "mongo_find":
+      return { connection_id: connId, database: dbName || "test", collection: tableName, filter: {}, limit: 20 };
+    default:
+      return { connection_id: connId };
+  }
 }
 
 function CopyBtn({ text, label = "复制" }: { text: string; label?: string }) {
   const [ok, setOk] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
   return (
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setOk(true);
-          window.setTimeout(() => setOk(false), 1500);
-        });
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            setOk(true);
+            if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+            timerRef.current = window.setTimeout(() => setOk(false), 1500);
+          })
+          .catch(() => {});
       }}
       className="rw-btn py-1 px-2 text-caption shrink-0"
     >
@@ -98,8 +147,10 @@ function SwitchRow({
 export function DbMcpServerView({
   isTauri,
   connections,
+  schemaTree = null,
   liveEvents,
   onConnectionsUpdated,
+  onOpenAuditLog,
   onNotify,
 }: DbMcpServerViewProps) {
   const [status, setStatus] = useState<DbMcpStatusDto | null>(null);
@@ -406,10 +457,18 @@ export function DbMcpServerView({
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <SegmentedTabs items={panelTabs} activeId={subPanel} onChange={setSubPanel} ariaLabel="DB MCP 分区切换" />
-        <button type="button" onClick={() => void loadStatus()} className="rw-btn py-1 px-2.5 text-footnote">
-          <RefreshCw className="w-3.5 h-3.5" />
-          刷新状态
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onOpenAuditLog && (
+            <button type="button" onClick={onOpenAuditLog} className="rw-btn py-1 px-2.5 text-footnote">
+              <Shield className="w-3.5 h-3.5 text-[var(--status-ok)]" />
+              完整审计日志
+            </button>
+          )}
+          <button type="button" onClick={() => void loadStatus()} className="rw-btn py-1 px-2.5 text-footnote">
+            <RefreshCw className="w-3.5 h-3.5" />
+            刷新状态
+          </button>
+        </div>
       </div>
 
       {subPanel === "server" && settings && (
@@ -640,10 +699,16 @@ export function DbMcpServerView({
                   type="button"
                   onClick={() => {
                     setSelectedTool(t.name);
+                    const firstConn = connections[0];
+                    const firstDb = firstConn?.database || schemaTree?.databases[0]?.name || "";
+                    const firstTable =
+                      schemaTree?.databases[0]?.schemas[0]?.tables[0]?.name || "users";
                     setToolArgsDraft(
-                      t.name === "list_connections" || t.name === "query_audit_log"
-                        ? "{}"
-                        : JSON.stringify({ connection_id: connections[0]?.id || "" }, null, 2)
+                      JSON.stringify(
+                        buildMcpToolTemplate(t.name, firstConn?.id || "", firstDb, firstTable),
+                        null,
+                        2
+                      )
                     );
                   }}
                   className="w-full text-left rounded-[var(--radius-sm)] border px-3 py-2 hover:bg-[var(--bg-hover)] cursor-pointer space-y-0.5"

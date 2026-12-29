@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
+  Copy,
   Edit3,
   FileCode2,
   Fingerprint,
   KeyRound,
+  Loader2,
   Lock,
   Plus,
   Rocket,
@@ -18,12 +21,16 @@ import {
 import type { HostProfileDto } from "@/types/riffwave";
 
 interface HostsSidebarProps {
+  width?: number;
   hosts: HostProfileDto[];
   selectedHostId: string;
+  testingHostId?: string | null;
   recipeCount: number;
   onSelectHost: (hostId: string) => void;
   onOpenAddHost: () => void;
   onOpenEditHost: (host: HostProfileDto) => void;
+  onDuplicateHost?: (host: HostProfileDto) => void;
+  onTestHost?: (host: HostProfileDto) => void;
   onDeleteHost: (hostId: string) => Promise<void>;
   onOpenImportSshConfig: () => void;
   onOpenAuditLog: () => void;
@@ -45,12 +52,16 @@ function statusLabel(status: HostProfileDto["status"]): string {
 }
 
 export function HostsSidebar({
+  width = 256,
   hosts,
   selectedHostId,
+  testingHostId = null,
   recipeCount,
   onSelectHost,
   onOpenAddHost,
   onOpenEditHost,
+  onDuplicateHost,
+  onTestHost,
   onDeleteHost,
   onOpenImportSshConfig,
   onOpenAuditLog,
@@ -187,6 +198,33 @@ export function HostsSidebar({
                   )
                 )}
                 <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5">
+                  {onTestHost && (
+                    <button
+                      type="button"
+                      disabled={testingHostId === h.id}
+                      onClick={() => onTestHost(h)}
+                      className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-ok)] hover:bg-[var(--status-ok-soft)] cursor-pointer"
+                      title="测试连通性"
+                      aria-label={`测试主机 ${h.name}`}
+                    >
+                      {testingHostId === h.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Activity className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                  {onDuplicateHost && (
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateHost(h)}
+                      className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      title="复制主机"
+                      aria-label={`复制主机 ${h.name}`}
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenEditHost(h)}
@@ -255,10 +293,10 @@ export function HostsSidebar({
 
   return (
     <aside
-      className="w-[248px] shrink-0 border-r flex flex-col min-h-0"
+      className="shrink-0 flex flex-col min-h-0"
       style={{
+        width: `${width}px`,
         backgroundColor: "var(--bg-panel)",
-        borderColor: "var(--border-subtle)",
       }}
       aria-label="远程服务器列表"
     >

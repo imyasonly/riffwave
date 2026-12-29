@@ -236,7 +236,7 @@ export function GitConsoleTab() {
           setStickBottom(nearBottom);
         }}
         className="flex-1 min-h-0 overflow-auto rw-scroll p-2.5 space-y-2 font-mono-code text-caption selectable"
-        style={{ backgroundColor: "var(--code-bg)" }}
+        style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {filtered.length === 0 ? (
           <div className="h-full min-h-[120px] flex flex-col items-center justify-center gap-1.5 text-center font-sans text-[var(--text-muted)]">
@@ -349,7 +349,10 @@ export function GitConsoleTab() {
                 {(entry.stdout.trim() || entry.stderr.trim()) && (
                   <div className="px-2.5 py-1.5 space-y-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                     {entry.stdout.trim() && (
-                      <pre className="m-0 whitespace-pre-wrap break-words text-[var(--code-text)] leading-[1.5]">
+                      <pre
+                        className="m-0 whitespace-pre-wrap break-words leading-[1.5] rounded-[var(--radius-xs)] px-2 py-1"
+                        style={{ backgroundColor: "var(--code-bg)", color: "var(--code-text)" }}
+                      >
                         {entry.stdout.trim()}
                       </pre>
                     )}

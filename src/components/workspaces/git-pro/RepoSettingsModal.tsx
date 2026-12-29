@@ -42,6 +42,7 @@ export function RepoSettingsModal({
   const [newRemoteName, setNewRemoteName] = useState("");
   const [newRemoteUrl, setNewRemoteUrl] = useState("");
   const [editingRemote, setEditingRemote] = useState<{ name: string; url: string } | null>(null);
+  const [confirmRemoveRemote, setConfirmRemoveRemote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Repo Config state
@@ -73,11 +74,21 @@ export function RepoSettingsModal({
   }, [open]);
 
   useEffect(() => {
+    setEditingRemote(null);
+    setConfirmRemoveRemote(null);
+    setPatchResult(null);
+    setNewRemoteName("");
+    setNewRemoteUrl("");
+  }, [workspacePath]);
+
+  useEffect(() => {
     if (!open || !workspacePath) return;
+    let cancelled = false;
     if (tab === "config") {
       riffwaveApi
         .gitGetRepoConfig(workspacePath)
         .then((cfg) => {
+          if (cancelled) return;
           setConfig(cfg);
           setUserName(cfg.userName ?? "");
           setUserEmail(cfg.userEmail ?? "");
@@ -90,11 +101,17 @@ export function RepoSettingsModal({
       riffwaveApi
         .gitListMergedBranches(workspacePath)
         .then((list) => {
+          if (cancelled) return;
           setMergedBranches(list);
           setSelectedMerged(list);
         })
-        .catch(() => setMergedBranches([]));
+        .catch(() => {
+          if (!cancelled) setMergedBranches([]);
+        });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [open, tab, workspacePath]);
 
   const remotes = gitStatus.remotes ?? [];
@@ -300,25 +317,54 @@ export function RepoSettingsModal({
                             <span className="font-mono-code text-body-sm font-semibold">{r.name}</span>
                           </div>
                           <div className="flex items-center gap-1">
-                            {!isEditing && (
+                            {!isEditing && confirmRemoveRemote !== r.name && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setEditingRemote({ name: r.name, url: r.fetchUrl ?? r.pushUrl ?? "" })
-                                }
+                                onClick={() => {
+                                  setConfirmRemoveRemote(null);
+                                  setEditingRemote({ name: r.name, url: r.fetchUrl ?? r.pushUrl ?? "" });
+                                }}
                                 className="rw-btn py-0.5 px-2 text-caption"
                               >
                                 修改 URL
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleRemoveRemote(r.name)}
-                              className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption hover:text-[var(--status-err)]"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {confirmRemoveRemote === r.name ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setConfirmRemoveRemote(null);
+                                    void handleRemoveRemote(r.name);
+                                  }}
+                                  className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
+                                >
+                                  确认移除
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmRemoveRemote(null)}
+                                  className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  setEditingRemote(null);
+                                  setConfirmRemoveRemote(r.name);
+                                }}
+                                className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption hover:text-[var(--status-err)]"
+                                title="移除此远端仓库"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
 

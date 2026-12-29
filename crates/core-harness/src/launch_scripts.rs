@@ -207,12 +207,11 @@ fn extract_idea_xml_configs_from_block(
             &after_open[next_pos..]
         };
 
-        if skip_default_and_temp {
-            if extract_xml_attr(open_tag, "default").as_deref() == Some("true")
-                || extract_xml_attr(open_tag, "temporary").as_deref() == Some("true")
-            {
-                continue;
-            }
+        if skip_default_and_temp
+            && (extract_xml_attr(open_tag, "default").as_deref() == Some("true")
+                || extract_xml_attr(open_tag, "temporary").as_deref() == Some("true"))
+        {
+            continue;
         }
 
         let name = extract_xml_attr(open_tag, "name").unwrap_or_default();
@@ -925,7 +924,7 @@ pub async fn suggest_launch_scripts(
     let snapshot = inspect_workspace_manifests(workspace_root);
     let fallback_filtered = filter_dedup_scripts(snapshot.fallback_scripts.clone(), existing_commands);
 
-    if snapshot.context_text.trim().is_empty() && user_hint.map_or(true, |s| s.trim().is_empty()) {
+    if snapshot.context_text.trim().is_empty() && user_hint.is_none_or(|s| s.trim().is_empty()) {
         return Ok(LaunchScriptSuggestionResult {
             scripts: Vec::new(),
             source: "manifest".into(),

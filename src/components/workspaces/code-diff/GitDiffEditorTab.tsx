@@ -1,9 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui";
-import type { MonacoDiffViewHandle } from "./MonacoDiffView";
+import type { WincDiffViewHandle } from "./WincDiffView";
 
-const LazyMonacoDiffView = lazy(() =>
-  import("./MonacoDiffView").then((m) => ({ default: m.MonacoDiffView }))
+const LazyWincDiffView = lazy(() =>
+  import("./WincDiffView").then((m) => ({ default: m.WincDiffView }))
 );
 import {
   AlertTriangle,
@@ -119,13 +119,14 @@ function GitDiffContent({
     lineCount: number;
   } | null>(null);
   const [restoringFromStaged, setRestoringFromStaged] = useState(false);
-  const monacoDiffRef = useRef<MonacoDiffViewHandle>(null);
+  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
 
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
     activeLine: null,
   });
+  const hasLoadedRef = useRef(false);
 
   const isWorking = meta.mode === "working";
   const isStaged = Boolean(meta.staged);
@@ -134,7 +135,7 @@ function GitDiffContent({
   const isDirty = isWorking && !isStaged && bufferDirty;
   const canEdit = isWorking && !isStaged && !!diff && !diff.isBinary && !deleted &&
     !liveBuffer?.loading && !liveBuffer?.readOnly && !error;
-  const draftContent = isWorking && !isStaged && liveBuffer?.loaded && (isDirty || justSaved)
+  const draftContent = isWorking && !isStaged && liveBuffer?.loaded
     ? liveBuffer.draftContent
     : savedDiskContent;
   const mutationDisabled = busyAction || loading || !!error || isDirty || savingDraft;
@@ -146,16 +147,18 @@ function GitDiffContent({
   // 先确认二进制状态，再按同一版本读取两侧文本，避免切换文件时显示上一份补丁。
   useEffect(() => {
     let cancelled = false;
+    const isInitialLoad = !hasLoadedRef.current;
     const path = meta.filePath;
     const show = (rev: string) => riffwaveApi.gitShowFile(effectiveRoot, rev, path);
     const read = async () => {
-      setLoading(true);
+      if (isInitialLoad) setLoading(true);
       setError("");
       setConfirmRestore(false);
       const patch = isWorking
         ? await riffwaveApi.gitFileDiff(effectiveRoot, path, isStaged, diffOptions)
         : await riffwaveApi.gitCommitFileDiff(effectiveRoot, meta.commitOid ?? "HEAD", path, diffOptions);
       if (cancelled) return;
+      hasLoadedRef.current = true;
       if (patch.isBinary) {
         setDiff(patch);
         setStagedDiskInfo(null);
@@ -168,9 +171,11 @@ function GitDiffContent({
         isWorking && isStaged && !deleted ? disk().catch(() => null) : null,
       ]);
       if (cancelled) return;
+      const nextOrig = original ?? "";
+      const nextMod = modified ?? "";
       setDiff(patch);
-      setOrigContent(original ?? "");
-      setSavedDiskContent(modified ?? "");
+      setOrigContent((prev) => (prev === nextOrig ? prev : nextOrig));
+      setSavedDiskContent((prev) => (prev === nextMod ? prev : nextMod));
       setHasIndex(isStaged && modified !== null);
       setStagedDiskInfo(isStaged && (deleted || working !== null) ? {
         exists: !deleted,
@@ -181,7 +186,7 @@ function GitDiffContent({
     void read().catch((err) => {
       if (!cancelled) setError(err instanceof Error ? err.message : String(err));
     }).finally(() => {
-      if (!cancelled) setLoading(false);
+      if (!cancelled && isInitialLoad) setLoading(false);
     });
     return () => { cancelled = true; };
   }, [deleted, diffNonce, diffOptions, effectiveRoot, isStaged, isWorking, localNonce,
@@ -209,11 +214,12 @@ function GitDiffContent({
         checking = false;
       }
     };
-    window.addEventListener("focus", refresh);
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
     const timer = window.setInterval(() => void check(), 5000);
     return () => {
       cancelled = true;
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
   }, [confirmRestore, deleted, diff?.isBinary, effectiveRoot, error, isActive, isDirty, isStaged, isWorking,
@@ -277,15 +283,16 @@ function GitDiffContent({
 
   const unifiedHunkActions = useMemo(
     () =>
-      isWorking && reviewIndex >= 0 && !mutationDisabled && diff && !diff.isBinary && diff.hunks.length > 0
+      isWorking && reviewIndex >= 0 && !error && diff && !diff.isBinary && diff.hunks.length > 0
         ? {
             hunks: diff.hunks,
             staged: isStaged,
+            disabled: mutationDisabled,
             onStageHunk: handleStageHunk,
             onStageSelectedLines: handleStageLines,
           }
         : undefined,
-    [diff, handleStageHunk, handleStageLines, isStaged, isWorking, mutationDisabled, reviewIndex]
+    [diff, error, handleStageHunk, handleStageLines, isStaged, isWorking, mutationDisabled, reviewIndex]
   );
 
   useEffect(() => {
@@ -815,7 +822,7 @@ function GitDiffContent({
                 </div>
               }
             >
-              <LazyMonacoDiffView
+              <LazyWincDiffView
                 ref={monacoDiffRef}
                 modelKey={modelKey}
                 filePath={meta.filePath}

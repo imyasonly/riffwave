@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FolderGit2,
   FolderOpen,
@@ -43,11 +43,24 @@ export function WorktreesView({
   const [newPath, setNewPath] = useState("");
   const [newBranch, setNewBranch] = useState("");
   const [baseRef, setBaseRef] = useState(gitStatus.branch || "HEAD");
+  const baseRefTouchedRef = useRef(false);
   const [detach, setDetach] = useState(false);
   const [creating, setCreating] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [confirmRemovePath, setConfirmRemovePath] = useState<string | null>(null);
   const [forceRemove, setForceRemove] = useState(false);
+
+  useEffect(() => {
+    baseRefTouchedRef.current = false;
+    setBaseRef(gitStatus.branch || "HEAD");
+    setConfirmRemovePath(null);
+  }, [workspacePath]);
+
+  useEffect(() => {
+    if (!baseRefTouchedRef.current) {
+      setBaseRef(gitStatus.branch || "HEAD");
+    }
+  }, [gitStatus.branch]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +154,10 @@ export function WorktreesView({
             <input
               type="text"
               value={baseRef}
-              onChange={(e) => setBaseRef(e.target.value)}
+              onChange={(e) => {
+                baseRefTouchedRef.current = true;
+                setBaseRef(e.target.value);
+              }}
               placeholder="基线分支/SHA (HEAD)"
               className="rw-input md:col-span-2 font-mono-code text-footnote"
               aria-label="基线分支或提交"

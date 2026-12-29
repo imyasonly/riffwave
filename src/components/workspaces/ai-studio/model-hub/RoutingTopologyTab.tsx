@@ -97,7 +97,9 @@ export function RoutingTopologyTab() {
   );
   useEffect(() => {
     if (!anyCooling) return;
-    const t = window.setInterval(() => void loadData(), 3000);
+    const t = window.setInterval(() => {
+      if (!document.hidden) void loadData();
+    }, 3000);
     return () => window.clearInterval(t);
   }, [anyCooling, loadData]);
 
@@ -344,7 +346,7 @@ export function RoutingTopologyTab() {
                   className="rounded-[var(--radius-xs)] border p-2.5 space-y-1"
                   style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)" }}
                 >
-                  <div className="text-micro font-semibold text-[var(--text-muted)]">
+                  <div className="text-micro font-semibold text-[var(--code-muted)]">
                     发往外部厂商的脱敏结果（命中 {previewResult.matches.length} 处）
                   </div>
                   <pre className="text-caption font-mono-code whitespace-pre-wrap break-all m-0" style={{ color: "var(--code-text)" }}>

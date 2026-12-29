@@ -172,6 +172,13 @@ export function CommandComposer({
 
   const dockRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileLoadSeqRef = useRef(0);
+
+  useEffect(() => {
+    fileLoadSeqRef.current += 1;
+    setFileList([]);
+    setFileFilter("");
+  }, [workspacePath]);
 
   const source = diagnostic?.filePath && parseCodeLink(diagnostic.filePath, workspacePath);
   const sourceLine = Number(diagnostic?.metadata?.startLine);
@@ -215,13 +222,14 @@ export function CommandComposer({
       notify("info", "当前为无项目快速对话模式", "打开本地项目后即可使用 @ 引用仓库文件上下文。");
       return false;
     }
-    if (fileList.length === 0) {
-      try {
-        const tree = await riffwaveApi.buildFileTree(workspacePath, false);
+    const seq = ++fileLoadSeqRef.current;
+    try {
+      const tree = await riffwaveApi.buildFileTree(workspacePath, false);
+      if (seq === fileLoadSeqRef.current) {
         setFileList(flattenFiles(tree));
-      } catch {
-        // ignore
       }
+    } catch {
+      // ignore
     }
     return true;
   };

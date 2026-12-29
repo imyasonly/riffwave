@@ -26,6 +26,7 @@ use crate::proxy::dial_tcp;
 use crate::tunnel::{spawn_remote_forward_splice, RemoteForwardMap};
 
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 60;
+const MAX_EXEC_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Key-exchange algorithms offered strongest-first, keeping SHA-1 fallbacks for older gear.
 pub const COMPAT_KEX: &[russh::kex::Name] = &[
@@ -641,16 +642,38 @@ impl SshSession {
 
             let mut stdout_buf = Vec::new();
             let mut stderr_buf = Vec::new();
+            let mut total_bytes = 0usize;
+            let mut truncated = false;
             let mut exit_code: Option<i32> = None;
 
             while let Some(msg) = channel.wait().await {
                 match msg {
                     ChannelMsg::Data { data } => {
-                        stdout_buf.extend_from_slice(&data);
+                        let remaining = MAX_EXEC_OUTPUT_BYTES.saturating_sub(total_bytes);
+                        if remaining > 0 {
+                            let take = data.len().min(remaining);
+                            stdout_buf.extend_from_slice(&data[..take]);
+                            total_bytes += take;
+                            if take < data.len() {
+                                truncated = true;
+                            }
+                        } else {
+                            truncated = true;
+                        }
                     }
                     ChannelMsg::ExtendedData { data, ext } => {
                         if ext == 1 {
-                            stderr_buf.extend_from_slice(&data);
+                            let remaining = MAX_EXEC_OUTPUT_BYTES.saturating_sub(total_bytes);
+                            if remaining > 0 {
+                                let take = data.len().min(remaining);
+                                stderr_buf.extend_from_slice(&data[..take]);
+                                total_bytes += take;
+                                if take < data.len() {
+                                    truncated = true;
+                                }
+                            } else {
+                                truncated = true;
+                            }
                         }
                     }
                     ChannelMsg::ExitStatus { exit_status } => {
@@ -666,11 +689,22 @@ impl SshSession {
                 }
             }
 
+            let mut stdout = String::from_utf8_lossy(&stdout_buf).into_owned();
+            let mut stderr = String::from_utf8_lossy(&stderr_buf).into_owned();
+            if truncated {
+                let note = "\n\n... [远程命令输出超过 16 MiB，已安全截断]";
+                if !stdout.is_empty() || stderr.is_empty() {
+                    stdout.push_str(note);
+                } else {
+                    stderr.push_str(note);
+                }
+            }
+
             let duration_ms = started.elapsed().as_millis() as u64;
             Ok(CommandOutput {
                 command: command.to_string(),
-                stdout: String::from_utf8_lossy(&stdout_buf).into_owned(),
-                stderr: String::from_utf8_lossy(&stderr_buf).into_owned(),
+                stdout,
+                stderr,
                 exit_code: exit_code.unwrap_or(0),
                 duration_ms,
             })
@@ -741,7 +775,7 @@ impl SshSession {
                             truncated = true;
                         }
                     }
-                    ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+                    ChannelMsg::ExtendedData { data, ext: 1 } => {
                         let remaining = cap.saturating_sub(total_bytes);
                         if remaining > 0 {
                             let take = data.len().min(remaining);
@@ -859,7 +893,7 @@ impl SshSession {
                                     let _ = ev_tx.send(ShellStreamEvent::Output(text));
                                 }
                             }
-                            Some(ChannelMsg::ExtendedData { data, ext }) if ext == 1 => {
+                            Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
                                 let text = String::from_utf8_lossy(&data).into_owned();
                                 if !text.is_empty() {
                                     let _ = ev_tx.send(ShellStreamEvent::Output(text));
