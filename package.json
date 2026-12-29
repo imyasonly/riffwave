@@ -1,7 +1,13 @@
 {
   "name": "riffwave-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://riffwave.top",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/imyasonly/riffwave.git"
+  },
   "type": "module",
   "description": "RiffWave — Native Rust + Tauri v2 AI Development & Release Workbench",
   "scripts": {
@@ -11,7 +17,9 @@
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",
     "sync:extensions": "node scripts/sync-open-with-extensions.mjs",
-    "check:extensions": "node scripts/sync-open-with-extensions.mjs --check"
+    "check:extensions": "node scripts/sync-open-with-extensions.mjs --check",
+    "gen:installer-assets": "node scripts/generate-installer-assets.mjs",
+    "release:manifest": "node scripts/release-manifest.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

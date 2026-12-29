@@ -1,4 +1,4 @@
-// Pure geometry helpers for Winc-style in-place horizontal path overflow expansion.
+// Pure geometry helpers for in-place horizontal path overflow expansion.
 // Kept free of DOM/React imports so `node --test` can verify it directly.
 
 export function isTextTruncated(

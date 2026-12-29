@@ -2030,7 +2030,7 @@ pub fn git_clear_checkpoints(workspace_path: String) -> Result<usize, String> {
     repo.clear_checkpoints().map_err(|e| e.to_string())
 }
 
-/* ==================== Enterprise Rebased Parity Commands ==================== */
+/* ==================== Enterprise Git Commands ==================== */
 
 #[tauri::command]
 pub fn git_init_repo(

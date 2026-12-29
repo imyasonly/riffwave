@@ -356,7 +356,7 @@ export function CodeDiffWorkspace() {
 
   const { subscribeAction, formatShortcut } = useKeymap();
 
-  // Unified Code × Git Sidebar & Bottom Dock state (Winc × IDEA Layout!)
+  // Unified Code × Git Sidebar & Bottom Dock state
   const [sidebarMode, setSidebarMode] = useState<"files" | "changes">("files");
   const [bottomDockPanel, setBottomDockPanel] = useState<BottomDockPanel>(null);
   const [rebaseBase, setRebaseBase] = useState<string>();
@@ -2733,7 +2733,7 @@ export function CodeDiffWorkspace() {
   const gitChangedCount = totalGitChangesCount;
   const gitConflictCount = totalGitConflictCount;
 
-  // Flatten file tree once for Winc bottom-left breadcrumb folder sibling picker
+  // Flatten file tree once for bottom-left breadcrumb folder sibling picker
   const allFilePaths = useMemo(() => {
     const out: string[] = [];
     const walk = (nodes: FileTreeNode[]) => {
@@ -2749,7 +2749,7 @@ export function CodeDiffWorkspace() {
     return out;
   }, [tree]);
 
-  // Publish active editor status to bottom Winc StatusBar (breadcrumb + class/method outline + line/EOL/lang)
+  // Publish active editor status to bottom StatusBar (breadcrumb + class/method outline + line/EOL/lang)
   useEffect(() => {
     if (!isWorkspaceVisible || !focusedTab || !focusedTab.path || maximizedGitView) {
       setActiveEditorStatus(null);
@@ -3250,7 +3250,7 @@ export function CodeDiffWorkspace() {
               )}
             </div>
 
-            {/* WINC × IDEA BOTTOM MENU BAR & COMMIT HISTORY DRAWER */}
+            {/* BOTTOM MENU BAR & COMMIT HISTORY DRAWER */}
             {hasWorkspace && (
               <GitBottomDock
                 workspacePath={gitRepoPath}

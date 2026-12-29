@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  ArrowDownToLine,
+  ArrowUpCircle,
   Blocks,
   Check,
+  CheckCircle2,
   Cpu,
   ExternalLink,
   GitBranch,
   Info,
   Keyboard,
+  Loader2,
   Minus,
   Palette,
   Play,
@@ -137,16 +142,16 @@ const CATEGORIES: NavCategory[] = [
   },
   {
     id: "about",
-    labelZh: "关于",
-    labelEn: "About",
-    descZh: "版本信息与常用快捷键",
-    descEn: "Version info & quick shortcuts",
+    labelZh: "关于与更新",
+    labelEn: "About & Updates",
+    descZh: "版本检查、升级与开源协议",
+    descEn: "Updates, release notes & license",
     icon: Info,
-    keywords: ["关于", "版本", "about", "rust", "tauri"],
+    keywords: ["关于", "版本", "更新", "升级", "开源", "协议", "about", "update", "upgrade", "check", "license", "gpl", "rust", "tauri"],
   },
 ];
 
-// Real preview swatch colors for each of RiffWave's 4 theme presets (Winc theme_tile style)
+// Real preview swatch colors for each of RiffWave's 4 theme presets (theme tile preview)
 const THEME_TILE_PALETTE: Record<
   ThemePresetId,
   { bg: string; rail: string; panel: string; text: string; muted: string; accent: string; border: string }
@@ -224,6 +229,13 @@ export function SettingsCenterModal() {
     openPluginsHub,
     isTauri,
     notify,
+    updateSnapshot,
+    checkForUpdates,
+    downloadUpdate,
+    cancelUpdateDownload,
+    installAndRestartUpdate,
+    skipUpdateVersion,
+    updateUpdaterSettings,
   } = useWorkbench();
 
   const { presetId, setPresetId, overrides, conflicts, openKeymapModal } = useKeymap();
@@ -247,6 +259,8 @@ export function SettingsCenterModal() {
   // OS right-click "Open With" integration state
   const [openWithStatus, setOpenWithStatus] = useState<ShellOpenWithStatus | null>(null);
   const [openWithBusy, setOpenWithBusy] = useState(false);
+  // In-app update confirm state (inline, never window.confirm)
+  const [confirmInstallUpdate, setConfirmInstallUpdate] = useState(false);
 
   const probeFormatters = () => {
     setProbingFormatters(true);
@@ -462,7 +476,7 @@ export function SettingsCenterModal() {
       }}
     >
       <div className="h-full flex min-h-0 overflow-hidden select-none">
-        {/* ==================== LEFT CATEGORY SIDEBAR (Winc Style) ==================== */}
+        {/* ==================== LEFT CATEGORY SIDEBAR  ==================== */}
         <aside
           className="w-[224px] shrink-0 border-r flex flex-col min-h-0"
           style={{
@@ -562,7 +576,7 @@ export function SettingsCenterModal() {
           </nav>
         </aside>
 
-        {/* ==================== RIGHT CONTENT PANEL (Instant-Apply Winc Cards) ==================== */}
+        {/* ==================== RIGHT CONTENT PANEL (Instant-Apply Cards) ==================== */}
         <section
           className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
           style={{ backgroundColor: "var(--bg-canvas)" }}
@@ -834,7 +848,7 @@ export function SettingsCenterModal() {
                             borderColor: active ? "var(--accent-primary)" : "var(--border-default)",
                           }}
                         >
-                          {/* Winc-style Mini Workbench Preview Tile */}
+                          {/* Mini Workbench Preview Tile */}
                           <div
                             className="h-[68px] rounded-[6px] border overflow-hidden flex"
                             style={{ backgroundColor: pal.bg, borderColor: pal.border }}
@@ -1049,7 +1063,7 @@ export function SettingsCenterModal() {
                   </div>
                 </div>
 
-                {/* Fonts & Density Card (Winc-inspired) */}
+                {/* Fonts & Density Card  */}
                 <div
                   className="rounded-[var(--radius-md)] border divide-y"
                   style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
@@ -1434,7 +1448,7 @@ export function greet(name: string) {
                   </div>
                 </div>
 
-                {/* Save Section (Winc-inspired Auto Save) */}
+                {/* Save Section (Auto Save) */}
                 <div
                   className="rounded-[var(--radius-md)] border divide-y"
                   style={{
@@ -1524,7 +1538,7 @@ export function greet(name: string) {
                   </div>
                 </div>
 
-                {/* Dedicated Formatter & Code Style Card (Winc Style) */}
+                {/* Dedicated Formatter & Code Style Card  */}
                 <div
                   className="rounded-[var(--radius-md)] border divide-y"
                   style={{
@@ -2211,43 +2225,406 @@ export function greet(name: string) {
               )
             )}
 
-            {/* 7. ABOUT */}
-            {activeTab === "about" && (
-              <div
-                className="rounded-[var(--radius-md)] border p-6 text-center space-y-4"
-                style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-              >
-                <img
-                  src={getAppIconPreset(preferences.appIcon).png}
-                  alt="RiffWave"
-                  onClick={() => replayStartupSplash({ cinematic: true })}
-                  className="w-16 h-16 mx-auto"
-                  style={{ filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.12))" }}
-                />
-                <div className="space-y-1">
-                  <div className="font-display text-title font-semibold text-[var(--text-primary)]">
-                    RiffWave Desktop
+            {/* 7. ABOUT & UPDATES */}
+            {activeTab === "about" && (() => {
+              const snap = updateSnapshot;
+              const currentVersion = snap?.currentVersion ?? "0.2.0";
+              const phase = snap?.phase ?? "idle";
+              const rel = snap?.availableRelease ?? null;
+              const prog = snap?.progress ?? null;
+              const isSkipped = Boolean(rel && rel.version === snap?.settings.skippedVersion);
+              const installKindLabel: Record<string, string> = {
+                nsis: tr("NSIS 用户安装版（支持应用内升级）", "NSIS User Install (In-App Updates)"),
+                msi: tr("MSI 系统安装版（支持应用内升级）", "MSI System Install (In-App Updates)"),
+                portable: tr("便携版（下载新安装包升级）", "Portable Build (Download Installer)"),
+                dev: tr("本地开发构建", "Local Dev Build"),
+                macos_app: tr("macOS 应用", "macOS App"),
+                linux: tr("Linux 应用", "Linux App"),
+              };
+              const formatBytes = (bytes: number) => {
+                if (!bytes || bytes <= 0) return "0 MB";
+                return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+              };
+              const formatSpeed = (bps: number) => {
+                if (!bps || bps <= 0) return "";
+                if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+                return `${Math.round(bps / 1024)} KB/s`;
+              };
+              const releaseNotesText =
+                lang === "zh-CN"
+                  ? rel?.notesZh || rel?.notes || ""
+                  : rel?.notes || rel?.notesZh || "";
+              const lastCheckedText = snap?.settings.lastCheckedAt
+                ? new Date(snap.settings.lastCheckedAt).toLocaleString(lang === "en" ? "en-US" : "zh-CN")
+                : tr("尚未检查", "Never");
+
+              return (
+                <div className="space-y-4">
+                  {/* Brand Hero Card */}
+                  <div
+                    className="rounded-[var(--radius-md)] border p-6 text-center space-y-3"
+                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                  >
+                    <img
+                      src={getAppIconPreset(preferences.appIcon).png}
+                      alt="RiffWave"
+                      onClick={() => replayStartupSplash({ cinematic: true })}
+                      className="w-16 h-16 mx-auto cursor-pointer"
+                      style={{ filter: "drop-shadow(0 4px 12px rgba(0,0,0,0.12))" }}
+                      title={tr("点击重播启动动画", "Click to replay startup animation")}
+                    />
+                    <div className="space-y-1.5">
+                      <div className="font-display text-title font-semibold text-[var(--text-primary)]">
+                        RiffWave Desktop
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2 text-caption font-mono-code">
+                        <span
+                          className="px-2 py-0.5 rounded-[var(--radius-xs)] border tabular-nums"
+                          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)", color: "var(--text-primary)" }}
+                        >
+                          v{currentVersion}
+                        </span>
+                        <span
+                          className="px-2 py-0.5 rounded-[var(--radius-xs)] border"
+                          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+                        >
+                          {isTauri
+                            ? installKindLabel[snap?.installKind ?? "dev"] ?? "Rust + Tauri v2"
+                            : "Web Preview"}
+                        </span>
+                        <span
+                          className="px-2 py-0.5 rounded-[var(--radius-xs)]"
+                          style={{ backgroundColor: "var(--accent-primary-soft)", color: "var(--accent-primary)" }}
+                        >
+                          GPL-3.0-or-later
+                        </span>
+                      </div>
+                    </div>
+                    <div className="text-footnote text-[var(--text-secondary)] max-w-[500px] mx-auto leading-relaxed">
+                      {tr(
+                        "集 AI 编程代理、自研 RiffDiffView 与代码编辑、Rust 原生 Git、多引擎数据库、本地接口调试与 SSH/SFTP 运维于一体的开源全栈桌面工作台。",
+                        "Open-source native Rust + Tauri v2 workbench uniting AI coding agents, custom RiffDiffView code editing, Pro Git, multi-engine DB Studio, API Lab, and SSH/SFTP Ops."
+                      )}
+                    </div>
+                    <div className="pt-1 flex flex-wrap justify-center gap-2">
+                      {[
+                        { label: tr("官网 riffwave.top", "Website"), url: "https://riffwave.top" },
+                        { label: tr("技术博客", "Blog"), url: "https://blog.riffwave.top" },
+                        { label: tr("GitHub 开源仓库", "GitHub"), url: "https://github.com/imyasonly/riffwave" },
+                        { label: tr("Releases 下载页", "Releases"), url: "https://github.com/imyasonly/riffwave/releases" },
+                      ].map((link) => (
+                        <button
+                          key={link.url}
+                          type="button"
+                          onClick={() => void riffwaveApi.updaterOpenExternal(link.url)}
+                          className="rw-btn py-1 px-2.5 text-caption"
+                        >
+                          <ExternalLink className="w-3 h-3 text-[var(--accent-primary)]" />
+                          <span>{link.label}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="text-footnote font-mono-code text-[var(--text-muted)]">
-                    v0.1.0 · {isTauri ? "Rust + Tauri v2 原生桌面引擎" : "Web Preview"}
+
+                  {/* Software Update Card */}
+                  <div
+                    className="rounded-[var(--radius-md)] border divide-y"
+                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                  >
+                    <div className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3 flex-wrap">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {phase === "checking" || phase === "verifying" || phase === "installing" ? (
+                            <Loader2 className="w-4 h-4 mt-0.5 shrink-0 animate-spin text-[var(--accent-primary)]" />
+                          ) : phase === "up_to_date" || phase === "ready" ? (
+                            <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-[var(--status-ok)]" />
+                          ) : phase === "available" ? (
+                            <ArrowUpCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--accent-primary)]" />
+                          ) : phase === "downloading" ? (
+                            <ArrowDownToLine className="w-4 h-4 mt-0.5 shrink-0 text-[var(--accent-primary)]" />
+                          ) : phase === "error" ? (
+                            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--status-err)]" />
+                          ) : (
+                            <RefreshCw className="w-4 h-4 mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                          )}
+
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-body-sm font-semibold text-[var(--text-primary)]">
+                              {phase === "checking"
+                                ? tr("正在检查更新...", "Checking for updates...")
+                                : phase === "up_to_date"
+                                  ? tr("当前已是最新版本", "RiffWave is up to date")
+                                  : phase === "available" && rel
+                                    ? tr(`发现新版本 v${rel.version}`, `New version v${rel.version} available`)
+                                    : phase === "downloading" && rel
+                                      ? tr(`正在下载 v${rel.version}...`, `Downloading v${rel.version}...`)
+                                      : phase === "verifying"
+                                        ? tr("正在校验 SHA-256 签名...", "Verifying SHA-256 checksum...")
+                                        : phase === "ready" && rel
+                                          ? tr(`v${rel.version} 已下载并校验完成`, `v${rel.version} is verified and ready`)
+                                          : phase === "installing"
+                                            ? tr("正在启动升级并重启...", "Starting installer and restarting...")
+                                            : phase === "error"
+                                              ? tr("更新检查或下载失败", "Update failed")
+                                              : tr("软件更新", "Software Updates")}
+                            </div>
+                            <div className="text-caption text-[var(--text-muted)] leading-relaxed">
+                              {phase === "error" && snap?.error
+                                ? snap.error
+                                : phase === "ready"
+                                  ? tr(
+                                      "安装前将自动关闭当前 SSH、数据库与终端会话，请先保存未提交的代码编辑。",
+                                      "Active SSH, DB, and terminal sessions will close before installing. Please save open edits first."
+                                    )
+                                  : phase === "available" && rel?.pubDate
+                                    ? tr(
+                                        `发布于 ${new Date(rel.pubDate).toLocaleDateString("zh-CN")}${rel.asset?.size ? ` · ${formatBytes(rel.asset.size)}` : ""}`,
+                                        `Published ${new Date(rel.pubDate).toLocaleDateString("en-US")}${rel.asset?.size ? ` · ${formatBytes(rel.asset.size)}` : ""}`
+                                      )
+                                    : tr(
+                                        "优先使用 riffwave.top 官方高速清单，自动回退至 GitHub Releases，全程 SHA-256 校验。",
+                                        "Uses riffwave.top CDN manifest with GitHub Releases fallback and SHA-256 verification."
+                                      )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                          {(phase === "idle" || phase === "up_to_date" || phase === "error") && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmInstallUpdate(false);
+                                void checkForUpdates(true);
+                              }}
+                              className="rw-btn rw-btn-primary text-footnote"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>{tr("检查更新", "Check for Updates")}</span>
+                            </button>
+                          )}
+
+                          {phase === "available" && rel && (
+                            <>
+                              {rel.asset && isTauri ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void downloadUpdate()}
+                                  className="rw-btn rw-btn-primary text-footnote tabular-nums"
+                                >
+                                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                                  <span>
+                                    {tr(
+                                      `下载更新 v${rel.version}${rel.asset.size ? ` (${formatBytes(rel.asset.size)})` : ""}`,
+                                      `Download v${rel.version}${rel.asset.size ? ` (${formatBytes(rel.asset.size)})` : ""}`
+                                    )}
+                                  </span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void riffwaveApi.updaterOpenExternal(rel.downloadPageUrl || rel.releaseUrl)}
+                                  className="rw-btn rw-btn-primary text-footnote"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>{tr("前往下载", "Download")}</span>
+                                </button>
+                              )}
+                              {!isSkipped && (
+                                <button
+                                  type="button"
+                                  onClick={() => void skipUpdateVersion(rel.version)}
+                                  className="rw-btn text-footnote"
+                                >
+                                  {tr("跳过此版本", "Skip Version")}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void riffwaveApi.updaterOpenExternal(rel.releaseUrl)}
+                                className="rw-btn rw-btn-ghost text-footnote"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                <span>{tr("发布页", "Release Notes")}</span>
+                              </button>
+                            </>
+                          )}
+
+                          {phase === "downloading" && (
+                            <button
+                              type="button"
+                              onClick={() => void cancelUpdateDownload()}
+                              className="rw-btn text-footnote"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{tr("取消下载", "Cancel")}</span>
+                            </button>
+                          )}
+
+                          {phase === "ready" && (
+                            confirmInstallUpdate ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmInstallUpdate(false);
+                                    void installAndRestartUpdate();
+                                  }}
+                                  className="rw-btn rw-btn-primary text-footnote"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>{tr("确认关闭并安装", "Confirm & Restart")}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmInstallUpdate(false)}
+                                  className="rw-btn rw-btn-ghost text-footnote"
+                                >
+                                  {tr("取消", "Cancel")}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmInstallUpdate(true)}
+                                className="rw-btn rw-btn-primary text-footnote"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>{tr("立即安装并重启", "Install & Restart")}</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Download Progress Bar */}
+                      {(phase === "downloading" || phase === "verifying") && prog && (
+                        <div className="space-y-1.5 pt-1">
+                          <div
+                            className="h-2 rounded-full overflow-hidden"
+                            style={{ backgroundColor: "var(--bg-inset)" }}
+                          >
+                            <div
+                              className="h-full rounded-full transition-all duration-150"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, prog.percent))}%`,
+                                backgroundColor: "var(--accent-primary)",
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-caption font-mono-code text-[var(--text-muted)] tabular-nums">
+                            <span>
+                              {formatBytes(prog.downloadedBytes)} / {formatBytes(prog.totalBytes)}
+                            </span>
+                            <span>
+                              {prog.speedBps > 0 ? `${formatSpeed(prog.speedBps)} · ` : ""}
+                              {prog.percent}%
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Release Notes Panel */}
+                      {rel && releaseNotesText.trim().length > 0 && (
+                        <div
+                          className="rounded-[var(--radius-sm)] border p-3 max-h-[160px] overflow-y-auto rw-scroll text-footnote text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed selectable"
+                          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                        >
+                          {releaseNotesText}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Update Preferences Sub-section */}
+                    <div
+                      className="p-4 flex items-center justify-between gap-4 flex-wrap"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div>
+                        <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                          {tr("启动时自动检查更新", "Check for updates automatically")}
+                        </div>
+                        <div className="text-caption text-[var(--text-muted)] mt-0.5">
+                          {tr(
+                            "默认每 12 小时静默检查一次，仅发现新版本时轻提示",
+                            "Silently checks every 12 hours and shows a non-intrusive notice"
+                          )}
+                        </div>
+                      </div>
+                      <Switch
+                        ariaLabel={tr("启动时自动检查更新", "Check for updates automatically")}
+                        checked={snap?.settings.autoCheck ?? true}
+                        onChange={(autoCheck) => void updateUpdaterSettings({ autoCheck })}
+                      />
+                    </div>
+
+                    <div
+                      className="p-4 flex items-center justify-between gap-4 flex-wrap"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div>
+                        <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                          {tr("更新通道", "Update Channel")}
+                        </div>
+                        <div className="text-caption text-[var(--text-muted)] mt-0.5">
+                          {tr(
+                            "稳定版推荐日常使用；测试版可抢先体验预发布功能",
+                            "Stable for daily use; Beta for early prerelease builds"
+                          )}
+                        </div>
+                      </div>
+                      <SegmentedControl<"stable" | "beta">
+                        ariaLabel={tr("更新通道", "Update Channel")}
+                        value={snap?.settings.channel ?? "stable"}
+                        onChange={(channel) => void updateUpdaterSettings({ channel })}
+                        options={[
+                          { id: "stable", label: tr("稳定版", "Stable") },
+                          { id: "beta", label: tr("测试版", "Beta") },
+                        ]}
+                      />
+                    </div>
+
+                    <div
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap text-caption text-[var(--text-muted)]"
+                      style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-panel)" }}
+                    >
+                      <span className="font-mono-code tabular-nums">
+                        {tr("上次检查：", "Last checked: ")}
+                        {lastCheckedText}
+                      </span>
+                      <div className="flex items-center gap-3 flex-wrap">
+                        {snap?.settings.skippedVersion && (
+                          <button
+                            type="button"
+                            onClick={() => void skipUpdateVersion(null)}
+                            className="text-[var(--accent-primary)] hover:underline cursor-pointer"
+                          >
+                            {tr(
+                              `已跳过 v${snap.settings.skippedVersion}（恢复提醒）`,
+                              `Skipped v${snap.settings.skippedVersion} (Restore)`
+                            )}
+                          </button>
+                        )}
+                        <span>{tr("更新源：riffwave.top / GitHub", "Source: riffwave.top / GitHub")}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Shortcuts Footer */}
+                  <div className="flex flex-wrap justify-center gap-2 text-caption font-mono-code text-[var(--text-muted)]">
+                    <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
+                      Ctrl+, {tr("打开设置", "Settings")}
+                    </span>
+                    <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
+                      Ctrl+Shift+A {tr("命令面板", "Command Palette")}
+                    </span>
+                    <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
+                      Alt+↑/↓ {tr("跳转 Diff 差异", "Jump Diff Hunk")}
+                    </span>
                   </div>
                 </div>
-                <div className="text-footnote text-[var(--text-secondary)] max-w-[460px] mx-auto leading-relaxed">
-                  集 AI 编程代理、代码编辑与词级 Diff、Rust 原生 Git 版本管理、本地接口调试与发布运维于一体的全栈桌面工作台。
-                </div>
-                <div className="pt-2 flex flex-wrap justify-center gap-2 text-caption font-mono-code text-[var(--text-muted)]">
-                  <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
-                    Ctrl+, 打开设置
-                  </span>
-                  <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
-                    Ctrl+Shift+A 命令面板
-                  </span>
-                  <span className="px-2 py-1 rounded border" style={{ borderColor: "var(--border-subtle)" }}>
-                    Alt+↑/↓ 跳转 Diff 差异
-                  </span>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         </section>
       </div>

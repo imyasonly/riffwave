@@ -1,4 +1,4 @@
-//! Pro-grade Git engine targeting Rebased / GitButler workflows.
+//! Pro-grade Git engine for RiffWave desktop workflows.
 //!
 //! Provides repository discovery, rich porcelain-v2 status, multi-branch DAG
 //! commit graph layout, structured unified diff with hunk/line-level staging,

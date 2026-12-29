@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
+  ArrowUpCircle,
   ChevronRight,
   Cpu,
   FileCode2,
@@ -59,6 +61,7 @@ export function StatusBar() {
     toggleBottomPanel,
     activeTerminalCount,
     gitLogUnreadAlerts,
+    updateSnapshot,
   } = useWorkbench();
   const { presetShortName, conflicts } = useKeymap();
   const { tr } = useI18n();
@@ -176,7 +179,7 @@ export function StatusBar() {
         color: "var(--text-muted)",
       }}
     >
-      {/* ==================== LEFT: WINC INTERACTIVE FILE PATH BREADCRUMB + SYMBOLS POPUP ==================== */}
+      {/* ==================== LEFT: INTERACTIVE FILE PATH BREADCRUMB + SYMBOLS POPUP ==================== */}
       <div className="flex items-center gap-0.5 min-w-0 flex-1 rw-scroll-x">
         {showCodeBreadcrumb && activeEditorStatus ? (
           <>
@@ -329,7 +332,7 @@ export function StatusBar() {
         )}
       </div>
 
-      {/* ==================== RIGHT: WINC CRISP EDITOR METADATA + COMPACT ICON CLUSTER ==================== */}
+      {/* ==================== RIGHT: CRISP EDITOR METADATA + COMPACT ICON CLUSTER ==================== */}
       <div className="flex items-center gap-2.5 shrink-0">
         {showCodeBreadcrumb && activeEditorStatus && (
           <div className="hidden md:flex items-center gap-2.5 text-caption text-[var(--text-muted)] tabular-nums">
@@ -447,7 +450,67 @@ export function StatusBar() {
           </button>
         </div>
 
-        {/* Winc-Style Right-Edge Crisp Icon Cluster */}
+        {/* Compact In-App Update Pill (only visible when an update action/progress exists) */}
+        {(() => {
+          const phase = updateSnapshot?.phase;
+          const ver = updateSnapshot?.availableRelease?.version;
+          const isSkipped = Boolean(ver && ver === updateSnapshot?.settings.skippedVersion);
+          if (phase === "available" && ver && !isSkipped) {
+            return (
+              <button
+                type="button"
+                onClick={() => openSettings("about")}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium tabular-nums transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent-primary-soft)",
+                  color: "var(--accent-primary)",
+                }}
+                title={tr(`发现新版本 v${ver}，点击查看更新详情`, `Update v${ver} available — click for details`)}
+              >
+                <ArrowUpCircle className="w-3 h-3 shrink-0" />
+                <span>↑ v{ver}</span>
+              </button>
+            );
+          }
+          if (phase === "downloading" || phase === "verifying") {
+            const pct = updateSnapshot?.progress?.percent ?? 0;
+            return (
+              <button
+                type="button"
+                onClick={() => openSettings("about")}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium tabular-nums transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent-primary-soft)",
+                  color: "var(--accent-primary)",
+                }}
+                title={tr("正在下载更新，点击查看进度", "Downloading update — click for progress")}
+              >
+                <ArrowDownToLine className="w-3 h-3 shrink-0" />
+                <span>↓ {pct}%</span>
+              </button>
+            );
+          }
+          if (phase === "ready" && ver) {
+            return (
+              <button
+                type="button"
+                onClick={() => openSettings("about")}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium tabular-nums transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: "var(--status-ok-soft)",
+                  color: "var(--status-ok)",
+                }}
+                title={tr(`v${ver} 已就绪，点击安装并重启`, `v${ver} ready — click to install and restart`)}
+              >
+                <RefreshCw className="w-3 h-3 shrink-0" />
+                <span>{tr(`重启更新 v${ver}`, `Restart v${ver}`)}</span>
+              </button>
+            );
+          }
+          return null;
+        })()}
+
+        {/* Right-Edge Crisp Icon Cluster */}
         <div
           className="flex items-center gap-0.5 pl-1.5 border-l"
           style={{ borderColor: "var(--border-subtle)" }}

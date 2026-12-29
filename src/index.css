@@ -110,7 +110,7 @@
   --inline-code-bg: rgba(255, 255, 255, 0.07);
   --inline-code-fg: #e2e5eb;
 
-  /* Diff Tints (Winc 3-color semantic palette: Added / Deleted / Modified) */
+  /* Diff Tints (3-color semantic palette: Added / Deleted / Modified) */
   --diff-add-bg: rgba(52, 199, 123, 0.12);
   --diff-add-word: rgba(52, 199, 123, 0.28);
   --diff-add-edge: rgba(52, 199, 123, 0.42);
@@ -1473,7 +1473,7 @@ textarea:focus-visible,
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* ==================== Winc × Rebased Custom Diff Engine ==================== */
+/* ==================== RiffWave Custom Diff Engine ==================== */
 .rw-diff-surface {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
@@ -1542,7 +1542,7 @@ html[data-theme-preset="porcelain"] .rw-diff-surface {
   display: none;
 }
 
-/* Git Tree Indent Guides & Winc-style In-Place Path Overflow */
+/* Git Tree Indent Guides & In-Place Path Overflow */
 .rw-tree-guide {
   background-color: var(--tree-guide);
   transition: background-color var(--dur-fast) var(--ease-out);

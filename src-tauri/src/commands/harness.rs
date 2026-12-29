@@ -843,7 +843,7 @@ pub fn harness_preview_redaction(text: String) -> RedactionPreview {
     SecretRedactor::preview(&text)
 }
 
-/* ==================== Upstream Model Discovery & Local App Import (Magpie Parity) ==================== */
+/* ==================== Upstream Model Discovery & Local App Import  ==================== */
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

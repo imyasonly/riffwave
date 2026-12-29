@@ -60,7 +60,7 @@ interface SftpViewProps {
   onDownloadEntry: (entry: SftpEntry) => Promise<void>;
   onTailRemoteFile?: (remoteFilePath: string) => void;
   onGoToDeploy: () => void;
-  // Docked MeatShell-style panel props
+  // Docked SFTP panel props
   docked?: boolean;
   collapsed?: boolean;
   onToggleCollapsed?: () => void;

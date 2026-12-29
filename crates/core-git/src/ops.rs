@@ -38,7 +38,7 @@ const ALLOWED_CONFIG_KEYS: &[&str] = &[
     "fetch.prune",
 ];
 
-/// Initializes a brand-new Git repository at `dir` (matching `Git.Init` in Rebased).
+/// Initializes a brand-new Git repository at `dir` .
 pub fn init_repository(dir: impl AsRef<Path>, default_branch: Option<&str>) -> Result<GitRepo> {
     let dir_path = dir.as_ref();
     if !dir_path.exists() {
@@ -147,7 +147,7 @@ impl GitRepo {
         self.run_git_cmd(&args)
     }
 
-    /* ==================== Rebased Log History Surgery ==================== */
+    /* ==================== Log History Surgery ==================== */
 
     /// Undoes the most recent commit (`git reset --soft HEAD~1`), keeping changes staged (`Git.Uncommit`).
     /// Returns the undone commit's full message so the UI can pre-fill the Commit Composer!

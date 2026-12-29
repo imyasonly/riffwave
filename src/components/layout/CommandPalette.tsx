@@ -91,6 +91,8 @@ export function CommandPalette() {
     activeEditorStatus,
     preferences,
     updatePreferences,
+    updateSnapshot,
+    checkForUpdates,
   } = useWorkbench();
   const { formatShortcut, openKeymapModal, presetShortName } = useKeymap();
 
@@ -165,6 +167,17 @@ export function CommandPalette() {
       { id: "cmd-open-file", kind: "command", group: "项目与工作区", label: "打开本地文件（支持大文件 / 日志 / PDF / Office）...", icon: FileText, run: () => void pickAndOpenFiles() },
       { id: "cmd-settings", kind: "command", group: "设置与外观", label: "打开设置中心（主题、字体、自动保存）", shortcut: "Ctrl+,", icon: Settings, run: () => openSettings("appearance") },
       {
+        id: "cmd-check-updates",
+        kind: "command",
+        group: "设置与外观",
+        label: `检查软件更新（当前 v${updateSnapshot?.currentVersion ?? "0.2.0"}）`,
+        icon: Search,
+        run: () => {
+          openSettings("about");
+          void checkForUpdates(true);
+        },
+      },
+      {
         id: "cmd-autosave",
         kind: "command",
         group: "设置与外观",
@@ -227,6 +240,8 @@ export function CommandPalette() {
     openKeymapModal,
     openModelHub,
     openSettings,
+    checkForUpdates,
+    updateSnapshot?.currentVersion,
     pickAndOpenFiles,
     pickWorkspace,
     preferences.autoSave,

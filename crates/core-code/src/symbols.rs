@@ -1,4 +1,4 @@
-//! Winc-inspired LSP-free symbol outline, go-to-definition, and find-usages navigation.
+//! LSP-free symbol outline, go-to-definition, and find-usages navigation.
 
 use std::collections::HashSet;
 use std::fs::File;

@@ -116,6 +116,8 @@ import type {
   TransferSummary,
   TunnelRuleDto,
   TunnelRuntimeDto,
+  UpdateSettingsPatch,
+  UpdateSnapshotDto,
   UpsertProviderInput,
   UsageRecordDto,
   WindowedFileContent,
@@ -570,8 +572,98 @@ export const riffwaveApi = {
       matchesCurrentExe: false,
       registeredExePath: null,
       currentExePath: "",
-      extensionCount: 112,
+      extensionCount: 141,
     }));
+  },
+
+  /* ==================== In-App Updater ==================== */
+  async updaterGetState(): Promise<UpdateSnapshotDto> {
+    return callBackend("updater_get_state", {}, () => ({
+      currentVersion: "0.2.0",
+      platform: "web",
+      arch: "x86_64",
+      installKind: "dev",
+      deliveryMode: "release_page",
+      phase: "idle",
+      source: null,
+      availableRelease: null,
+      progress: null,
+      stagedFilePath: null,
+      error: null,
+      lastInstallError: null,
+      settings: {
+        autoCheck: true,
+        checkIntervalHours: 12,
+        channel: "stable",
+        skippedVersion: null,
+        lastCheckedAt: null,
+      },
+    }));
+  },
+
+  async updaterUpdateSettings(patch: UpdateSettingsPatch): Promise<UpdateSnapshotDto> {
+    return callBackend("updater_update_settings", { patch }, async () => {
+      const base = await this.updaterGetState();
+      return {
+        ...base,
+        settings: {
+          ...base.settings,
+          ...(patch.autoCheck !== undefined ? { autoCheck: patch.autoCheck } : {}),
+          ...(patch.checkIntervalHours !== undefined
+            ? { checkIntervalHours: patch.checkIntervalHours }
+            : {}),
+          ...(patch.channel !== undefined ? { channel: patch.channel } : {}),
+          ...(patch.skippedVersion !== undefined
+            ? { skippedVersion: patch.skippedVersion }
+            : {}),
+        },
+      };
+    });
+  },
+
+  async updaterCheck(manual: boolean): Promise<UpdateSnapshotDto> {
+    return callBackend("updater_check", { manual }, async () => {
+      const base = await this.updaterGetState();
+      try {
+        const resp = await fetch("https://riffwave.top/releases/latest.json");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        return {
+          ...base,
+          phase: data?.version && data.version !== base.currentVersion ? "available" : "up_to_date",
+          source: "https://riffwave.top/releases/latest.json",
+          settings: { ...base.settings, lastCheckedAt: new Date().toISOString() },
+        };
+      } catch {
+        return {
+          ...base,
+          phase: "idle",
+          error: "浏览器预览模式无法完成原生检查，请打开官网下载或使用桌面端。",
+        };
+      }
+    });
+  },
+
+  async updaterDownload(): Promise<UpdateSnapshotDto> {
+    return callBackend("updater_download", {}, () => {
+      throw new Error("下载更新包仅在 Tauri 桌面端支持。");
+    });
+  },
+
+  async updaterCancelDownload(): Promise<UpdateSnapshotDto> {
+    return callBackend("updater_cancel_download", {}, () => this.updaterGetState());
+  },
+
+  async updaterInstallAndRestart(): Promise<void> {
+    return callBackend("updater_install_and_restart", {}, () => {
+      window.open("https://riffwave.top/#download", "_blank", "noopener,noreferrer");
+    });
+  },
+
+  async updaterOpenExternal(url: string): Promise<void> {
+    return callBackend("updater_open_external", { url }, () => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
   },
 
   /* ==================== Bridge / Diagnostics ==================== */

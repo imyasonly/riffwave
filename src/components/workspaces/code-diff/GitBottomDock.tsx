@@ -1388,7 +1388,7 @@ export function GitBottomDock({
         </div>
       )}
 
-      {/* ==================== WINC × IDEA BOTTOM MENU BAR ==================== */}
+      {/* ==================== BOTTOM MENU BAR ==================== */}
       <div
         className="h-[30px] px-2.5 border-t flex items-center justify-between gap-2 select-none shrink-0"
         style={{

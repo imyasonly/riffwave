@@ -160,7 +160,7 @@ export function OpenTabsStrip({
       }}
       onMouseDown={() => onFocusPane?.()}
     >
-      {/* Recessed Tab Well with High-Contrast Active Tab (VS Code / Cursor / Winc Hierarchy) */}
+      {/* Recessed Tab Well with High-Contrast Active Tab (High-Contrast Hierarchy) */}
       <div
         className="flex items-stretch justify-between gap-1 h-[36px] min-w-0 border-b"
         style={{

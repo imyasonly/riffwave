@@ -196,7 +196,7 @@ export function TerminalSftpWorkspace({
 
   return (
     <div ref={containerRef} className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-      {/* Top: Full-width Interactive SSH Terminal + MeatShell bottom command bar */}
+      {/* Top: Full-width Interactive SSH Terminal + bottom command bar */}
       <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         <SshTerminalPane
           host={host}
@@ -234,7 +234,7 @@ export function TerminalSftpWorkspace({
         </div>
       )}
 
-      {/* Bottom: MeatShell-style Docked SFTP Panel (collapsible to 36px header bar) */}
+      {/* Bottom: Docked SFTP Panel (collapsible to 36px header bar) */}
       <div
         className="shrink-0 flex flex-col min-h-0 min-w-0 overflow-hidden border-t"
         style={{

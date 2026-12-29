@@ -1,4 +1,4 @@
-//! Native SSH Agent authentication client (adapted from MeatShell).
+//! Native SSH Agent authentication client .
 //!
 //! Connects directly to the running SSH agent (OpenSSH Agent, Bitwarden,
 //! 1Password, KeePassXC) over Windows Named Pipe or Unix Domain Socket.

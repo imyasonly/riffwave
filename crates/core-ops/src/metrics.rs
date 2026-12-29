@@ -65,7 +65,7 @@ pub const DOCKER_STATS_PROBE_COMMAND: &str = concat!(
     "fi"
 );
 
-/// Process + listening-socket table probe modeled after MeatShell's detail monitor.
+/// Process + listening-socket table probe for the detail monitor.
 pub const PROCESS_LIST_PROBE_COMMAND: &str = concat!(
     "PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH; ",
     "printf '===PS===\\n'; ",

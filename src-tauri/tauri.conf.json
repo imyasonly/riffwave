@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RiffWave",
-  "version": "0.1.0",
+  "mainBinaryName": "RiffWave",
+  "version": "0.2.0",
   "identifier": "top.riffwave.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -31,9 +32,37 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "RiffWave",
+    "homepage": "https://riffwave.top",
+    "copyright": "Copyright (c) 2026 RiffWave Contributors",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
+    "category": "DeveloperTool",
+    "shortDescription": "Native Rust + Tauri v2 AI Development & Release Workbench",
+    "longDescription": "RiffWave integrates Native AI Agent & local protocol gateway, custom split/unified code diff editor, Pro Git, local API Lab, multi-engine DB Studio, and pure-Rust SSH/SFTP Ops into one lightweight native desktop workbench.",
     "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
       "nsis": {
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "languages": ["SimpChinese", "English", "TradChinese"],
+        "displayLanguageSelector": false,
+        "installerIcon": "./icons/icon.ico",
+        "uninstallerIcon": "./icons/icon.ico",
+        "headerImage": "./installer/nsis-header.bmp",
+        "uninstallerHeaderImage": "./installer/nsis-header.bmp",
+        "sidebarImage": "./installer/nsis-sidebar.bmp",
         "installerHooks": "./nsis-hooks.nsh"
+      },
+      "wix": {
+        "upgradeCode": "e5c973ee-f64b-5eb5-9c05-a9adfd352a7b",
+        "language": "en-US",
+        "bannerPath": "./installer/wix-banner.bmp",
+        "dialogImagePath": "./installer/wix-dialog.bmp"
       }
     },
     "icon": [

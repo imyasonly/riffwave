@@ -1403,7 +1403,7 @@ fn discard_lines_with_options_full_file_reverts_only_targeted_block() {
         .collect();
     assert_eq!(block_b_indices.len(), 2);
 
-    // Replace/revert ONLY block B (Winc `»` button) while keeping block A intact!
+    // Replace/revert ONLY block B (`»` button) while keeping block A intact!
     repo.discard_lines_with_options("demo.txt", 0, &block_b_indices, false, 5000)
         .expect("discard only block B");
 

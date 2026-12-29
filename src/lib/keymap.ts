@@ -1,4 +1,4 @@
-export type KeymapPresetId = "idea" | "vscode" | "winc" | "eclipse";
+export type KeymapPresetId = "idea" | "vscode" | "riffwave" | "eclipse";
 
 export type KeymapActionId =
   | "workbench.commandPalette"
@@ -93,9 +93,9 @@ export const KEYMAP_PRESETS: KeymapPresetMeta[] = [
     description: "VS Code 经典键位（Ctrl+Shift+P 命令、Ctrl+P 快开、F12 跳定义、Ctrl+K Ctrl+S 快捷键）",
   },
   {
-    id: "winc",
-    name: "Winc / RiffWave",
-    shortName: "Winc",
+    id: "riffwave",
+    name: "RiffWave 经典",
+    shortName: "RiffWave",
     description: "RiffWave 经典组合（Ctrl+K 命令、Alt+1..5 模块切换、Ctrl+B 侧栏、Ctrl+P 快开）",
   },
   {
@@ -421,7 +421,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
     "code.prevDiff": ["Shift+F7", "Alt+Shift+F5"],
   },
 
-  winc: {
+  riffwave: {
     "workbench.commandPalette": ["Ctrl+K", DOUBLE_SHIFT_CHORD],
     "workbench.keymapSettings": ["Ctrl+Alt+S"],
     "workbench.modelHub": ["Ctrl+,"],
@@ -803,9 +803,15 @@ export function loadKeymapState(): KeymapState {
   try {
     const raw = localStorage.getItem(KEYMAP_STORAGE_KEY);
     if (!raw) return { presetId: "idea", overrides: {} };
-    const parsed = JSON.parse(raw) as Partial<KeymapState>;
+    const parsed = JSON.parse(raw) as Omit<Partial<KeymapState>, "presetId"> & {
+      presetId?: string;
+    };
+    const normalizedPreset =
+      parsed.presetId === "winc" ? "riffwave" : parsed.presetId;
     const presetId: KeymapPresetId =
-      parsed.presetId && parsed.presetId in PRESET_BINDINGS ? parsed.presetId : "idea";
+      normalizedPreset && normalizedPreset in PRESET_BINDINGS
+        ? (normalizedPreset as KeymapPresetId)
+        : "idea";
     const overrides: Partial<Record<KeymapActionId, string[]>> = {};
     if (parsed.overrides && typeof parsed.overrides === "object") {
       for (const action of KEYMAP_ACTIONS) {
@@ -1179,7 +1185,8 @@ export function importRiffwaveJson(jsonText: string): KeymapImportResult {
   }
 
   const obj = parsed as Record<string, unknown>;
-  const presetRaw = typeof obj.presetId === "string" ? obj.presetId : undefined;
+  const rawPreset = typeof obj.presetId === "string" ? obj.presetId : undefined;
+  const presetRaw = rawPreset === "winc" ? "riffwave" : rawPreset;
   const presetId: KeymapPresetId | undefined =
     presetRaw && presetRaw in PRESET_BINDINGS ? (presetRaw as KeymapPresetId) : undefined;
 

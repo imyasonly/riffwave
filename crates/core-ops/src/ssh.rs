@@ -516,7 +516,7 @@ impl SshSession {
 
         let mut authenticated = authenticate_handle(&mut handle, host, timeout_secs).await?;
 
-        // PAM fallback (MeatShell #86): servers configured with `ChallengeResponseAuthentication yes`
+        // PAM fallback: servers configured with `ChallengeResponseAuthentication yes`
         // reject plain `password` auth. Try keyboard-interactive on the open handle first to save
         // a full TCP/KEX round-trip; only reconnect if the server tore down the transport.
         if !authenticated {

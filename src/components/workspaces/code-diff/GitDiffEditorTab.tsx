@@ -1,9 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui";
-import type { WincDiffViewHandle } from "./WincDiffView";
+import type { RiffDiffViewHandle } from "./RiffDiffView";
 
-const LazyWincDiffView = lazy(() =>
-  import("./WincDiffView").then((m) => ({ default: m.WincDiffView }))
+const LazyRiffDiffView = lazy(() =>
+  import("./RiffDiffView").then((m) => ({ default: m.RiffDiffView }))
 );
 import {
   AlertTriangle,
@@ -119,7 +119,7 @@ function GitDiffContent({
     lineCount: number;
   } | null>(null);
   const [restoringFromStaged, setRestoringFromStaged] = useState(false);
-  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
+  const monacoDiffRef = useRef<RiffDiffViewHandle>(null);
 
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
@@ -568,7 +568,7 @@ function GitDiffContent({
             </button>
           </div>
 
-          {/* Winc ↑/↓ Jump to Previous / Next Diff Change Block */}
+          {/* ↑/↓ Jump to Previous / Next Diff Change Block */}
           {diffBlockNav.total > 0 && (
             <div
               className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
@@ -822,7 +822,7 @@ function GitDiffContent({
                 </div>
               }
             >
-              <LazyWincDiffView
+              <LazyRiffDiffView
                 ref={monacoDiffRef}
                 modelKey={modelKey}
                 filePath={meta.filePath}

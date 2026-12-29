@@ -103,7 +103,7 @@ export function resolveOwningRepo(
 }
 
 /**
- * Partitions discovered repositories into the Winc-style Changes sidebar sections:
+ * Partitions discovered repositories into the Changes sidebar sections:
  * - `activeRepo`: the currently selected repository (full staging & commit controls)
  * - `changedRepos`: other repositories with `changeCount > 0`
  * - `quietRepos`: other repositories with `changeCount === 0`

@@ -1,10 +1,10 @@
-; RiffWave NSIS Installer Hooks — Non-Intrusive "Open With" Registration (HKCU)
-; Strictly registers RiffWave as an "Open With" candidate ONLY.
+﻿; RiffWave NSIS Installer Hooks — Non-Intrusive "Open With" Registration (HKCU)
+; Strictly registers RiffWave as an "Open With" candidate & folder context menu ONLY.
 ; NEVER overwrites extension default handlers or Windows UserChoice keys.
 ; Extension lists are generated from src-tauri/open-with-extensions.json via `pnpm sync:extensions`.
 
 !macro _RIFFWAVE_REG_OPENWITH_EXT EXT
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe\SupportedTypes" "${EXT}" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\SupportedTypes" "${EXT}" ""
   WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "RiffWave.OpenWith" ""
 !macroend
 
@@ -12,30 +12,88 @@
   DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "RiffWave.OpenWith"
 !macroend
 
+; Localized Explorer folder context menu label resolved at install time via $LANGUAGE LCID
+; (2052 = SimpChinese, 1028 = TradChinese, default = English). Safe inside Section Install.
+!macro _RIFFWAVE_SET_FOLDER_VERB_LANG
+  StrCpy $R8 "Open with RiffWave"
+  StrCmp $LANGUAGE 2052 0 +2
+    StrCpy $R8 "使用 RiffWave 打开"
+  StrCmp $LANGUAGE 1028 0 +2
+    StrCpy $R8 "使用 RiffWave 開啟"
+!macroend
+
+!macro NSIS_HOOK_PREFINISHPAGE
+  ; Automatically advance from the installation progress page to the Finish page
+  ; so users do not have to click an extra "Next" button before launching RiffWave.
+  !ifdef MUI_FINISHPAGE_NOAUTOCLOSE
+    !undef MUI_FINISHPAGE_NOAUTOCLOSE
+  !endif
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ; Clean up stale legacy binary Open With entries when upgrading from v0.1.0 (riffwave-desktop.exe)
+  ${If} "${MAINBINARYNAME}" != "riffwave-desktop"
+    DeleteRegKey HKCU "Software\Classes\Applications\riffwave-desktop.exe"
+    DeleteRegKey HKCU "Software\Classes\*\OpenWithList\riffwave-desktop.exe"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\riffwave-desktop.exe"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  ; Write install marker for reliable in-app updater installation-kind detection
+  ClearErrors
+  FileOpen $R9 "$INSTDIR\riffwave-install.json" w
+  ${IfNot} ${Errors}
+    FileWrite $R9 '{"kind":"nsis","version":"${VERSION}","arch":"${ARCH}"}'
+    FileClose $R9
+  ${EndIf}
+
+  ; Persist install metadata under HKCU for updater & diagnostics
+  WriteRegStr HKCU "Software\RiffWave\RiffWave" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\RiffWave\RiffWave" "InstallKind" "nsis"
+  WriteRegStr HKCU "Software\RiffWave\RiffWave" "Version" "${VERSION}"
+
+  ; Register App Paths so Win+R -> RiffWave launches cleanly
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\${MAINBINARYNAME}.exe" "" "$INSTDIR\${MAINBINARYNAME}.exe"
+
+  ; Non-intrusive Explorer folder context menu ("Open with RiffWave")
+  !insertmacro _RIFFWAVE_SET_FOLDER_VERB_LANG
+  WriteRegStr HKCU "Software\Classes\Directory\shell\RiffWave" "" "$R8"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\RiffWave" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\Directory\shell\RiffWave\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%V"'
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RiffWave" "" "$R8"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RiffWave" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\Directory\Background\shell\RiffWave\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%V"'
+
   ; ProgID for Open With (never bound as extension default)
   WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "" "RiffWave"
   WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "FriendlyTypeName" "RiffWave File"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "RegisteredExeName" "RiffWave.exe"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "RegisteredExePath" "$INSTDIR\RiffWave.exe"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "RegisteredExeName" "${MAINBINARYNAME}.exe"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith" "RegisteredExePath" "$INSTDIR\${MAINBINARYNAME}.exe"
   WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\Application" "ApplicationName" "RiffWave"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\Application" "ApplicationDescription" "RiffWave — Rust 原生代码与大文件工作台"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\Application" "ApplicationIcon" "$INSTDIR\RiffWave.exe,0"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\DefaultIcon" "" "$INSTDIR\RiffWave.exe,0"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\Application" "ApplicationDescription" "RiffWave — Rust 原生 AI 开发与大文件工作台"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\Application" "ApplicationIcon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
   WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\shell\open" "FriendlyAppName" "RiffWave"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\shell\open" "Icon" "$INSTDIR\RiffWave.exe,0"
-  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\shell\open\command" "" '"$INSTDIR\RiffWave.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\shell\open" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\RiffWave.OpenWith\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 
   ; Applications entry & SupportedTypes
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe" "FriendlyAppName" "RiffWave"
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe\DefaultIcon" "" "$INSTDIR\RiffWave.exe,0"
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe\shell\open" "FriendlyAppName" "RiffWave"
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe\shell\open" "Icon" "$INSTDIR\RiffWave.exe,0"
-  WriteRegStr HKCU "Software\Classes\Applications\RiffWave.exe\shell\open\command" "" '"$INSTDIR\RiffWave.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe" "FriendlyAppName" "RiffWave"
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open" "FriendlyAppName" "RiffWave"
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 
   ; Generic Open With list & text SystemFileAssociations
-  WriteRegStr HKCU "Software\Classes\*\OpenWithList\RiffWave.exe" "" ""
+  WriteRegStr HKCU "Software\Classes\*\OpenWithList\${MAINBINARYNAME}.exe" "" ""
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\text\OpenWithProgids" "RiffWave.OpenWith" ""
+
+  ; Clean up stale legacy binary Open With entries if present
+  ${If} "${MAINBINARYNAME}" != "riffwave-desktop"
+    DeleteRegKey HKCU "Software\Classes\Applications\riffwave-desktop.exe"
+    DeleteRegKey HKCU "Software\Classes\*\OpenWithList\riffwave-desktop.exe"
+  ${EndIf}
 
   ; BEGIN GENERATED OPEN_WITH_REG_EXTS
   !insertmacro _RIFFWAVE_REG_OPENWITH_EXT ".log"
@@ -185,10 +243,25 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
-  DeleteRegKey HKCU "Software\Classes\RiffWave.OpenWith"
-  DeleteRegKey HKCU "Software\Classes\Applications\RiffWave.exe"
-  DeleteRegKey HKCU "Software\Classes\*\OpenWithList\RiffWave.exe"
-  DeleteRegValue HKCU "Software\Classes\SystemFileAssociations\text\OpenWithProgids" "RiffWave.OpenWith"
+  ; During silent /UPDATE upgrades, keep associations & install metadata intact to avoid flicker.
+  ${If} $UpdateMode <> 1
+    Delete "$INSTDIR\riffwave-install.json"
+    RMDir "$INSTDIR"
+
+    DeleteRegKey HKCU "Software\RiffWave\RiffWave"
+    DeleteRegKey /ifempty HKCU "Software\RiffWave"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\${MAINBINARYNAME}.exe"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\riffwave-desktop.exe"
+
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\RiffWave"
+    DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\RiffWave"
+
+    DeleteRegKey HKCU "Software\Classes\RiffWave.OpenWith"
+    DeleteRegKey HKCU "Software\Classes\Applications\${MAINBINARYNAME}.exe"
+    DeleteRegKey HKCU "Software\Classes\Applications\riffwave-desktop.exe"
+    DeleteRegKey HKCU "Software\Classes\*\OpenWithList\${MAINBINARYNAME}.exe"
+    DeleteRegKey HKCU "Software\Classes\*\OpenWithList\riffwave-desktop.exe"
+    DeleteRegValue HKCU "Software\Classes\SystemFileAssociations\text\OpenWithProgids" "RiffWave.OpenWith"
 
   ; BEGIN GENERATED OPEN_WITH_UNREG_EXTS
   !insertmacro _RIFFWAVE_UNREG_OPENWITH_EXT ".log"
@@ -334,5 +407,6 @@
   !insertmacro _RIFFWAVE_UNREG_OPENWITH_EXT ".wasm"
   ; END GENERATED OPEN_WITH_UNREG_EXTS
 
-  System::Call 'Shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+    System::Call 'Shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+  ${EndIf}
 !macroend

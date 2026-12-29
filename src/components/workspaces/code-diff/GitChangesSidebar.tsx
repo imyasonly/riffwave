@@ -816,7 +816,7 @@ export function GitChangesSidebar({
           )}
         </button>
 
-        {/* Right Side: Status Letter Normally, Swaps to Winc [↩ 还原] [📄 打开源文件] on Hover */}
+        {/* Right Side: Status Letter Normally, Swaps to [↩ 还原] [📄 打开源文件] on Hover */}
         {confirmingDiscard ? (
           <div className="flex items-center gap-0.5 shrink-0">
             <button
@@ -1391,7 +1391,7 @@ export function GitChangesSidebar({
         </div>
       </div>
 
-      {/* WINC-STYLE RICH RIGHT-CLICK CONTEXT MENU ON CHANGED FILES */}
+      {/* RICH RIGHT-CLICK CONTEXT MENU ON CHANGED FILES */}
       {ctxMenu && (
         <div
           onPointerDown={(e) => e.stopPropagation()}

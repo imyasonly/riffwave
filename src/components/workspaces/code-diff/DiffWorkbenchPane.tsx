@@ -12,10 +12,10 @@ import {
 import { Skeleton } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
-import type { WincDiffViewHandle } from "./WincDiffView";
+import type { RiffDiffViewHandle } from "./RiffDiffView";
 
-const LazyWincDiffView = lazy(() =>
-  import("./WincDiffView").then((m) => ({ default: m.WincDiffView }))
+const LazyRiffDiffView = lazy(() =>
+  import("./RiffDiffView").then((m) => ({ default: m.RiffDiffView }))
 );
 import {
   ArrowLeftRight,
@@ -311,7 +311,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     const [stagedRightText, setStagedRightText] = useState<string | null>(null);
     const [savingMerge, setSavingMerge] = useState(false);
 
-    const monacoDiffRef = useRef<WincDiffViewHandle | null>(null);
+    const monacoDiffRef = useRef<RiffDiffViewHandle | null>(null);
     const containerRef = useRef<HTMLDivElement | null>(null);
 
     const pasteMode = leftSource.kind === "paste" || rightSource.kind === "paste";
@@ -929,7 +929,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 </div>
               }
             >
-              <LazyWincDiffView
+              <LazyRiffDiffView
                 ref={monacoDiffRef}
                 modelKey={`${leftSource.kind}:${leftSource.path ?? "paste"}::${rightSource.kind}:${rightSource.path ?? "paste"}`}
                 filePath={rightEditablePath || leftLabel || "diff.txt"}

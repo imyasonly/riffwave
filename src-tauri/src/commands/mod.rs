@@ -9,4 +9,5 @@ pub mod ops;
 pub mod shell_assoc;
 pub mod splash;
 pub mod terminal;
+pub mod updater;
 pub mod window;

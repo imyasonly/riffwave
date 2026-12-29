@@ -67,6 +67,8 @@ import {
   type SkillSummaryDto,
   type ThemeMode,
   type ThemePresetId,
+  type UpdateSettingsPatch,
+  type UpdateSnapshotDto,
   type WorkspaceId,
 } from "@/types/riffwave";
 
@@ -558,6 +560,14 @@ interface WorkbenchContextValue {
   skills: SkillSummaryDto[];
   plugins: CustomToolPluginDto[];
   refreshExtensions: () => Promise<void>;
+
+  updateSnapshot: UpdateSnapshotDto | null;
+  checkForUpdates: (manual?: boolean) => Promise<UpdateSnapshotDto | null>;
+  downloadUpdate: () => Promise<void>;
+  cancelUpdateDownload: () => Promise<void>;
+  installAndRestartUpdate: () => Promise<void>;
+  skipUpdateVersion: (version: string | null) => Promise<void>;
+  updateUpdaterSettings: (patch: UpdateSettingsPatch) => Promise<void>;
 
   sidebarOpen: boolean;
   setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -1664,6 +1674,230 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     setSettingsOpen(false);
   }, []);
 
+  // ==================== In-App Updater State & Lifecycle ====================
+  const [updateSnapshot, setUpdateSnapshot] = useState<UpdateSnapshotDto | null>(null);
+  const notifiedUpdateVersionRef = useRef<string | null>(null);
+
+  const checkForUpdates = useCallback(
+    async (manual = true): Promise<UpdateSnapshotDto | null> => {
+      try {
+        const snap = await riffwaveApi.updaterCheck(manual);
+        setUpdateSnapshot(snap);
+        if (manual) {
+          if (snap.phase === "up_to_date") {
+            notify(
+              "success",
+              preferencesRef.current.language === "en" ? "You're up to date" : "当前已是最新版本",
+              `v${snap.currentVersion}`
+            );
+          } else if (snap.phase === "available" && snap.availableRelease) {
+            notify(
+              "info",
+              preferencesRef.current.language === "en"
+                ? `New version v${snap.availableRelease.version} available`
+                : `发现新版本 v${snap.availableRelease.version}`,
+              preferencesRef.current.language === "en"
+                ? "Open About & Updates to download and install."
+                : "前往「关于与更新」即可查看说明并下载升级。",
+              {
+                action: {
+                  label: preferencesRef.current.language === "en" ? "View Update" : "查看更新",
+                  run: () => openSettings("about"),
+                },
+              }
+            );
+          } else if (snap.phase === "error" && snap.error) {
+            notify(
+              "warn",
+              preferencesRef.current.language === "en" ? "Update check failed" : "检查更新失败",
+              snap.error
+            );
+          }
+        }
+        return snap;
+      } catch (err) {
+        if (manual) {
+          notify(
+            "error",
+            preferencesRef.current.language === "en" ? "Update check failed" : "检查更新失败",
+            err instanceof Error ? err.message : String(err)
+          );
+        }
+        return null;
+      }
+    },
+    [notify, openSettings]
+  );
+
+  const downloadUpdate = useCallback(async () => {
+    try {
+      const snap = await riffwaveApi.updaterDownload();
+      setUpdateSnapshot(snap);
+      if (snap.phase === "ready" && snap.availableRelease) {
+        notify(
+          "success",
+          preferencesRef.current.language === "en"
+            ? `v${snap.availableRelease.version} is ready to install`
+            : `v${snap.availableRelease.version} 下载并校验完成`,
+          preferencesRef.current.language === "en"
+            ? "Click Install & Restart when ready."
+            : "保存当前工作后，点击「立即安装并重启」即可升级。",
+          {
+            action: {
+              label: preferencesRef.current.language === "en" ? "Install Now" : "立即升级",
+              run: () => openSettings("about"),
+            },
+          }
+        );
+      } else if (snap.phase === "error" && snap.error) {
+        notify(
+          "error",
+          preferencesRef.current.language === "en" ? "Download failed" : "下载更新失败",
+          snap.error
+        );
+      }
+    } catch (err) {
+      notify(
+        "error",
+        preferencesRef.current.language === "en" ? "Download failed" : "下载更新失败",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }, [notify, openSettings]);
+
+  const cancelUpdateDownload = useCallback(async () => {
+    try {
+      const snap = await riffwaveApi.updaterCancelDownload();
+      setUpdateSnapshot(snap);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const installAndRestartUpdate = useCallback(async () => {
+    try {
+      await riffwaveApi.updaterInstallAndRestart();
+    } catch (err) {
+      notify(
+        "error",
+        preferencesRef.current.language === "en" ? "Failed to launch updater" : "启动升级失败",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }, [notify]);
+
+  const skipUpdateVersion = useCallback(async (version: string | null) => {
+    try {
+      const snap = await riffwaveApi.updaterUpdateSettings({ skippedVersion: version });
+      setUpdateSnapshot(snap);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateUpdaterSettings = useCallback(async (patch: UpdateSettingsPatch) => {
+    try {
+      const snap = await riffwaveApi.updaterUpdateSettings(patch);
+      setUpdateSnapshot(snap);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let autoTimer: number | undefined;
+    void riffwaveApi
+      .updaterGetState()
+      .then((snap) => {
+        if (!active) return;
+        setUpdateSnapshot(snap);
+        if (snap.lastInstallError) {
+          notify(
+            "error",
+            preferencesRef.current.language === "en"
+              ? "Previous update did not finish"
+              : "上次自动升级未完成",
+            snap.lastInstallError
+          );
+        }
+        if (isTauri && snap.settings.autoCheck) {
+          const lastMs = snap.settings.lastCheckedAt
+            ? Date.parse(snap.settings.lastCheckedAt)
+            : 0;
+          const intervalMs = Math.max(1, snap.settings.checkIntervalHours || 12) * 3600 * 1000;
+          if (!Number.isFinite(lastMs) || Date.now() - lastMs >= intervalMs) {
+            autoTimer = window.setTimeout(() => {
+              if (!active) return;
+              void riffwaveApi
+                .updaterCheck(false)
+                .then((next) => {
+                  if (!active) return;
+                  setUpdateSnapshot(next);
+                  const foundVer = next.availableRelease?.version;
+                  if (
+                    next.phase === "available" &&
+                    foundVer &&
+                    foundVer !== next.settings.skippedVersion &&
+                    notifiedUpdateVersionRef.current !== foundVer
+                  ) {
+                    notifiedUpdateVersionRef.current = foundVer;
+                    notify(
+                      "info",
+                      preferencesRef.current.language === "en"
+                        ? `RiffWave v${foundVer} is available`
+                        : `发现 RiffWave 新版本 v${foundVer}`,
+                      preferencesRef.current.language === "en"
+                        ? "Click to view release notes and upgrade."
+                        : "点击查看更新日志并一键升级。",
+                      {
+                        action: {
+                          label: preferencesRef.current.language === "en" ? "View Update" : "查看更新",
+                          run: () => openSettings("about"),
+                        },
+                      }
+                    );
+                  }
+                })
+                .catch(() => undefined);
+            }, 6000);
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    if (!isTauri) {
+      return () => {
+        active = false;
+        if (autoTimer !== undefined) window.clearTimeout(autoTimer);
+      };
+    }
+
+    let unlistenStatus: (() => void) | undefined;
+    let unlistenOpen: (() => void) | undefined;
+    void listen<UpdateSnapshotDto>("riffwave:update-status", (ev) => {
+      if (active) setUpdateSnapshot(ev.payload);
+    }).then((fn) => {
+      if (active) unlistenStatus = fn;
+      else fn();
+    });
+    void listen("riffwave:open-updates", () => {
+      if (!active) return;
+      openSettings("about");
+      void checkForUpdates(true);
+    }).then((fn) => {
+      if (active) unlistenOpen = fn;
+      else fn();
+    });
+
+    return () => {
+      active = false;
+      if (autoTimer !== undefined) window.clearTimeout(autoTimer);
+      unlistenStatus?.();
+      unlistenOpen?.();
+    };
+  }, [checkForUpdates, isTauri, notify, openSettings]);
+
   const resetPreferences = useCallback(() => {
     setPreferences(DEFAULT_PREFERENCES);
   }, []);
@@ -2035,6 +2269,13 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       skills,
       plugins,
       refreshExtensions,
+      updateSnapshot,
+      checkForUpdates,
+      downloadUpdate,
+      cancelUpdateDownload,
+      installAndRestartUpdate,
+      skipUpdateVersion,
+      updateUpdaterSettings,
       sidebarOpen,
       setSidebarOpen,
       inspectorOpen,
@@ -2161,6 +2402,13 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       skills,
       plugins,
       refreshExtensions,
+      updateSnapshot,
+      checkForUpdates,
+      downloadUpdate,
+      cancelUpdateDownload,
+      installAndRestartUpdate,
+      skipUpdateVersion,
+      updateUpdaterSettings,
       sidebarOpen,
       inspectorOpen,
       bottomPanelOpen,

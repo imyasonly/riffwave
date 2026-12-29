@@ -6,10 +6,10 @@ import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import type { WincDiffViewHandle } from "../code-diff/WincDiffView";
+import type { RiffDiffViewHandle } from "../code-diff/RiffDiffView";
 
-const LazyWincDiffView = lazy(() =>
-  import("../code-diff/WincDiffView").then((m) => ({ default: m.WincDiffView }))
+const LazyRiffDiffView = lazy(() =>
+  import("../code-diff/RiffDiffView").then((m) => ({ default: m.RiffDiffView }))
 );
 import {
   AlertTriangle,
@@ -144,7 +144,7 @@ export function WorkingChangesView({
   const [paneWidth, setPaneWidth] = useState(312);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
-  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
+  const monacoDiffRef = useRef<RiffDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
@@ -771,7 +771,7 @@ export function WorkingChangesView({
     };
   }, [fileDiff?.isBinary, isVisible, origContent, repoRoot, selectedFile, selectedStaged]);
 
-  // Winc auto-save: afterDelay
+  // Auto-save: afterDelay
   useEffect(() => {
     if (!isDirty || preferences.autoSave !== "afterDelay") return;
     if (autoSaveTimerRef.current !== null) window.clearTimeout(autoSaveTimerRef.current);
@@ -786,7 +786,7 @@ export function WorkingChangesView({
     };
   }, [draftContent, handleSaveDraft, isDirty, preferences.autoSave, preferences.autoSaveDelay]);
 
-  // Winc auto-save: onWindowChange
+  // Auto-save: onWindowChange
   useEffect(() => {
     if (preferences.autoSave !== "onWindowChange") return;
     const onBlur = () => {
@@ -1442,7 +1442,7 @@ export function WorkingChangesView({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {/* Winc / Rebased ↑ ↓ Jump to Previous / Next Diff Change Block */}
+                {/* ↑ ↓ Jump to Previous / Next Diff Change Block */}
                 {diffBlockNav.total > 0 && (
                   <div
                     className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
@@ -1643,7 +1643,7 @@ export function WorkingChangesView({
                       </div>
                     }
                   >
-                    <LazyWincDiffView
+                    <LazyRiffDiffView
                       ref={monacoDiffRef}
                       modelKey={targetKey}
                       filePath={fileDiff.path}
@@ -1759,7 +1759,7 @@ export function WorkingChangesView({
                   </div>
                 }
               >
-                <LazyWincDiffView
+                <LazyRiffDiffView
                   modelKey={`${targetKey}::fullscreen`}
                   filePath={fileDiff.path}
                   original={origContent}

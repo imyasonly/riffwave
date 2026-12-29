@@ -96,7 +96,7 @@ export function SshTerminalPane({
   const [scrolledUp, setScrolledUp] = useState(false);
   const [pendingPaste, setPendingPaste] = useState("");
 
-  // MeatShell-style bottom command bar + upward Quick Commands & History popovers
+  // Bottom command bar + upward Quick Commands & History popovers
   const [cmdBarVisible, setCmdBarVisible] = useState(true);
   const [cmdInput, setCmdInput] = useState("");
   const [sendToAll, setSendToAll] = useState(false);
@@ -548,7 +548,7 @@ export function SshTerminalPane({
     };
   }, [quickOpen, historyOpen]);
 
-  // Auto-scroll history list to newest (bottom) right above search box (MeatShell #131/#447)
+  // Auto-scroll history list to newest (bottom) right above search box 
   useEffect(() => {
     if (!historyOpen) return;
     setHistorySelectedIdx(Math.max(0, filteredHistory.length - 1));
@@ -941,7 +941,7 @@ export function SshTerminalPane({
         )}
       </div>
 
-      {/* MeatShell-Style Bottom Command Bar + Upward Popovers */}
+      {/* Bottom Command Bar + Upward Popovers */}
       {cmdBarVisible && (
         <div
           ref={cmdBarRef}
@@ -1092,7 +1092,7 @@ export function SshTerminalPane({
             </div>
           )}
 
-          {/* Command History Upward Popover (MeatShell #131: list top, search bottom) */}
+          {/* Command History Upward Popover (list top, search bottom) */}
           {historyOpen && (
             <div
               className="absolute bottom-full right-2.5 mb-1.5 z-30 w-[400px] max-w-[calc(100%-20px)] rounded-[var(--radius-md)] border overflow-hidden rw-popover-right"

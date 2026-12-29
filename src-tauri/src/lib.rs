@@ -104,6 +104,10 @@ use commands::{
         terminal_attach, terminal_clear, terminal_create, terminal_kill, terminal_list_profiles,
         terminal_resize, terminal_write, TerminalState,
     },
+    updater::{
+        updater_cancel_download, updater_check, updater_download, updater_get_state,
+        updater_install_and_restart, updater_open_external, updater_update_settings, UpdaterState,
+    },
     window::{
         app_take_pending_launch_targets, dispatch_incoming_targets, parse_incoming_args,
         window_open_workspace, window_report_workspace, WindowManagerState,
@@ -139,6 +143,7 @@ pub fn run() {
         .manage(db_state)
         .manage(git_log_state.clone())
         .manage(terminal_state)
+        .manage(UpdaterState::default())
         .on_window_event(|window, event| {
             match event {
                 WindowEvent::Focused(true) => {
@@ -195,6 +200,7 @@ pub fn run() {
             if let Err(err) = init_system_tray(app) {
                 eprintln!("[riffwave] failed to initialize system tray: {err}");
             }
+            app.state::<UpdaterState>().init_with_app(app.handle());
             init_startup_splash(app);
 
             let state = app.state::<HarnessState>();
@@ -545,6 +551,14 @@ pub fn run() {
             shell_register_open_with,
             shell_unregister_open_with,
             shell_ensure_open_with_registered,
+            // in-app updater
+            updater_get_state,
+            updater_update_settings,
+            updater_check,
+            updater_download,
+            updater_cancel_download,
+            updater_install_and_restart,
+            updater_open_external,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build RiffWave desktop workbench");

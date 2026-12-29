@@ -1,4 +1,4 @@
-//! Winc-inspired document formatting via zero-dependency built-in formatters
+//! Document formatting via zero-dependency built-in formatters
 //! (`sql`, `json`, `jsonl`, `xml`/`svg`/`html`, `css`/`scss`/`less`, `toml`)
 //! and real installed external CLI tools (`rustfmt`, `gofmt`, `biome`, `prettier`,
 //! `ruff`, `black`, `taplo`, `clang-format`, `shfmt`, `stylua`, `zig`, `dart`, `terraform`).

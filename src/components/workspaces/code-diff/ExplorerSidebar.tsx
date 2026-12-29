@@ -845,7 +845,7 @@ export function ExplorerSidebar({
       }}
       aria-label="项目资源管理器"
     >
-      {/* Unified IDEA/Winc Header Toolbar */}
+      {/* Unified Header Toolbar */}
       <div
         className="h-10 px-2.5 border-b flex items-center justify-between gap-1.5 shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}

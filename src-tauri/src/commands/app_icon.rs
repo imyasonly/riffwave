@@ -11,7 +11,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Manager,
+    App, AppHandle, Emitter, Manager,
 };
 
 pub const MAIN_TRAY_ID: &str = "main-tray";
@@ -142,13 +142,15 @@ fn build_tray_menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<tauri:
     let is_en = language.trim().to_ascii_lowercase().starts_with("en");
     let show_label = if is_en { "Show Window" } else { "显示主窗口" };
     let new_win_label = if is_en { "New Window" } else { "新建窗口" };
+    let update_label = if is_en { "Check for Updates..." } else { "检查更新..." };
     let quit_label = if is_en { "Quit RiffWave" } else { "退出 RiffWave" };
 
     let show_item = MenuItem::with_id(app, "tray-show", show_label, true, None::<&str>)?;
     let new_win_item = MenuItem::with_id(app, "tray-new-window", new_win_label, true, None::<&str>)?;
+    let update_item = MenuItem::with_id(app, "tray-check-updates", update_label, true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "tray-quit", quit_label, true, None::<&str>)?;
 
-    Menu::with_items(app, &[&show_item, &new_win_item, &quit_item])
+    Menu::with_items(app, &[&show_item, &new_win_item, &update_item, &quit_item])
 }
 
 pub fn init_system_tray(app: &App) -> tauri::Result<()> {
@@ -169,6 +171,10 @@ pub fn init_system_tray(app: &App) -> tauri::Result<()> {
                 tauri::async_runtime::spawn(async move {
                     let _ = crate::commands::window::spawn_empty_window(&cloned);
                 });
+            }
+            "tray-check-updates" => {
+                crate::commands::window::focus_or_show_any_window(app_handle);
+                let _ = app_handle.emit("riffwave:open-updates", ());
             }
             "tray-quit" => {
                 app_handle.exit(0);

@@ -58,37 +58,37 @@ import {
   type RenderToken,
   type SideRow,
   type UnifiedRow,
-} from "./wincDiffEngine";
+} from "./riffDiffEngine";
 
-export interface WincDiffStats {
+export interface RiffDiffStats {
   total: number;
   activeIndex: number;
   activeLine: number | null;
 }
 
-export interface WincDiffHunkLine {
+export interface RiffDiffHunkLine {
   kind: string;
   oldLine?: number | null;
   newLine?: number | null;
 }
 
-export interface WincDiffHunkSummary {
+export interface RiffDiffHunkSummary {
   index: number;
   header: string;
   oldStart: number;
   newStart: number;
-  lines?: WincDiffHunkLine[];
+  lines?: RiffDiffHunkLine[];
 }
 
-export interface WincDiffHunkActions {
-  hunks: WincDiffHunkSummary[];
+export interface RiffDiffHunkActions {
+  hunks: RiffDiffHunkSummary[];
   staged?: boolean;
   disabled?: boolean;
   onStageHunk?: (hunkIndex: number) => Promise<void>;
   onStageSelectedLines?: (hunkIndex: number, lineIndices: number[]) => Promise<void>;
 }
 
-export interface WincDiffViewHandle {
+export interface RiffDiffViewHandle {
   jumpPrev: () => void;
   jumpNext: () => void;
   revealFirstDiff: () => void;
@@ -96,7 +96,7 @@ export interface WincDiffViewHandle {
   getModifiedValue: () => string;
 }
 
-export interface WincDiffViewProps {
+export interface RiffDiffViewProps {
   modelKey?: string;
   filePath?: string;
   language?: string;
@@ -109,11 +109,11 @@ export interface WincDiffViewProps {
   readOnly?: boolean;
   leftTitle?: string;
   rightTitle?: string;
-  hunkActions?: WincDiffHunkActions;
+  hunkActions?: RiffDiffHunkActions;
   onChangeModified?: (next: string) => void;
   onSave?: () => void;
   onBlurEditor?: () => void;
-  onDiffStatsChange?: (stats: WincDiffStats) => void;
+  onDiffStatsChange?: (stats: RiffDiffStats) => void;
   onDoubleClickLine?: (lineNumber: number) => void;
 }
 
@@ -379,8 +379,8 @@ function offsetAtLine(text: string, targetLine: number): number {
   return text.length;
 }
 
-export const WincDiffView = forwardRef<WincDiffViewHandle, WincDiffViewProps>(
-  function WincDiffView(
+export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
+  function RiffDiffView(
     {
       modelKey,
       filePath = "diff.txt",
@@ -429,7 +429,7 @@ export const WincDiffView = forwardRef<WincDiffViewHandle, WincDiffViewProps>(
     const [pulseInfo, setPulseInfo] = useState<{ hunkIndex: number; nonce: number } | null>(null);
     const [busyAction, setBusyAction] = useState(false);
 
-    // Selected Git lines for Winc per-line checkbox staging: key = `${hunkIndex}:${lineIdx}`
+    // Selected Git lines for per-line checkbox staging: key = `${hunkIndex}:${lineIdx}`
     const [selectedLines, setSelectedLines] = useState<Set<string>>(() => new Set());
     const lastCheckedRef = useRef<GitLineRef | null>(null);
 
@@ -749,7 +749,7 @@ export const WincDiffView = forwardRef<WincDiffViewHandle, WincDiffViewProps>(
       return map;
     }, [hunkActions?.hunks, hunks]);
 
-    // Map 1-based line numbers to Git hunk line refs for Winc per-line checkboxes
+    // Map 1-based line numbers to Git hunk line refs for per-line checkboxes
     const gitLineLookup = useMemo(() => {
       if (!hunkActions?.onStageSelectedLines || !hunkActions.hunks.length) {
         return { byNewLine: new Map<number, GitLineRef>(), byOldLine: new Map<number, GitLineRef>() };
@@ -1236,7 +1236,7 @@ export const WincDiffView = forwardRef<WincDiffViewHandle, WincDiffViewProps>(
           );
         }
 
-        // Semantic Winc × Rebased ribbons across visible hunks (skip giant triangle for whole-file add/delete)
+        // Semantic diff ribbons across visible hunks (skip giant triangle for whole-file add/delete)
         if (!oneSideEmptyRef.current) {
           for (const h of m.hunks) {
             const ly0 = h.leftY0 - leftScroll;

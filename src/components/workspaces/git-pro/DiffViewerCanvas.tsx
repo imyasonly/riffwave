@@ -220,7 +220,7 @@ function buildHunkWordHighlightMap(lines: GitDiffLine[]): Map<number, IntraLineS
 
 /**
  * Extracts all contiguous changed blocks (works in both folded `-U3` and full-file `-U5000` modes)
- * plus aligned Split rows tagged with their `blockIndex` for Winc-style gutter controls & ↑/↓ jump.
+ * plus aligned Split rows tagged with their `blockIndex` for gutter controls & ↑/↓ jump.
  */
 function analyzeDiffBlocks(hunks: GitDiffHunk[]): {
   blocks: ChangeBlock[];
@@ -714,7 +714,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
           </div>
         </div>
 
-        {/* Unified vs Winc Side-by-Side Split Body */}
+        {/* Unified vs Side-by-Side Split Body */}
         {mode === "unified" ? (
           <div
             className={`${softWrap ? "overflow-x-clip" : ""} font-mono-code ${compact ? "text-footnote leading-[1.55]" : "text-footnote leading-[1.62]"} selectable py-1`}
@@ -849,7 +849,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
             className={`${softWrap ? "overflow-x-clip" : ""} font-mono-code ${compact ? "text-footnote leading-[1.56]" : "text-footnote leading-[1.6]"} selectable`}
             style={{ color: "var(--code-text)" }}
           >
-            {/* Winc-style Left / Center-Gutter / Right Column Headers */}
+            {/* Left / Center-Gutter / Right Column Headers */}
             {hunk.index === 0 && (
               <div
                 className={`grid border-b text-caption font-sans font-medium select-none ${
@@ -962,7 +962,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                       </span>
                     </div>
 
-                    {/* WINC-STYLE CENTER GUTTER: » Replace Right with Left (Revert Block) & ✓/« Stage Block */}
+                    {/* CENTER GUTTER: » Replace Right with Left (Revert Block) & ✓/« Stage Block */}
                     {showCenterGutter && (
                       <div
                         className="border-r flex items-center justify-center gap-0.5 px-0.5 select-none"

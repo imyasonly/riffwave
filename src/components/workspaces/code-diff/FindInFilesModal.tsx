@@ -558,7 +558,7 @@ export function FindInFilesModal({
       }}
       onKeyDown={handleKeyDown}
     >
-      {/* Top Header Bar (Winc search_dialog style) */}
+      {/* Top Header Bar (RiffWave search_dialog style) */}
       <div
         className="h-11 px-4 border-b flex items-center justify-between gap-3 shrink-0"
         style={{

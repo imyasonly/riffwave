@@ -2035,3 +2035,87 @@ export interface DbMcpStatusDto {
   tools: DbMcpToolCatalogItemDto[];
   recentCalls: DbMcpCallEventDto[];
 }
+
+/* ======================== In-App Updater ======================== */
+
+export type UpdateChannel = "stable" | "beta";
+
+export type InstallKind =
+  | "nsis"
+  | "msi"
+  | "portable"
+  | "dev"
+  | "macos_app"
+  | "linux";
+
+export type DeliveryMode = "in_app" | "download_installer" | "release_page";
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "installing"
+  | "error";
+
+export interface UpdatePlatformAssetDto {
+  key: string;
+  url: string;
+  mirrorUrl?: string | null;
+  filename: string;
+  size: number;
+  sha256?: string | null;
+}
+
+export interface UpdateReleaseDto {
+  version: string;
+  tagName: string;
+  pubDate?: string | null;
+  channel: UpdateChannel;
+  notes: string;
+  notesZh: string;
+  releaseUrl: string;
+  downloadPageUrl: string;
+  asset?: UpdatePlatformAssetDto | null;
+}
+
+export interface UpdateProgressDto {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  speedBps: number;
+}
+
+export interface UpdateSettingsDto {
+  autoCheck: boolean;
+  checkIntervalHours: number;
+  channel: UpdateChannel;
+  skippedVersion?: string | null;
+  lastCheckedAt?: string | null;
+}
+
+export interface UpdateSettingsPatch {
+  autoCheck?: boolean;
+  checkIntervalHours?: number;
+  channel?: UpdateChannel;
+  skippedVersion?: string | null;
+}
+
+export interface UpdateSnapshotDto {
+  currentVersion: string;
+  platform: string;
+  arch: string;
+  installKind: InstallKind;
+  deliveryMode: DeliveryMode;
+  phase: UpdatePhase;
+  source?: string | null;
+  availableRelease?: UpdateReleaseDto | null;
+  progress?: UpdateProgressDto | null;
+  stagedFilePath?: string | null;
+  error?: string | null;
+  lastInstallError?: string | null;
+  settings: UpdateSettingsDto;
+}

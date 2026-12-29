@@ -3,7 +3,9 @@ name = "riffwave-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "RiffWave Tauri v2 desktop workbench shell integrating all 6 core Rust crates."
+repository.workspace = true
+homepage.workspace = true
+description = "RiffWave Tauri v2 desktop workbench shell integrating all 7 core Rust crates."
 
 [lib]
 name = "riffwave_desktop_lib"
@@ -21,6 +23,11 @@ tokio = { version = "1", features = ["full"] }
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 portable-pty = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip"] }
+sha2 = "0.10"
+semver = "1"
+url = "2"
+futures-util = "0.3"
 core-bridge = { path = "../crates/core-bridge" }
 core-harness = { path = "../crates/core-harness" }
 core-git = { path = "../crates/core-git" }

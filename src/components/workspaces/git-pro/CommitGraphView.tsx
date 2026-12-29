@@ -1,10 +1,10 @@
 import { GitFileList, GitTreeToggle, useGitFileOrder } from "./GitFileList";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui";
-import type { WincDiffViewHandle } from "../code-diff/WincDiffView";
+import type { RiffDiffViewHandle } from "../code-diff/RiffDiffView";
 
-const LazyWincDiffView = lazy(() =>
-  import("../code-diff/WincDiffView").then((m) => ({ default: m.WincDiffView }))
+const LazyRiffDiffView = lazy(() =>
+  import("../code-diff/RiffDiffView").then((m) => ({ default: m.RiffDiffView }))
 );
 import {
   ArrowDown,
@@ -232,7 +232,7 @@ export function CommitGraphView({
   onOpenChanges,
   isVisible = true,
 }: CommitGraphViewProps) {
-  // Winc x IDEA Pure-Diff 2-Column Layout:
+  // Pure-Diff 2-Column Layout:
   // Left Column = Top Branch Switcher + Upper Commit Graph + Lower Changed Files List (vertically resizable)
   // Right Workspace = 100% Full-Height Side-by-Side Diff with ↑/↓ Change Block Navigation!
   const [leftColWidth, setLeftColWidth] = useState(372);
@@ -241,7 +241,7 @@ export function CommitGraphView({
   const [resizing, setResizing] = useState<"leftCol" | "filesH" | null>(null);
   const resizeStartRef = useRef<{ x: number; y: number; size: number } | null>(null);
 
-  const monacoDiffRef = useRef<WincDiffViewHandle>(null);
+  const monacoDiffRef = useRef<RiffDiffViewHandle>(null);
   const [diffBlockNav, setDiffBlockNav] = useState<DiffBlockNavInfo>({
     total: 0,
     activeIndex: 0,
@@ -1002,7 +1002,7 @@ export function CommitGraphView({
             style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
           >
             <div className="flex items-center gap-1.5">
-              {/* Rich Rebased Branch / Remote / Tag Dropdown Trigger */}
+              {/* Branch / Remote / Tag Dropdown Trigger */}
               <button
                 type="button"
                 onClick={() => {
@@ -1077,7 +1077,7 @@ export function CommitGraphView({
               </button>
             </div>
 
-            {/* FULL REBASED BRANCH / REMOTE / TAG POPOVER */}
+            {/* BRANCH / REMOTE / TAG POPOVER */}
             {refDropdownOpen && (
               <div
                 className="absolute left-2.5 right-2.5 top-[42px] rounded-[var(--radius-md)] border p-2 z-50 rw-popover space-y-2"
@@ -1831,7 +1831,7 @@ export function CommitGraphView({
       >
         {effectiveCompare || selectedCommit ? (
           <>
-            {/* 1. ULTRA-SLIM 1-LINE COMMIT BANNER (Winc Style) */}
+            {/* 1. ULTRA-SLIM 1-LINE COMMIT BANNER */}
             <div
               className="px-3 py-1.5 border-b shrink-0 space-y-1.5"
               style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
@@ -1946,7 +1946,7 @@ export function CommitGraphView({
               )}
             </div>
 
-            {/* 2. DIFF TOOLBAR (With Winc ↑/↓ Change Block Jump + File Stepper + Split/Wrap Controls) */}
+            {/* 2. DIFF TOOLBAR (With ↑/↓ Change Block Jump + File Stepper + Split/Wrap Controls) */}
             <div
               className="h-9 px-3 border-b flex items-center justify-between gap-2 shrink-0 select-none"
               style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
@@ -2019,7 +2019,7 @@ export function CommitGraphView({
 
               {/* Right Diff Controls: ↑/↓ Diff Jump + Wrap + -w + Context + Split/Unified + History/Blame/Fullscreen */}
               <div className="flex items-center gap-1.5 shrink-0">
-                {/* Winc / Rebased ↑ ↓ Jump to Previous / Next Diff Change Block */}
+                {/* ↑ ↓ Jump to Previous / Next Diff Change Block */}
                 {diffBlockNav.total > 0 && (
                   <div
                     className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
@@ -2182,7 +2182,7 @@ export function CommitGraphView({
                       </div>
                     }
                   >
-                    <LazyWincDiffView
+                    <LazyRiffDiffView
                       ref={monacoDiffRef}
                       modelKey={monacoModelKey}
                       filePath={selectedDiffFile}
@@ -2335,7 +2335,7 @@ export function CommitGraphView({
                     </div>
                   }
                 >
-                  <LazyWincDiffView
+                  <LazyRiffDiffView
                     modelKey={`${monacoModelKey}::fullscreen`}
                     filePath={selectedDiffFile}
                     original={monacoLeftText}
@@ -2359,7 +2359,7 @@ export function CommitGraphView({
         </div>
       </dialog>
 
-      {/* FULL REBASED CONTEXT MENU (Commit / Branch / Tag) */}
+      {/* COMMIT / BRANCH / TAG CONTEXT MENU */}
       {ctxMenu && (
         <div
           onPointerDown={(e) => e.stopPropagation()}

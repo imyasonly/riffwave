@@ -1,4 +1,4 @@
-// Pure Winc × Rebased diff, word-highlight, compact layout, and scroll-sync engine.
+// Pure RiffWave split/unified diff, word-highlight, compact layout, and scroll-sync engine.
 // Kept strictly free of DOM, React, and path-alias imports so `node --test` can run it directly.
 
 export type DiffHunkKind = "added" | "deleted" | "modified";
@@ -224,7 +224,7 @@ function scoreShiftBoundary(lines: string[], boundary: number): number {
 }
 
 /**
- * Git/Winc-style slide heuristic for pure insertion or deletion hunks so that
+ * Git-style slide heuristic for pure insertion or deletion hunks so that
  * blank lines and closing braces sit at the cleanest syntactic boundary.
  */
 function applyIndentHeuristic(
@@ -431,7 +431,7 @@ export function computeLineHunks(
     }
   }
 
-  // Apply Winc/Git indent heuristic to slide pure insertions/deletions to clean boundaries
+  // Apply Git indent heuristic to slide pure insertions/deletions to clean boundaries
   for (let i = 0; i < raw.length; i++) {
     const prevOldEnd = i > 0 ? raw[i - 1].oldEnd : 0;
     const nextOldStart = i + 1 < raw.length ? raw[i + 1].oldStart : origLines.length;

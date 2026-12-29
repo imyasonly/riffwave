@@ -1,4 +1,4 @@
-//! Native PuTTY PPK v2/v3 private-key loader (adapted from MeatShell).
+//! Native PuTTY PPK v2/v3 private-key loader .
 //!
 //! PPK files are HMAC-authenticated before their private blob is translated into
 //! an in-memory OpenSSH key representation understood by `ssh-key` / `russh`.
