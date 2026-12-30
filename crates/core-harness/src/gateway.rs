@@ -278,7 +278,7 @@ async fn health_handler(State(state): State<GatewayState>) -> Json<GatewayHealth
 
 async fn models_handler(State(state): State<GatewayState>, headers: HeaderMap) -> Response {
     let cfg = state.store.snapshot();
-    if let Err(resp) = check_local_auth(&cfg, &headers, WireProtocol::OpenAiChat) {
+    if let Err(resp) = check_local_request_security(&state, &cfg, &headers, WireProtocol::OpenAiChat) {
         return resp;
     }
 
@@ -342,7 +342,7 @@ async fn handle_proxy_request(
     client_protocol: WireProtocol,
 ) -> Response {
     let cfg = state.store.snapshot();
-    if let Err(resp) = check_local_auth(&cfg, &headers, client_protocol) {
+    if let Err(resp) = check_local_request_security(&state, &cfg, &headers, client_protocol) {
         return resp;
     }
 
@@ -898,15 +898,84 @@ pub(crate) fn drain_valid_utf8(buf: &mut Vec<u8>) -> String {
     }
 }
 
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn check_local_request_security(
+    state: &GatewayState,
+    cfg: &HarnessConfig,
+    headers: &HeaderMap,
+    client_protocol: WireProtocol,
+) -> std::result::Result<(), Response> {
+    // 1. Prevent DNS rebinding: require Host to match loopback + bound port (or local Tauri/CLI).
+    let port = state.bound_addr.port();
+    if let Some(host_val) = headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) {
+        let host_lc = host_val.trim().to_ascii_lowercase();
+        let allowed = [
+            format!("127.0.0.1:{port}"),
+            format!("localhost:{port}"),
+            format!("[::1]:{port}"),
+            "127.0.0.1".to_string(),
+            "localhost".to_string(),
+            "[::1]".to_string(),
+        ];
+        if !allowed.iter().any(|h| h == &host_lc) {
+            return Err(build_client_error_response(
+                client_protocol,
+                StatusCode::FORBIDDEN,
+                "forbidden_host",
+                "rejected non-loopback Host header (DNS rebinding protection)",
+            ));
+        }
+    }
+
+    // 2. Prevent cross-site browser CSRF: reject browser Origin headers unless loopback/Tauri.
+    if let Some(origin) = headers.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        let orig_lc = origin.trim().to_ascii_lowercase();
+        let is_local_origin = orig_lc.starts_with("http://127.0.0.1:")
+            || orig_lc.starts_with("http://localhost:")
+            || orig_lc.starts_with("http://[::1]:")
+            || orig_lc == "tauri://localhost"
+            || orig_lc == "http://tauri.localhost"
+            || orig_lc == "https://tauri.localhost";
+        if !is_local_origin {
+            return Err(build_client_error_response(
+                client_protocol,
+                StatusCode::FORBIDDEN,
+                "forbidden_origin",
+                "rejected cross-origin browser request to local AI gateway",
+            ));
+        }
+    }
+
+    check_local_auth(cfg, headers, client_protocol)
+}
+
 fn check_local_auth(
     cfg: &HarnessConfig,
     headers: &HeaderMap,
     client_protocol: WireProtocol,
 ) -> std::result::Result<(), Response> {
-    if !cfg.gateway.require_local_auth || cfg.gateway.local_api_key.trim().is_empty() {
+    if !cfg.gateway.require_local_auth {
         return Ok(());
     }
     let expected = cfg.gateway.local_api_key.trim();
+    if expected.is_empty() {
+        return Err(build_client_error_response(
+            client_protocol,
+            StatusCode::UNAUTHORIZED,
+            "authentication_error",
+            "local gateway auth is enabled but no API key is configured",
+        ));
+    }
     let supplied = headers
         .get("x-api-key")
         .and_then(|v| v.to_str().ok())
@@ -925,7 +994,7 @@ fn check_local_auth(
                 .map(str::trim)
         });
 
-    if supplied == Some(expected) {
+    if supplied.is_some_and(|s| constant_time_eq_bytes(s.as_bytes(), expected.as_bytes())) {
         Ok(())
     } else {
         Err(build_client_error_response(

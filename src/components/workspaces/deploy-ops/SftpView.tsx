@@ -24,6 +24,7 @@ import {
   Search,
   Shield,
   Star,
+  Terminal,
   Trash2,
   Upload,
   X,
@@ -68,6 +69,7 @@ interface SftpViewProps {
   onToggleMaximized?: () => void;
   followTerminalCwd?: boolean;
   onToggleFollowTerminalCwd?: () => void;
+  onSyncSftpToTerminal?: (remotePath: string) => void;
 }
 
 function normalizeRemotePath(raw: string): string {
@@ -192,6 +194,7 @@ export function SftpView({
   onToggleMaximized,
   followTerminalCwd = true,
   onToggleFollowTerminalCwd,
+  onSyncSftpToTerminal,
 }: SftpViewProps) {
   const [localFilter, setLocalFilter] = useState("");
   const [remoteFilter, setRemoteFilter] = useState("");
@@ -417,33 +420,46 @@ export function SftpView({
 
       <div className="flex items-center gap-0.5 shrink-0">
         {docked && onToggleFollowTerminalCwd ? (
-          <button
-            type="button"
-            onClick={onToggleFollowTerminalCwd}
-            className="rw-btn py-0.5 px-2 text-caption"
-            style={
-              followTerminalCwd
-                ? {
-                    backgroundColor: "var(--bg-selected)",
-                    borderColor: "var(--border-default)",
-                    color: "var(--accent-cyan)",
-                    fontWeight: 600,
-                  }
-                : {
-                    backgroundColor: "transparent",
-                    borderColor: "transparent",
-                    color: "var(--text-muted)",
-                  }
-            }
-            title={
-              followTerminalCwd
-                ? "已开启自动跟随：终端 cd 时自动同步文件目录"
-                : "已关闭自动跟随：点击开启，终端 cd 时自动同步目录"
-            }
-          >
-            <FolderSync className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">跟随目录</span>
-          </button>
+          <>
+            {onSyncSftpToTerminal && (
+              <button
+                type="button"
+                onClick={() => onSyncSftpToTerminal(normalizedRemote)}
+                className="rw-btn rw-btn-ghost p-1 shrink-0"
+                title={`让终端立即进入 ${normalizedRemote}`}
+                aria-label="终端进入当前目录"
+              >
+                <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onToggleFollowTerminalCwd}
+              className="rw-btn py-0.5 px-2 text-caption"
+              style={
+                followTerminalCwd
+                  ? {
+                      backgroundColor: "var(--bg-selected)",
+                      borderColor: "var(--border-default)",
+                      color: "var(--accent-cyan)",
+                      fontWeight: 600,
+                    }
+                  : {
+                      backgroundColor: "transparent",
+                      borderColor: "transparent",
+                      color: "var(--text-muted)",
+                    }
+              }
+              title={
+                followTerminalCwd
+                  ? "已开启双向跟随：终端 cd 与文件目录切换自动同步（vim/运行中命令自动跳过）"
+                  : "已关闭双向跟随：点击开启，终端与文件目录自动同步"
+              }
+            >
+              <FolderSync className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">跟随目录</span>
+            </button>
+          </>
         ) : (
           terminalCwd &&
           terminalCwd !== normalizedRemote && (

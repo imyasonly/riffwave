@@ -220,26 +220,32 @@ impl DbState {
         };
         let remote_port = conn.effective_port();
 
-        let mut tunnels = self.tunnels.lock().await;
-        if let Some(existing) = tunnels.get(&conn.id) {
-            if !existing.task.is_finished()
-                && existing.ssh_host_id == ssh_host_id
-                && existing.remote_host == remote_host
-                && existing.remote_port == remote_port
-            {
-                return Ok(Some(EndpointOverride {
-                    host: "127.0.0.1".to_string(),
-                    port: existing.local_port,
-                }));
+        {
+            let mut tunnels = self.tunnels.lock().await;
+            if let Some(existing) = tunnels.get(&conn.id) {
+                if !existing.task.is_finished()
+                    && existing.ssh_host_id == ssh_host_id
+                    && existing.remote_host == remote_host
+                    && existing.remote_port == remote_port
+                {
+                    return Ok(Some(EndpointOverride {
+                        host: "127.0.0.1".to_string(),
+                        port: existing.local_port,
+                    }));
+                }
+            }
+            if let Some(old) = tunnels.remove(&conn.id) {
+                old.task.abort();
             }
         }
-        if let Some(old) = tunnels.remove(&conn.id) {
-            old.task.abort();
-        }
+
+        // Open SSH local-forward without holding `self.tunnels` across network I/O.
         let (local_port, task) = ops_state
             .open_ephemeral_local_forward(ssh_host_id, remote_host, remote_port)
             .await?;
-        tunnels.insert(
+
+        let mut tunnels = self.tunnels.lock().await;
+        if let Some(prev) = tunnels.insert(
             conn.id.clone(),
             ActiveDbTunnel {
                 ssh_host_id: ssh_host_id.to_string(),
@@ -248,7 +254,9 @@ impl DbState {
                 local_port,
                 task,
             },
-        );
+        ) {
+            prev.task.abort();
+        }
         Ok(Some(EndpointOverride {
             host: "127.0.0.1".to_string(),
             port: local_port,

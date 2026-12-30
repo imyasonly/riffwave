@@ -24,6 +24,7 @@ import {
   Table2,
   Trash2,
   Upload,
+  Wrench,
   X,
 } from "lucide-react";
 import { isImeComposing } from "@/lib/keyboard";
@@ -87,6 +88,9 @@ interface DataBrowserViewProps {
   initialSubMode?: "data" | "structure";
   openImportNonce?: number;
   onStructureLoaded?: (structure: DbTableStructureDto) => void;
+  onOpenDesignTable?: (obj: DbObjectSummaryDto) => void;
+  onOpenQueryWithSql?: (sql: string, title?: string) => void;
+  hideInternalTabs?: boolean;
 }
 
 export function DataBrowserView(props: DataBrowserViewProps) {
@@ -172,6 +176,9 @@ function SqlTableBrowserView({
   initialSubMode = "data",
   openImportNonce = 0,
   onStructureLoaded,
+  onOpenDesignTable,
+  onOpenQueryWithSql,
+  hideInternalTabs = false,
 }: DataBrowserViewProps) {
   const [subMode, setSubMode] = useState<"data" | "structure">(initialSubMode);
   const [pageSize, setPageSize] = useState(100);
@@ -192,6 +199,7 @@ function SqlTableBrowserView({
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [zebra, setZebra] = useState(true);
   const [autoRefreshSec, setAutoRefreshSec] = useState(0);
+  const [showLiveSql, setShowLiveSql] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<DbQueryResultDto | null>(null);
@@ -449,6 +457,18 @@ function SqlTableBrowserView({
           column: fk.referencedColumns[i] || fk.referencedColumns[0] || "id",
         });
       });
+    }
+    return map;
+  }, [structure]);
+
+  const colCommentMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of structure?.columns ?? []) {
+      const text = c.comment?.trim();
+      if (text) {
+        map.set(c.name, text);
+        map.set(c.name.toLowerCase(), text);
+      }
     }
     return map;
   }, [structure]);
@@ -1013,8 +1033,8 @@ function SqlTableBrowserView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Multi-Table Open Tabs Strip */}
-      {openTabs.length > 0 && (
+      {/* Multi-Table Open Tabs Strip (hidden when DatabaseWorkspace renders unified MDI tabs) */}
+      {!hideInternalTabs && openTabs.length > 0 && (
         <div
           className="h-[34px] px-2 border-b flex items-center gap-1 overflow-x-auto rw-scroll-x shrink-0"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
@@ -1154,6 +1174,26 @@ function SqlTableBrowserView({
         <div className="flex items-center gap-1.5 flex-wrap">
           {subMode === "data" && (
             <>
+              {onOpenDesignTable && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDesignTable(selectedObject)}
+                  className="rw-btn py-1 px-2 text-caption"
+                  title="打开可视化表设计器"
+                >
+                  <Wrench className="w-3 h-3" />
+                  设计表
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowLiveSql((v) => !v)}
+                className="rw-btn py-1 px-2 text-caption"
+                style={showLiveSql ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-cyan)" } : undefined}
+                title="查看当前执行的 SQL 语句"
+              >
+                SQL
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1202,16 +1242,31 @@ function SqlTableBrowserView({
                         全部显示
                       </button>
                     </div>
-                    {displayColumns.map((c) => (
-                      <label key={c.name} className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={!hiddenCols[c.name]}
-                          onChange={(e) => setHiddenCols((prev) => ({ ...prev, [c.name]: !e.target.checked }))}
-                        />
-                        <span className="truncate">{c.name}</span>
-                      </label>
-                    ))}
+                    {displayColumns.map((c) => {
+                      const comment = colCommentMap.get(c.name) ?? colCommentMap.get(c.name.toLowerCase());
+                      return (
+                        <label
+                          key={c.name}
+                          title={comment ? `${c.name} — ${comment}` : c.name}
+                          className="flex items-start gap-2 px-1.5 py-1 rounded hover:bg-[var(--bg-hover)] text-caption cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={!hiddenCols[c.name]}
+                            onChange={(e) => setHiddenCols((prev) => ({ ...prev, [c.name]: !e.target.checked }))}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-mono-code">{c.name}</span>
+                            {comment && (
+                              <span className="block truncate text-micro text-[var(--text-muted)] leading-tight">
+                                {comment}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1288,6 +1343,32 @@ function SqlTableBrowserView({
           </button>
         </div>
       </div>
+
+      {/* Live SQL Preview Banner */}
+      {showLiveSql && subMode === "data" && selectedObject && (
+        <div
+          className="px-3.5 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--border-subtle)" }}
+        >
+          <code className="font-mono-code text-micro text-[var(--code-text)] truncate selectable">
+            {`SELECT * FROM ${selectedObject.schema ? `${selectedObject.schema}.` : ""}${selectedObject.name}${activeFilter ? ` WHERE ${activeFilter}` : ""}${orderBy ? ` ORDER BY ${orderBy} ${orderDir.toUpperCase()}` : ""} LIMIT ${pageSize} OFFSET ${offset};`}
+          </code>
+          {onOpenQueryWithSql && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenQueryWithSql(
+                  `SELECT *\nFROM ${selectedObject.schema ? `${selectedObject.schema}.` : ""}${selectedObject.name}${activeFilter ? `\nWHERE ${activeFilter}` : ""}${orderBy ? `\nORDER BY ${orderBy} ${orderDir.toUpperCase()}` : ""}\nLIMIT ${pageSize} OFFSET ${offset};\n`,
+                  selectedObject.name
+                )
+              }
+              className="rw-btn py-0.5 px-2 text-micro shrink-0"
+            >
+              在查询台打开
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Active Filter / Sort Chips */}
       {subMode === "data" && (activeFilter || orderBy) && (
@@ -1425,11 +1506,14 @@ function SqlTableBrowserView({
                     }
                     className="rw-input py-0.5 px-2 text-caption font-mono-code min-w-[130px]"
                   >
-                    {displayColumns.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
+                    {displayColumns.map((c) => {
+                      const comment = colCommentMap.get(c.name) ?? colCommentMap.get(c.name.toLowerCase());
+                      return (
+                        <option key={c.name} value={c.name}>
+                          {comment ? `${c.name} · ${comment}` : c.name}
+                        </option>
+                      );
+                    })}
                   </select>
                   <select
                     value={rule.operator}
@@ -1635,12 +1719,20 @@ function SqlTableBrowserView({
                         const isFk = fkMap.has(col.name);
                         const sorted = orderBy === col.name;
                         const w = colWidths[col.name];
+                        const colComment =
+                          colCommentMap.get(col.name) ?? colCommentMap.get(col.name.toLowerCase()) ?? "";
+                        const colTitle = [
+                          `${col.name}${col.dataType ? ` (${col.dataType})` : ""}`,
+                          colComment,
+                        ]
+                          .filter(Boolean)
+                          .join("\n");
                         return (
                           <th
                             key={col.name}
                             scope="col"
                             aria-sort={sorted ? (orderDir === "asc" ? "ascending" : "descending") : undefined}
-                            className="p-0 border-l font-medium relative select-none"
+                            className="p-0 border-l font-medium relative select-none align-top"
                             style={{
                               borderColor: "var(--border-subtle)",
                               width: w ? `${w}px` : undefined,
@@ -1651,6 +1743,7 @@ function SqlTableBrowserView({
                             <button
                               type="button"
                               aria-description="Sortable"
+                              title={colTitle}
                               onClick={() => {
                                 if (orderBy === col.name) {
                                   setOrderDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -1671,6 +1764,11 @@ function SqlTableBrowserView({
                                 {col.dataType && (
                                   <div className="text-micro font-mono-code font-normal text-[var(--text-muted)] truncate leading-tight">
                                     {col.dataType}
+                                  </div>
+                                )}
+                                {colComment && (
+                                  <div className="text-micro font-normal text-[var(--text-secondary)] truncate leading-tight mt-0.5">
+                                    {colComment}
                                   </div>
                                 )}
                               </div>
@@ -2018,12 +2116,20 @@ function SqlTableBrowserView({
             className="px-3.5 py-1.5 border-t flex items-center justify-between gap-2 text-caption shrink-0 flex-wrap"
             style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
           >
-            <div className="flex items-center gap-2.5 font-mono-code tabular-nums text-[var(--text-muted)] flex-wrap">
+            <div className="flex items-center gap-2.5 font-mono-code tabular-nums text-[var(--text-muted)] flex-wrap min-w-0">
               <span>
                 第 {data?.rows.length ? offset + 1 : 0}–{offset + (data?.rows.length ?? 0)} 行
                 {typeof totalCount === "number" ? ` / 共 ${formatCompactCount(totalCount) || totalCount}` : ""}
               </span>
               {data && <span>· {data.durationMs} ms</span>}
+              {selectedObject.comment && (
+                <span
+                  className="font-sans text-[var(--text-secondary)] truncate max-w-[320px]"
+                  title={selectedObject.comment}
+                >
+                  · {selectedObject.comment}
+                </span>
+              )}
               {activeColStats && (
                 <span className="hidden xl:inline text-micro px-1.5 py-0.5 rounded" style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }}>
                   {activeColStats.label}: 非空 {activeColStats.nonNull}

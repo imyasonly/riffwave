@@ -268,12 +268,19 @@ async fn handle_oauth_metadata(State(state): State<Arc<HttpBoundaryState>>) -> R
 }
 
 fn authenticate(state: &HttpBoundaryState, req: &Request) -> Result<Principal, Response> {
-    if let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) {
-        if !state.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
-            return Err((StatusCode::FORBIDDEN, "Invalid Host header").into_response());
-        }
+    if req.headers().get_all(header::HOST).iter().count() != 1 {
+        return Err((StatusCode::FORBIDDEN, "Missing or duplicate Host header").into_response());
+    }
+    let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).filter(|h| !h.is_empty()) else {
+        return Err((StatusCode::FORBIDDEN, "Invalid Host header").into_response());
+    };
+    if !state.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+        return Err((StatusCode::FORBIDDEN, "Invalid Host header").into_response());
     }
 
+    if req.headers().get_all(header::ORIGIN).iter().count() > 1 {
+        return Err((StatusCode::FORBIDDEN, "Duplicate Origin header").into_response());
+    }
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let store_origins = state
             .engine
@@ -285,9 +292,15 @@ fn authenticate(state: &HttpBoundaryState, req: &Request) -> Result<Principal, R
             .allowed_origins_override
             .as_deref()
             .unwrap_or(&store_origins);
-        if !allowlist.is_empty() && !allowlist.iter().any(|o| o.eq_ignore_ascii_case(origin)) {
+        // Fail-closed: browser cross-origin requests carrying an Origin header are rejected
+        // unless the exact origin is explicitly allowlisted.
+        if allowlist.is_empty() || !allowlist.iter().any(|o| o.eq_ignore_ascii_case(origin)) {
             return Err((StatusCode::FORBIDDEN, "Origin not allowed").into_response());
         }
+    }
+
+    if req.headers().get_all(header::AUTHORIZATION).iter().count() > 1 {
+        return Err((StatusCode::BAD_REQUEST, "Duplicate Authorization header").into_response());
     }
 
     let auth_header = req
@@ -435,7 +448,7 @@ async fn handle_mcp_post(State(state): State<Arc<HttpBoundaryState>>, req: Reque
             return (StatusCode::NOT_FOUND, "Unknown Mcp-Session-Id").into_response();
         }
     } else {
-        None
+        return (StatusCode::BAD_REQUEST, "Missing Mcp-Session-Id header (initialize first)").into_response();
     };
 
     if method == "tools/call" {
@@ -451,7 +464,7 @@ async fn handle_mcp_post(State(state): State<Arc<HttpBoundaryState>>, req: Reque
             }
         }
     } else {
-        None
+        return (StatusCode::BAD_REQUEST, "Missing Mcp-Session-Id header (initialize first)").into_response();
     };
 
     let response_opt = dispatch_jsonrpc(

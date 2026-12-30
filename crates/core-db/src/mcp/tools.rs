@@ -194,13 +194,26 @@ impl DbMcpEngine {
                 }))
             }
             "riffwave-db://audit" => {
-                let audit = query_audit_log(
+                let allowed_ids: std::collections::HashSet<&str> = store
+                    .connections
+                    .iter()
+                    .filter(|c| c.mcp_access)
+                    .map(|c| c.id.as_str())
+                    .collect();
+                let mut audit = query_audit_log(
                     &self.source.audit_path(),
                     &DbAuditQueryFilter {
-                        limit: 50,
+                        limit: 200,
                         ..Default::default()
                     },
                 )?;
+                audit.entries.retain(|e| {
+                    e.connection_id
+                        .as_deref()
+                        .map(|cid| allowed_ids.contains(cid))
+                        .unwrap_or(true)
+                });
+                audit.entries.truncate(50);
                 Ok(json!({
                     "contents": [{
                         "uri": uri,
@@ -455,9 +468,12 @@ impl DbMcpEngine {
                     .get("query")
                     .and_then(Value::as_str)
                     .ok_or_else(|| DbError::InvalidConfig("missing required 'query'".to_string()))?;
+                let validated_sql = crate::guardrail::validate_explain_sql(conn.engine, query)?;
+                let assessment = crate::guardrail::classify_sql_for_engine(conn.engine, &validated_sql);
+                check_mcp_policy(&assessment, &validated_sql, settings, conn.read_only)?;
                 let db = args.get("database").and_then(Value::as_str);
                 let res = driver_for(conn.engine)
-                    .explain_query(conn, None, db, query)
+                    .explain_query(conn, None, db, &validated_sql)
                     .await?;
                 Ok(serde_json::to_value(res)?)
             }
@@ -467,6 +483,15 @@ impl DbMcpEngine {
                     .get("table")
                     .and_then(Value::as_str)
                     .ok_or_else(|| DbError::InvalidConfig("missing required 'table'".to_string()))?;
+                let filter_where = args.get("filter_where").and_then(Value::as_str).map(str::to_string);
+                if let Some(ref filter) = filter_where {
+                    let ro = crate::guardrail::RiskAssessment {
+                        kind: crate::guardrail::StatementKind::ReadOnly,
+                        destructive_reason: None,
+                        blocked_by_pattern: None,
+                    };
+                    check_mcp_policy(&ro, filter, settings, conn.read_only)?;
+                }
                 let limit = args
                     .get("limit")
                     .and_then(Value::as_u64)
@@ -485,7 +510,7 @@ impl DbMcpEngine {
                             offset,
                             order_by: args.get("order_by").and_then(Value::as_str).map(str::to_string),
                             order_dir: args.get("order_dir").and_then(Value::as_str).map(str::to_string),
-                            filter_where: args.get("filter_where").and_then(Value::as_str).map(str::to_string),
+                            filter_where,
                         },
                     )
                     .await?;
@@ -582,16 +607,36 @@ impl DbMcpEngine {
                 Ok(serde_json::to_value(metrics)?)
             }
             "query_audit_log" => {
-                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).min(500) as usize;
+                let allowed_ids: std::collections::HashSet<&str> = store
+                    .connections
+                    .iter()
+                    .filter(|c| c.mcp_access)
+                    .map(|c| c.id.as_str())
+                    .collect();
                 let connection_id = args.get("connection_id").and_then(Value::as_str).map(str::to_string);
-                let audit = query_audit_log(
+                if let Some(ref cid) = connection_id {
+                    if !allowed_ids.contains(cid.as_str()) {
+                        return Err(DbError::GuardrailBlocked(format!(
+                            "Connection '{cid}' is not authorized for MCP audit access."
+                        )));
+                    }
+                }
+                let mut audit = query_audit_log(
                     &self.source.audit_path(),
                     &DbAuditQueryFilter {
                         connection_id,
                         action: args.get("action").and_then(Value::as_str).map(str::to_string),
-                        limit,
+                        limit: limit.saturating_mul(4).max(limit),
                     },
                 )?;
+                audit.entries.retain(|e| {
+                    e.connection_id
+                        .as_deref()
+                        .map(|cid| allowed_ids.contains(cid))
+                        .unwrap_or(true)
+                });
+                audit.entries.truncate(limit);
                 Ok(serde_json::to_value(audit)?)
             }
             _ => Err(DbError::NotFound(format!("unknown DB MCP tool: {name}"))),

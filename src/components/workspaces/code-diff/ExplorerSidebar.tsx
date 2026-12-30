@@ -5,21 +5,29 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ClipboardPaste,
   Copy,
   FilePlus,
   FileSearch,
   Folder,
   FolderOpen,
   FolderPlus,
+  GitBranch,
+  GitCommitHorizontal,
   GitCompareArrows,
+  History,
   Loader2,
   LocateFixed,
   Pencil,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  Scissors,
   Search,
   SplitSquareHorizontal,
   Terminal,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useKeymap } from "@/context/KeymapContext";
@@ -56,6 +64,7 @@ export interface ExplorerSidebarProps {
   workspacePath: string;
   isTauri: boolean;
   tree: FileTreeNode[];
+  totalFileCount?: number;
   treeLoading: boolean;
   onRefreshTree: () => void;
   expandedDirs: Record<string, boolean>;
@@ -74,7 +83,14 @@ export interface ExplorerSidebarProps {
   onCreateFile: (relativePath: string) => Promise<void> | void;
   onCreateDir: (relativePath: string) => Promise<void> | void;
   onRenamePath: (oldPath: string, newPath: string) => Promise<void> | void;
+  onCopyEntry?: (srcPath: string, destPath: string) => Promise<void> | void;
   onDeletePath: (relativePath: string) => Promise<void> | void;
+  onOpenInTerminal?: (absDirPath: string, label?: string) => void;
+  onGitFileHistory?: (relativePath: string, tab: "history" | "blame") => void;
+  onGitCompareHead?: (relativePath: string) => void;
+  onGitStageFile?: (relativePath: string) => Promise<void> | void;
+  onGitUnstageFile?: (relativePath: string) => Promise<void> | void;
+  onGitDiscardFile?: (relativePath: string) => Promise<void> | void;
   agentEditingPaths?: string[];
   onSetDiffLeft?: (path: string) => void;
   onCompareWithActive?: (path: string) => void;
@@ -108,6 +124,7 @@ export function ExplorerSidebar({
   workspacePath,
   isTauri,
   tree,
+  totalFileCount: totalFileCountProp,
   treeLoading,
   onRefreshTree,
   expandedDirs,
@@ -126,7 +143,14 @@ export function ExplorerSidebar({
   onCreateFile,
   onCreateDir,
   onRenamePath,
+  onCopyEntry,
   onDeletePath,
+  onOpenInTerminal,
+  onGitFileHistory,
+  onGitCompareHead,
+  onGitStageFile,
+  onGitUnstageFile,
+  onGitDiscardFile,
   agentEditingPaths = [],
   onSetDiffLeft,
   onCompareWithActive,
@@ -145,6 +169,14 @@ export function ExplorerSidebar({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [clipboardEntry, setClipboardEntry] = useState<{
+    mode: "copy" | "cut";
+    path: string;
+    name: string;
+    isDir: boolean;
+  } | null>(null);
+  const [gitSubmenuPos, setGitSubmenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [confirmGitDiscard, setConfirmGitDiscard] = useState(false);
   const [locatePulsePath, setLocatePulsePath] = useState<string | null>(null);
   const [locateTick, setLocateTick] = useState(0);
   const typeAheadRef = useRef<{ buf: string; timer: number | null }>({ buf: "", timer: null });
@@ -156,6 +188,8 @@ export function ExplorerSidebar({
   const scrollRafRef = useRef<number | null>(null);
   const inlineInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const gitSubmenuRef = useRef<HTMLDivElement>(null);
+  const gitSubmenuCloseTimerRef = useRef<number | null>(null);
 
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
@@ -170,6 +204,7 @@ export function ExplorerSidebar({
       if (locatePulseTimerRef.current !== null) window.clearTimeout(locatePulseTimerRef.current);
       if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
       if (typeAhead.timer !== null) window.clearTimeout(typeAhead.timer);
+      if (gitSubmenuCloseTimerRef.current !== null) window.clearTimeout(gitSubmenuCloseTimerRef.current);
     };
   }, []);
 
@@ -179,6 +214,9 @@ export function ExplorerSidebar({
     setInlineValue("");
     setConfirmDeletePath(null);
     setContextMenu(null);
+    setClipboardEntry(null);
+    setGitSubmenuPos(null);
+    setConfirmGitDiscard(false);
     setLocatePulsePath(null);
     pendingLocateRef.current = null;
   }, [workspacePath]);
@@ -280,7 +318,10 @@ export function ExplorerSidebar({
     [agentEditingPaths]
   );
 
-  const totalFileCount = useMemo(() => countTreeFiles(tree), [tree]);
+  const totalFileCount = useMemo(
+    () => (typeof totalFileCountProp === "number" ? totalFileCountProp : countTreeFiles(tree)),
+    [totalFileCountProp, tree]
+  );
   const hasAnyExpanded = useMemo(
     () => Object.values(expandedDirs).some(Boolean),
     [expandedDirs]
@@ -385,12 +426,19 @@ export function ExplorerSidebar({
   }, [contextMenu]);
 
   useEffect(() => {
-    if (!contextMenu) return;
+    if (!contextMenu) {
+      setGitSubmenuPos(null);
+      setConfirmGitDiscard(false);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setContextMenu(null);
     };
     const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inMain = Boolean(menuRef.current?.contains(target));
+      const inSub = Boolean(gitSubmenuRef.current?.contains(target));
+      if (!inMain && !inSub) {
         setContextMenu(null);
       }
     };
@@ -401,6 +449,60 @@ export function ExplorerSidebar({
       window.removeEventListener("mousedown", onPointerDown);
     };
   }, [contextMenu]);
+
+  const openGitSubmenuFromEl = (el: HTMLElement) => {
+    if (gitSubmenuCloseTimerRef.current !== null) {
+      window.clearTimeout(gitSubmenuCloseTimerRef.current);
+      gitSubmenuCloseTimerRef.current = null;
+    }
+    const rect = el.getBoundingClientRect();
+    const subW = 210;
+    const subH = 230;
+    const pad = 8;
+    const fitsRight = rect.right + subW + pad <= window.innerWidth;
+    const left = fitsRight
+      ? rect.right + 2
+      : Math.max(pad, rect.left - subW - 2);
+    const top = Math.min(
+      Math.max(pad, rect.top - 4),
+      Math.max(pad, window.innerHeight - subH - pad)
+    );
+    setGitSubmenuPos({ left, top });
+  };
+
+  const scheduleCloseGitSubmenu = () => {
+    if (gitSubmenuCloseTimerRef.current !== null) {
+      window.clearTimeout(gitSubmenuCloseTimerRef.current);
+    }
+    gitSubmenuCloseTimerRef.current = window.setTimeout(() => {
+      setGitSubmenuPos(null);
+      setConfirmGitDiscard(false);
+      gitSubmenuCloseTimerRef.current = null;
+    }, 140);
+  };
+
+  const cancelCloseGitSubmenu = () => {
+    if (gitSubmenuCloseTimerRef.current !== null) {
+      window.clearTimeout(gitSubmenuCloseTimerRef.current);
+      gitSubmenuCloseTimerRef.current = null;
+    }
+  };
+
+  const handlePasteIntoDir = async (targetDir: string) => {
+    if (!clipboardEntry) return;
+    const destRel = joinRelativePath(targetDir, clipboardEntry.name);
+    setContextMenu(null);
+    if (clipboardEntry.mode === "copy") {
+      await onCopyEntry?.(clipboardEntry.path, destRel);
+    } else {
+      if (normalizeRelPath(clipboardEntry.path) === normalizeRelPath(destRel)) {
+        setClipboardEntry(null);
+        return;
+      }
+      await onRenamePath(clipboardEntry.path, destRel);
+      setClipboardEntry(null);
+    }
+  };
 
   const defaultTargetDir = useMemo(() => {
     if (activePath) return getParentDir(activePath);
@@ -709,7 +811,12 @@ export function ExplorerSidebar({
               : isSelected
                 ? "inset 0 0 0 1px var(--border-default)"
                 : undefined,
-          opacity: node.ignored && !isSelected ? 0.72 : 1,
+          opacity:
+            clipboardEntry?.mode === "cut" && normalizeRelPath(clipboardEntry.path) === normalized
+              ? 0.45
+              : node.ignored && !isSelected
+                ? 0.72
+                : 1,
           fontWeight: isSelected ? 600 : undefined,
         }}
         aria-label={
@@ -845,30 +952,11 @@ export function ExplorerSidebar({
       }}
       aria-label="项目资源管理器"
     >
-      {/* Unified Header Toolbar */}
+      {/* Compact Action Toolbar (project name omitted — already shown in TopHeader) */}
       <div
-        className="h-10 px-2.5 border-b flex items-center justify-between gap-1.5 shrink-0"
+        className="h-8 px-2 border-b flex items-center justify-between gap-1 shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        <div
-          className="flex items-center gap-1.5 min-w-0"
-          title={workspacePath || workspaceName}
-        >
-          <span
-            className="w-5 h-5 rounded-[var(--radius-xs)] border flex items-center justify-center text-micro font-semibold shrink-0"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-default)",
-              color: "var(--accent-primary)",
-            }}
-          >
-            {(workspaceName || "P").slice(0, 1).toUpperCase()}
-          </span>
-          <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
-            {workspaceName}
-          </span>
-        </div>
-
         <div className="flex items-center gap-0.5 shrink-0">
           <ToolbarIconButton
             title="新建文件"
@@ -924,6 +1012,15 @@ export function ExplorerSidebar({
             <RefreshCw className={`w-3.5 h-3.5 ${treeLoading ? "animate-spin" : ""}`} />
           </ToolbarIconButton>
         </div>
+
+        {totalFileCount > 0 && (
+          <span
+            className="text-micro font-mono-code tabular-nums text-[var(--text-muted)] truncate pr-0.5"
+            title={`共 ${totalFileCount.toLocaleString()} 个文件`}
+          >
+            {totalFileCount.toLocaleString()}
+          </span>
+        )}
       </div>
 
       {/* Inline Quick Filename Filter */}
@@ -1105,48 +1202,6 @@ export function ExplorerSidebar({
         )}
       </div>
 
-      {/* Compact Footer Sub-bar: File Count, .gitignore Toggle, Find in Files Launcher */}
-      <div
-        className="border-t p-2 space-y-1.5 shrink-0"
-        style={{
-          backgroundColor: "var(--bg-inset)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => onOpenFindInFiles(null)}
-          className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border flex items-center justify-between gap-2 text-footnote cursor-pointer transition-colors hover:bg-[var(--bg-hover)]"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-default)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          <span className="flex items-center gap-1.5 truncate">
-            <Search className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-            <span className="truncate">在文件中搜索…</span>
-          </span>
-          {findShortcut && (
-            <kbd
-              className="text-micro font-mono-code px-1.5 py-0.5 rounded-[var(--radius-xs)] shrink-0"
-              style={{
-                backgroundColor: "var(--bg-inset)",
-                color: "var(--text-muted)",
-              }}
-            >
-              {findShortcut}
-            </kbd>
-          )}
-        </button>
-
-        <div className="flex items-center justify-between gap-2 px-0.5 text-caption text-[var(--text-muted)]">
-          <span className="truncate font-mono-code tabular-nums">
-            {totalFileCount.toLocaleString()} 个文件
-          </span>
-        </div>
-      </div>
-
       {/* Tree Context Menu */}
       {contextMenu && (
         <div
@@ -1226,6 +1281,44 @@ export function ExplorerSidebar({
             <>
               <MenuDivider />
               <MenuItem
+                label="复制"
+                disabled={!isTauri || !onCopyEntry}
+                icon={<Copy className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setClipboardEntry({
+                    mode: "copy",
+                    path: menuNode.path,
+                    name: menuNode.name,
+                    isDir: menuNode.isDir,
+                  });
+                  setContextMenu(null);
+                  onCopyPath?.(menuNode.name, "已复制文件（可右键目标目录粘贴）");
+                }}
+              />
+              <MenuItem
+                label="剪切"
+                disabled={!isTauri}
+                icon={<Scissors className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setClipboardEntry({
+                    mode: "cut",
+                    path: menuNode.path,
+                    name: menuNode.name,
+                    isDir: menuNode.isDir,
+                  });
+                  setContextMenu(null);
+                  onCopyPath?.(menuNode.name, "已剪切文件（可右键目标目录粘贴）");
+                }}
+              />
+              {clipboardEntry && (
+                <MenuItem
+                  label={`粘贴「${clipboardEntry.name}」`}
+                  disabled={!isTauri}
+                  icon={<ClipboardPaste className="w-3.5 h-3.5" />}
+                  onClick={() => void handlePasteIntoDir(menuTargetDir)}
+                />
+              )}
+              <MenuItem
                 label="重命名"
                 disabled={!isTauri}
                 icon={<Pencil className="w-3.5 h-3.5" />}
@@ -1241,26 +1334,57 @@ export function ExplorerSidebar({
                   setConfirmDeletePath(menuNode.path);
                 }}
               />
+
+              {/* Git Cascading Submenu */}
+              {(onGitFileHistory || onGitCompareHead || onGitStageFile) && (
+                <>
+                  <MenuDivider />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={Boolean(gitSubmenuPos)}
+                    onMouseEnter={(e) => openGitSubmenuFromEl(e.currentTarget)}
+                    onMouseLeave={scheduleCloseGitSubmenu}
+                    onClick={(e) => {
+                      if (gitSubmenuPos) {
+                        setGitSubmenuPos(null);
+                      } else {
+                        openGitSubmenuFromEl(e.currentTarget);
+                      }
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left text-footnote transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      color: "var(--text-primary)",
+                      backgroundColor: gitSubmenuPos ? "var(--bg-hover)" : undefined,
+                    }}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0 text-[var(--accent-primary)]">
+                        <GitBranch className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="truncate">Git</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  </button>
+                </>
+              )}
+
               <MenuDivider />
-              <MenuItem
-                label="复制相对路径"
-                icon={<Copy className="w-3.5 h-3.5" />}
-                onClick={() => {
-                  setContextMenu(null);
-                  copyText(menuNode.path, "已复制相对路径");
-                }}
-              />
-              <MenuItem
-                label="复制绝对路径"
-                icon={<Copy className="w-3.5 h-3.5" />}
-                onClick={() => {
-                  setContextMenu(null);
-                  copyText(
-                    buildAbsolutePath(workspacePath, menuNode.path),
-                    "已复制绝对路径"
-                  );
-                }}
-              />
+              {onOpenInTerminal && (
+                <MenuItem
+                  label="在终端中打开"
+                  disabled={!isTauri}
+                  title={`在 ${buildAbsolutePath(workspacePath, menuTargetDir)} 中打开集成终端`}
+                  icon={<Terminal className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    const absDir = buildAbsolutePath(workspacePath, menuTargetDir);
+                    const label = menuTargetDir ? getFileName(menuTargetDir) : workspaceName;
+                    setContextMenu(null);
+                    onOpenInTerminal(absDir, label);
+                  }}
+                />
+              )}
               <MenuItem
                 label="在资源管理器中显示"
                 disabled={!isTauri}
@@ -1284,12 +1408,53 @@ export function ExplorerSidebar({
                   onOpenFindInFiles(menuTargetDir || null);
                 }}
               />
+              <MenuItem
+                label="复制相对路径"
+                icon={<Copy className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setContextMenu(null);
+                  copyText(menuNode.path, "已复制相对路径");
+                }}
+              />
+              <MenuItem
+                label="复制绝对路径"
+                icon={<Copy className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setContextMenu(null);
+                  copyText(
+                    buildAbsolutePath(workspacePath, menuNode.path),
+                    "已复制绝对路径"
+                  );
+                }}
+              />
             </>
           )}
 
           {!menuNode && (
             <>
+              {clipboardEntry && (
+                <>
+                  <MenuDivider />
+                  <MenuItem
+                    label={`粘贴「${clipboardEntry.name}」`}
+                    disabled={!isTauri}
+                    icon={<ClipboardPaste className="w-3.5 h-3.5" />}
+                    onClick={() => void handlePasteIntoDir("")}
+                  />
+                </>
+              )}
               <MenuDivider />
+              {onOpenInTerminal && (
+                <MenuItem
+                  label="在终端中打开"
+                  disabled={!isTauri}
+                  icon={<Terminal className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    setContextMenu(null);
+                    onOpenInTerminal(workspacePath, workspaceName);
+                  }}
+                />
+              )}
               <MenuItem
                 label="在资源管理器中显示"
                 disabled={!isTauri}
@@ -1326,6 +1491,126 @@ export function ExplorerSidebar({
                   }}
                 />
               )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Fixed Git Submenu Popover (outside overflow-y-auto menu so it never clips) */}
+      {contextMenu && menuNode && gitSubmenuPos && (
+        <div
+          ref={gitSubmenuRef}
+          onMouseEnter={cancelCloseGitSubmenu}
+          onMouseLeave={scheduleCloseGitSubmenu}
+          className="fixed z-[60] w-[212px] rounded-[var(--radius-md)] border py-1 rw-popover"
+          style={{
+            left: gitSubmenuPos.left,
+            top: gitSubmenuPos.top,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-default)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+          role="menu"
+          aria-label="Git 文件操作子菜单"
+        >
+          {onGitFileHistory && (
+            <MenuItem
+              label={menuNode.isDir ? "查看目录提交历史" : "查看当前文件提交历史"}
+              icon={<History className="w-3.5 h-3.5" />}
+              onClick={() => {
+                const target = menuNode.path;
+                setContextMenu(null);
+                onGitFileHistory(target, "history");
+              }}
+            />
+          )}
+          {!menuNode.isDir && onGitFileHistory && (
+            <MenuItem
+              label="逐行追溯 (Git Blame)"
+              icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
+              onClick={() => {
+                const target = menuNode.path;
+                setContextMenu(null);
+                onGitFileHistory(target, "blame");
+              }}
+            />
+          )}
+          {!menuNode.isDir && onGitCompareHead && (
+            <MenuItem
+              label="与 Git HEAD 对比"
+              icon={<GitCompareArrows className="w-3.5 h-3.5" />}
+              onClick={() => {
+                const target = menuNode.path;
+                setContextMenu(null);
+                onGitCompareHead(target);
+              }}
+            />
+          )}
+          {!menuNode.isDir && (onGitStageFile || onGitUnstageFile || onGitDiscardFile) && (
+            <>
+              <MenuDivider />
+              {onGitStageFile && (
+                <MenuItem
+                  label="暂存修改 (git add)"
+                  disabled={!isTauri}
+                  icon={<Plus className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    const target = menuNode.path;
+                    setContextMenu(null);
+                    void onGitStageFile(target);
+                  }}
+                />
+              )}
+              {onGitUnstageFile && (
+                <MenuItem
+                  label="取消暂存 (Unstage)"
+                  disabled={!isTauri}
+                  icon={<Undo2 className="w-3.5 h-3.5" />}
+                  onClick={() => {
+                    const target = menuNode.path;
+                    setContextMenu(null);
+                    void onGitUnstageFile(target);
+                  }}
+                />
+              )}
+              {onGitDiscardFile &&
+                (confirmGitDiscard ? (
+                  <div className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-caption">
+                    <span className="text-[var(--status-err)] font-medium">确认撤销修改？</span>
+                    <span className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = menuNode.path;
+                          setContextMenu(null);
+                          void onGitDiscardFile(target);
+                        }}
+                        className="px-1.5 py-0.5 rounded-[var(--radius-xs)] text-micro font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--status-err)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        确定
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmGitDiscard(false)}
+                        className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </span>
+                  </div>
+                ) : (
+                  <MenuItem
+                    label="撤销未暂存修改"
+                    disabled={!isTauri}
+                    danger
+                    icon={<RotateCcw className="w-3.5 h-3.5" />}
+                    onClick={() => setConfirmGitDiscard(true)}
+                  />
+                ))}
             </>
           )}
         </div>

@@ -295,6 +295,66 @@ pub async fn chmod_remote_path_via_session(
         .map_err(|e| OpsError::Sftp(format!("chmod '{trimmed}': {e}")))
 }
 
+/// Reads raw bytes from a remote file over SFTP up to `max_bytes`.
+///
+/// When `allow_truncate` is true and the remote file exceeds `max_bytes`, returns the first
+/// `max_bytes` along with `truncated = true` instead of failing.
+pub async fn read_remote_bytes_via_session(
+    sftp: &SftpSession,
+    remote_path: &str,
+    max_bytes: usize,
+    allow_truncate: bool,
+) -> Result<(Vec<u8>, u64, bool), OpsError> {
+    let trimmed = remote_path.trim();
+    let meta = sftp
+        .metadata(trimmed)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("stat '{trimmed}': {e}")))?;
+    if meta.is_dir() {
+        return Err(OpsError::InvalidConfig(format!(
+            "'{trimmed}' is a directory, not a file"
+        )));
+    }
+    let total_size = meta.size.unwrap_or(0);
+    if !allow_truncate && (total_size as usize) > max_bytes {
+        return Err(OpsError::InvalidConfig(format!(
+            "file is {total_size} bytes, exceeding the {max_bytes}-byte preview limit"
+        )));
+    }
+
+    let mut file = sftp
+        .open(trimmed)
+        .await
+        .map_err(|e| OpsError::Sftp(format!("open '{trimmed}': {e}")))?;
+    let cap = (total_size as usize).min(max_bytes).min(2 * 1024 * 1024);
+    let mut data = Vec::with_capacity(cap);
+    let mut chunk = vec![0u8; IO_CHUNK_SIZE];
+    let mut truncated = false;
+    loop {
+        let remaining = max_bytes.saturating_sub(data.len());
+        if remaining == 0 {
+            if (total_size as usize) > data.len() {
+                truncated = true;
+            }
+            break;
+        }
+        let to_read = remaining.min(chunk.len());
+        let n = file
+            .read(&mut chunk[..to_read])
+            .await
+            .map_err(|e| OpsError::Sftp(format!("read '{trimmed}': {e}")))?;
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    let effective_total = total_size.max(data.len() as u64);
+    if (data.len() as u64) < effective_total {
+        truncated = true;
+    }
+    Ok((data, effective_total, truncated))
+}
+
 /// Reads a bounded UTF-8 text file over SFTP, rejecting binaries and oversized files cleanly.
 pub async fn read_remote_text_via_session(
     sftp: &SftpSession,

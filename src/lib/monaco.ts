@@ -379,7 +379,12 @@ const EXT_TO_LANG: Record<string, string> = {
   toml: "ini",
   ini: "ini",
   conf: "ini",
+  cfg: "ini",
   env: "ini",
+  dotenv: "ini",
+  properties: "ini",
+  service: "ini",
+  nginx: "ini",
   sh: "shell",
   bash: "shell",
   zsh: "shell",
@@ -406,8 +411,9 @@ const EXT_TO_LANG: Record<string, string> = {
 export function mapToMonacoLanguage(filePath: string, langHint?: string): string {
   const base = (filePath.split(/[\\/]/).pop() ?? filePath).toLowerCase();
   if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
+  if (base === ".env" || base.startsWith(".env.")) return "ini";
   const dot = base.lastIndexOf(".");
-  if (dot >= 0) {
+  if (dot > 0) {
     const ext = base.slice(dot + 1);
     if (EXT_TO_LANG[ext]) return EXT_TO_LANG[ext];
   }

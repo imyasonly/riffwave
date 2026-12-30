@@ -23,6 +23,7 @@ import {
   Trash2,
   Unplug,
   Upload,
+  Wrench,
   X,
 } from "lucide-react";
 import type {
@@ -56,6 +57,13 @@ interface ConnectionsSidebarProps {
   onOpenCreateTable?: () => void;
   onSelectObject: (obj: DbObjectSummaryDto, mode?: "data" | "structure") => void;
   onOpenObjectInNewTab?: (obj: DbObjectSummaryDto, mode?: "data" | "structure") => void;
+  onOpenDesignTable?: (obj: DbObjectSummaryDto) => void;
+  onDuplicateTable?: (obj: DbObjectSummaryDto) => void;
+  onDumpSql?: (tables?: DbObjectSummaryDto[]) => void;
+  onOpenObjectsGrid?: (databaseName?: string) => void;
+  onOpenCreateDatabase?: () => void;
+  onOpenSqlFileRunner?: (databaseName?: string) => void;
+  onOpenEr?: () => void;
   onOpenQueryWithSql?: (sql: string, title?: string) => void;
   onOpenImportTable?: (obj: DbObjectSummaryDto) => void;
   onRunTableAction?: (obj: DbObjectSummaryDto, action: "truncate" | "drop") => void;
@@ -137,6 +145,13 @@ export function ConnectionsSidebar({
   onOpenCreateTable,
   onSelectObject,
   onOpenObjectInNewTab,
+  onOpenDesignTable,
+  onDuplicateTable,
+  onDumpSql,
+  onOpenObjectsGrid,
+  onOpenCreateDatabase,
+  onOpenSqlFileRunner,
+  onOpenEr,
   onOpenQueryWithSql,
   onOpenImportTable,
   onRunTableAction,
@@ -154,20 +169,27 @@ export function ConnectionsSidebar({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [pinnedMap, setPinnedMap] = useState<Record<string, string[]>>(loadPinnedMap);
   const [objMenu, setObjMenu] = useState<{ x: number; y: number; obj: DbObjectSummaryDto; key: string } | null>(null);
+  const [dbMenu, setDbMenu] = useState<{ x: number; y: number; dbName: string } | null>(null);
 
   useEffect(() => {
-    if (!objMenu) return;
+    if (!objMenu && !dbMenu) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setObjMenu(null);
+      if (e.key === "Escape") {
+        setObjMenu(null);
+        setDbMenu(null);
+      }
     };
-    const onDown = () => setObjMenu(null);
+    const onDown = () => {
+      setObjMenu(null);
+      setDbMenu(null);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onDown);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onDown);
     };
-  }, [objMenu]);
+  }, [dbMenu, objMenu]);
 
   const filteredConns = useMemo(() => {
     const q = connSearch.trim().toLowerCase();
@@ -253,8 +275,16 @@ export function ConnectionsSidebar({
         const schemas = db.schemas
           .map((s) => ({
             ...s,
-            tables: s.tables.filter((t) => t.name.toLowerCase().includes(q)),
-            views: s.views.filter((v) => v.name.toLowerCase().includes(q)),
+            tables: s.tables.filter(
+              (t) =>
+                t.name.toLowerCase().includes(q) ||
+                (t.comment ?? "").toLowerCase().includes(q)
+            ),
+            views: s.views.filter(
+              (v) =>
+                v.name.toLowerCase().includes(q) ||
+                (v.comment ?? "").toLowerCase().includes(q)
+            ),
           }))
           .filter((s) => s.tables.length > 0 || s.views.length > 0);
         if (schemas.length === 0 && !db.name.toLowerCase().includes(q)) return null;
@@ -643,6 +673,7 @@ export function ConnectionsSidebar({
                   <button
                     key={`pin-${key}`}
                     type="button"
+                    title={obj.comment ? `${obj.name}\n${obj.comment}` : obj.name}
                     onClick={() => onSelectObject(obj, "data")}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -660,9 +691,14 @@ export function ConnectionsSidebar({
                       color: activeObj ? "var(--text-primary)" : "var(--text-secondary)",
                     }}
                   >
-                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                    <span className="flex items-center gap-1.5 min-w-0 flex-1">
                       <Pin className="w-2.5 h-2.5 shrink-0 text-[var(--accent-primary)]" />
-                      <span className="truncate font-mono-code">{obj.name}</span>
+                      <span className="truncate font-mono-code shrink-0 max-w-[68%]">{obj.name}</span>
+                      {obj.comment && (
+                        <span className="truncate text-micro font-normal text-[var(--text-muted)] min-w-0">
+                          {obj.comment}
+                        </span>
+                      )}
                     </span>
                     {isDirty && (
                       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: "var(--accent-primary)" }} />
@@ -708,6 +744,16 @@ export function ConnectionsSidebar({
                       if (nextExpanded && !hasLoadedSchemas && onExpandDatabase) {
                         onExpandDatabase(db.name);
                       }
+                    }}
+                    onDoubleClick={() => onOpenObjectsGrid?.(db.name)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setObjMenu(null);
+                      setDbMenu({
+                        x: Math.min(e.clientX, window.innerWidth - 216),
+                        y: Math.min(e.clientY, window.innerHeight - 280),
+                        dbName: db.name,
+                      });
                     }}
                     className="w-full px-1.5 py-1 rounded-[var(--radius-xs)] flex items-center justify-between gap-1 text-caption hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{
@@ -791,6 +837,7 @@ export function ConnectionsSidebar({
                                     <button
                                       key={key}
                                       type="button"
+                                      title={obj.comment ? `${obj.name}\n${obj.comment}` : obj.name}
                                       onClick={() => onSelectObject(obj, "data")}
                                       onContextMenu={(e) => {
                                         e.preventDefault();
@@ -809,13 +856,22 @@ export function ConnectionsSidebar({
                                         fontWeight: activeObj ? 600 : 400,
                                       }}
                                     >
-                                      <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                      <span className="flex items-center gap-1.5 min-w-0 flex-1">
                                         {isView ? (
                                           <Eye className="w-3 h-3 shrink-0 text-[var(--accent-violet)]" />
                                         ) : (
                                           <Table2 className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
                                         )}
-                                        <span className="truncate font-mono-code">{obj.name}</span>
+                                        <span
+                                          className={`truncate font-mono-code ${obj.comment ? "max-w-[68%] shrink-0" : ""}`}
+                                        >
+                                          {obj.name}
+                                        </span>
+                                        {obj.comment && (
+                                          <span className="truncate text-micro font-normal text-[var(--text-muted)] min-w-0">
+                                            {obj.comment}
+                                          </span>
+                                        )}
                                       </span>
                                       <span className="flex items-center gap-1 shrink-0">
                                         {isDirty && (
@@ -918,6 +974,19 @@ export function ConnectionsSidebar({
           )}
           {isSqlConn && (
             <>
+              {onOpenDesignTable && objMenu.obj.objectType === "table" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenDesignTable(objMenu.obj);
+                    setObjMenu(null);
+                  }}
+                  className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2 font-medium text-[var(--accent-primary)]"
+                >
+                  <Wrench className="w-3 h-3" />
+                  设计表
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -928,6 +997,31 @@ export function ConnectionsSidebar({
               >
                 查看结构与 DDL
               </button>
+              {onDuplicateTable && !activeConn.readOnly && objMenu.obj.objectType === "table" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicateTable(objMenu.obj);
+                    setObjMenu(null);
+                  }}
+                  className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
+                >
+                  <Copy className="w-3 h-3" />
+                  复制表...
+                </button>
+              )}
+              {onDumpSql && objMenu.obj.objectType === "table" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDumpSql([objMenu.obj]);
+                    setObjMenu(null);
+                  }}
+                  className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  转储 SQL 文件...
+                </button>
+              )}
               {onOpenQueryWithSql && (
                 <>
                   <button
@@ -1041,6 +1135,64 @@ export function ConnectionsSidebar({
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {/* Database Right-Click Context Menu */}
+      {dbMenu && activeConn && (
+        <div
+          className="fixed w-[204px] rounded-[var(--radius-md)] border p-1.5 z-50 space-y-0.5 text-caption"
+          style={{
+            left: `${dbMenu.x}px`,
+            top: `${dbMenu.y}px`,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-default)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="px-2 py-1 text-micro font-mono-code font-semibold text-[var(--text-muted)] border-b mb-1 truncate" style={{ borderColor: "var(--border-subtle)" }}>
+            {dbMenu.dbName}
+          </div>
+          {onOpenObjectsGrid && (
+            <button type="button" onClick={() => { onOpenObjectsGrid(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              查看对象列表
+            </button>
+          )}
+          {onOpenQueryWithSql && (
+            <button type="button" onClick={() => { onOpenQueryWithSql("", `查询 · ${dbMenu.dbName}`); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              新建查询
+            </button>
+          )}
+          {isSqlConn && !activeConn.readOnly && onOpenCreateTable && (
+            <button type="button" onClick={() => { onOpenCreateTable(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              新建表...
+            </button>
+          )}
+          {isSqlConn && !activeConn.readOnly && onOpenCreateDatabase && (
+            <button type="button" onClick={() => { onOpenCreateDatabase(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              新建数据库...
+            </button>
+          )}
+          {isSqlConn && onOpenEr && (
+            <button type="button" onClick={() => { onOpenEr(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              逆向 ER 模型
+            </button>
+          )}
+          {isSqlConn && onDumpSql && (
+            <button type="button" onClick={() => { onDumpSql(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              转储 SQL 文件...
+            </button>
+          )}
+          {isSqlConn && onOpenSqlFileRunner && (
+            <button type="button" onClick={() => { onOpenSqlFileRunner(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              运行 SQL 文件...
+            </button>
+          )}
+          <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+          <button type="button" onClick={() => { onRefreshSchema(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+            刷新对象树
+          </button>
         </div>
       )}
     </aside>

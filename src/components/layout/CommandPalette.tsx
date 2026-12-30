@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { HighlightedText, Kbd, ListBox, fuzzyMatch } from "@/components/ui";
 import { loadThreads } from "@/components/workspaces/ai-studio/storage";
+import { useActiveEditorStatus } from "@/lib/editor-status-store";
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isImeComposing } from "@/lib/keyboard";
@@ -88,13 +89,13 @@ export function CommandPalette() {
     stopAllLaunchScripts,
     createQuickCheckpoint,
     setCheckpointDrawerOpen,
-    activeEditorStatus,
     preferences,
     updatePreferences,
     updateSnapshot,
     checkForUpdates,
   } = useWorkbench();
   const { formatShortcut, openKeymapModal, presetShortName } = useKeymap();
+  const activeEditorStatus = useActiveEditorStatus();
 
   const [rawQuery, setRawQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);

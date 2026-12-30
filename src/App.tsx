@@ -183,6 +183,34 @@ function EmptyWorkspaceGate({ moduleName }: { moduleName: string }) {
   );
 }
 
+function WorkspacePaneSlot({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (active) {
+      el.removeAttribute("inert");
+    } else {
+      el.setAttribute("inert", "");
+    }
+  }, [active]);
+  return (
+    <div
+      ref={ref}
+      className={active ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"}
+      aria-hidden={!active || undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
 function WorkbenchShell() {
   const {
     activeTab,
@@ -213,7 +241,10 @@ function WorkbenchShell() {
     if (!hasWorkspace || !isApiEnabled) setApiMounted(false);
     else if (!launchpadOpen && activeTab === "api") setApiMounted(true);
   }, [activeTab, hasWorkspace, isApiEnabled, launchpadOpen]);
-  const [codeMounted, setCodeMounted] = useState(false);
+  const isCodeOrGit = activeTab === "code" || activeTab === "git";
+  const [codeMounted, setCodeMounted] = useState(
+    () => isCodeEnabled && canRenderCode && isCodeOrGit && !launchpadOpen
+  );
   const [aiMounted, setAiMounted] = useState(() => isAiEnabled && activeTab === "ai" && !launchpadOpen);
   const [dbMounted, setDbMounted] = useState(() => isDbEnabled && activeTab === "db" && !launchpadOpen);
   const [opsMounted, setOpsMounted] = useState(() => isOpsEnabled && activeTab === "ops" && !launchpadOpen);
@@ -241,7 +272,23 @@ function WorkbenchShell() {
     }
   }, [splashReplayNonce]);
 
-  const isCodeOrGit = activeTab === "code" || activeTab === "git";
+  useEffect(() => {
+    if (!isCodeEnabled || !canRenderCode || codeMounted) return;
+    const warm = () => {
+      void import("@/components/workspaces/CodeDiffWorkspace");
+      void import("@/components/workspaces/code-diff/MonacoCodeEditor");
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(warm, { timeout: 2500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const tid = window.setTimeout(warm, 1200);
+    return () => window.clearTimeout(tid);
+  }, [canRenderCode, codeMounted, isCodeEnabled]);
 
   useEffect(() => {
     if (!canRenderCode || !isCodeEnabled) {
@@ -286,33 +333,33 @@ function WorkbenchShell() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <IconRail />
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+          <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden relative">
             <WorkspaceErrorBoundary resetKey={launchpadOpen ? "launchpad" : activeTab}>
               <Suspense fallback={<WorkspaceLoadingFallback />}>
                 {aiMounted && isAiEnabled && (
-                  <div className={showAi ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                  <WorkspacePaneSlot active={showAi}>
                     <LazyAiStudioWorkspace />
-                  </div>
+                  </WorkspacePaneSlot>
                 )}
                 {codeMounted && isCodeEnabled && canRenderCode && (
-                  <div className={showCode ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                  <WorkspacePaneSlot active={showCode}>
                     <LazyCodeDiffWorkspace />
-                  </div>
+                  </WorkspacePaneSlot>
                 )}
                 {apiMounted && isApiEnabled && hasWorkspace && (
-                  <div className={activeTab === "api" && !launchpadOpen ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                  <WorkspacePaneSlot active={activeTab === "api" && !launchpadOpen}>
                     <LazyApiLabWorkspace key={workspacePath} />
-                  </div>
+                  </WorkspacePaneSlot>
                 )}
                 {dbMounted && isDbEnabled && (
-                  <div className={showDb ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                  <WorkspacePaneSlot active={showDb}>
                     <LazyDatabaseWorkspace />
-                  </div>
+                  </WorkspacePaneSlot>
                 )}
                 {opsMounted && isOpsEnabled && (
-                  <div className={showOps ? "flex-1 flex min-w-0 min-h-0 overflow-hidden" : "hidden"}>
+                  <WorkspacePaneSlot active={showOps}>
                     <LazyDeployOpsWorkspace />
-                  </div>
+                  </WorkspacePaneSlot>
                 )}
                 {launchpadOpen ? (
                   <LazyWorkspaceLaunchpad />

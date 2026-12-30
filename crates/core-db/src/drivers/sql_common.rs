@@ -89,11 +89,47 @@ pub fn sanitize_where_filter(raw: Option<&str>) -> Result<Option<String>, DbErro
             "WHERE filter contains an unclosed block comment".to_string(),
         ));
     }
-    let cleaned = strip_sql_comments_and_literals(filter);
-    if cleaned.contains(';') {
-        return Err(DbError::GuardrailBlocked(
-            "WHERE filter must not contain semicolons".to_string(),
-        ));
+    let cleaned_std = crate::guardrail::strip_sql_comments_and_literals_with_escape(filter, false);
+    let cleaned_bs = crate::guardrail::strip_sql_comments_and_literals_with_escape(filter, true);
+    for cleaned in [&cleaned_std, &cleaned_bs] {
+        if cleaned.contains(';') {
+            return Err(DbError::GuardrailBlocked(
+                "WHERE filter must not contain semicolons".to_string(),
+            ));
+        }
+        // Verify balanced parentheses so caller's `WHERE (...)` wrapper cannot be escaped
+        let mut depth: i32 = 0;
+        for ch in cleaned.chars() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return Err(DbError::GuardrailBlocked(
+                            "WHERE filter contains unbalanced closing parenthesis".to_string(),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 {
+            return Err(DbError::GuardrailBlocked(
+                "WHERE filter contains unbalanced parentheses".to_string(),
+            ));
+        }
+        // Disallow clause-escaping or stacked SQL keywords at top level
+        let upper = cleaned.to_ascii_uppercase();
+        for token in upper.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if matches!(
+                token,
+                "UNION" | "INTERSECT" | "EXCEPT" | "OUTFILE" | "DUMPFILE" | "INTO" | "EXEC" | "EXECUTE" | "CALL"
+            ) {
+                return Err(DbError::GuardrailBlocked(format!(
+                    "WHERE filter must not contain `{token}`"
+                )));
+            }
+        }
     }
     // Trailing newline ensures any `--` or `#` comment inside `filter` cannot
     // swallow the closing `)`, `ORDER BY`, or `LIMIT` appended by the caller.

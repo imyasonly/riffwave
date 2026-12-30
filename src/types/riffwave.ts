@@ -1438,6 +1438,7 @@ export interface SshShellAttachSnapshotDto {
   exited: boolean;
   exitCode: number | null;
   cwd: string | null;
+  atPrompt?: boolean;
 }
 
 export interface DiskMountSummary {
@@ -1529,6 +1530,21 @@ export interface DiscoveredLogSourcesDto {
   systemdUnits: string[];
   logFiles: DiscoveredLogFileDto[];
 }
+
+export type RemoteFilePreviewDto =
+  | {
+      mode: "text";
+      content: string;
+      fileSize: number;
+      truncated: boolean;
+      editable: boolean;
+    }
+  | {
+      mode: "binary";
+      inspection: BinaryInspectionDto;
+      hexWindow: HexWindowDto;
+      fileSize: number;
+    };
 
 export interface SftpEntry {
   name: string;
@@ -1746,6 +1762,7 @@ export interface DbObjectSummaryDto {
   database?: string | null;
   rowEstimate?: number | null;
   sizeBytes?: number | null;
+  comment?: string | null;
 }
 
 export interface DbSchemaNodeDto {

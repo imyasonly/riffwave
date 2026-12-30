@@ -101,6 +101,7 @@ import type {
   SearchRequestOptions,
   SearchWorkspaceResult,
   SessionSummaryDto,
+  RemoteFilePreviewDto,
   SftpEntry,
   ShadowCheckpointDto,
   ShellOpenWithStatus,
@@ -1572,6 +1573,12 @@ export const riffwaveApi = {
   async renamePath(workspacePath: string, oldRelativePath: string, newRelativePath: string): Promise<FsRenameResult> {
     return callBackend("code_rename_path", { workspacePath, oldRelativePath, newRelativePath }, () => {
       throw new Error("浏览器预览模式无法重命名本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+    });
+  },
+
+  async copyPath(workspacePath: string, srcRelativePath: string, destRelativePath: string): Promise<FsMutationResult> {
+    return callBackend("code_copy_path", { workspacePath, srcRelativePath, destRelativePath }, () => {
+      throw new Error("浏览器预览模式无法复制本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
     });
   },
 
@@ -3069,6 +3076,10 @@ export const riffwaveApi = {
     return callBackend("ops_shell_write", { sessionId, data }, () => undefined);
   },
 
+  async opsShellSyncCd(sessionId: string, path: string, force = false): Promise<boolean> {
+    return callBackend("ops_shell_sync_cd", { sessionId, path, force }, () => false);
+  },
+
   async opsShellResize(sessionId: string, cols: number, rows: number): Promise<void> {
     return callBackend("ops_shell_resize", { sessionId, cols, rows }, () => undefined);
   },
@@ -3200,6 +3211,12 @@ export const riffwaveApi = {
   ): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_chmod", { hostId, remotePath, mode }, () => {
       throw new Error("修改远程文件权限需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+    });
+  },
+
+  async opsSftpPreviewFile(hostId: string, remotePath: string): Promise<RemoteFilePreviewDto> {
+    return callBackend("ops_sftp_preview_file", { hostId, remotePath }, () => {
+      throw new Error("预览远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
     });
   },
 

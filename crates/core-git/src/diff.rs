@@ -130,9 +130,25 @@ impl GitRepo {
 
         if !staged && !self.is_tracked(&norm)? {
             let full = self.resolve_repo_path(&norm)?;
-            if full.is_file() {
-                let bytes = std::fs::read(&full)?;
-                return Ok(Some(build_untracked_file_diff(&norm, &bytes)));
+            if let Ok(meta) = std::fs::symlink_metadata(&full) {
+                if meta.file_type().is_file() {
+                    const MAX_UNTRACKED_DIFF_BYTES: u64 = 4 * 1024 * 1024;
+                    if meta.len() > MAX_UNTRACKED_DIFF_BYTES {
+                        return Ok(Some(FileDiff {
+                            path: norm,
+                            old_path: None,
+                            status: FileChangeKind::Untracked,
+                            old_mode: None,
+                            new_mode: Some("100644".to_string()),
+                            is_binary: true,
+                            additions: 0,
+                            deletions: 0,
+                            hunks: Vec::new(),
+                        }));
+                    }
+                    let bytes = std::fs::read(&full)?;
+                    return Ok(Some(build_untracked_file_diff(&norm, &bytes)));
+                }
             }
         }
         Ok(None)

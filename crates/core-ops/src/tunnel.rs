@@ -153,6 +153,7 @@ pub async fn spawn_dynamic_socks5(
             reason: format!("SOCKS5 tunnel bind failed: {e}"),
         })?;
     let local_addr = listener.local_addr()?;
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(128));
 
     let task = tokio::spawn(async move {
         loop {
@@ -160,9 +161,14 @@ pub async fn spawn_dynamic_socks5(
                 Ok(v) => v,
                 Err(_) => break,
             };
+            let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                drop(inbound);
+                continue;
+            };
             let handle = Arc::clone(&handle);
             let counters = Arc::clone(&counters);
             tokio::spawn(async move {
+                let _permit = permit;
                 let _guard = ActiveConnGuard::enter(counters);
                 let _ = serve_socks5_client(&handle, inbound, peer).await;
             });
@@ -177,18 +183,25 @@ async fn serve_socks5_client(
     mut inbound: TcpStream,
     peer: SocketAddr,
 ) -> std::io::Result<()> {
+    let handshake_timeout = std::time::Duration::from_secs(10);
     let mut head = [0u8; 2];
-    inbound.read_exact(&mut head).await?;
+    tokio::time::timeout(handshake_timeout, inbound.read_exact(&mut head))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "SOCKS5 handshake timeout"))??;
     if head[0] != 0x05 {
         return Ok(());
     }
     let mut methods = vec![0u8; head[1] as usize];
-    inbound.read_exact(&mut methods).await?;
+    tokio::time::timeout(handshake_timeout, inbound.read_exact(&mut methods))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "SOCKS5 methods timeout"))??;
     // Reply: VER=5, METHOD=0 (no auth).
     inbound.write_all(&[0x05, 0x00]).await?;
 
     let mut req = [0u8; 4];
-    inbound.read_exact(&mut req).await?;
+    tokio::time::timeout(handshake_timeout, inbound.read_exact(&mut req))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "SOCKS5 request timeout"))??;
     if req[0] != 0x05 {
         return Ok(());
     }

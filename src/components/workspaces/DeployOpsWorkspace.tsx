@@ -24,6 +24,7 @@ import type {
   LogStreamLine,
   OpsMcpCallEventDto,
   QuickCommandDto,
+  RemoteFilePreviewDto,
   RemoteProcessDto,
   SftpEntry,
   SftpTransferItem,
@@ -136,6 +137,8 @@ export function DeployOpsWorkspace() {
   // Per-host stale-while-revalidate snapshot cache + active-host race guard
   const hostCacheRef = useRef<Map<string, HostViewSnapshot>>(new Map());
   const activeHostIdRef = useRef<string>("");
+  const remoteDirReqSeqRef = useRef<number>(0);
+  const remoteDirCacheRef = useRef<Map<string, SftpEntry[]>>(new Map());
 
   // Telemetry & Processes
   const [metrics, setMetrics] = useState<HostMetricsDto | null>(null);
@@ -169,7 +172,7 @@ export function DeployOpsWorkspace() {
   const [transfers, setTransfers] = useState<SftpTransferItem[]>([]);
   const [chmodTarget, setChmodTarget] = useState<SftpEntry | null>(null);
   const [editTarget, setEditTarget] = useState<SftpEntry | null>(null);
-  const [editContent, setEditContent] = useState("");
+  const [editPreview, setEditPreview] = useState<RemoteFilePreviewDto | null>(null);
   const [editLoading, setEditLoading] = useState(false);
 
   // SSH Port Forwarding Tunnels
@@ -531,21 +534,42 @@ export function DeployOpsWorkspace() {
         setRemoteFiles([]);
         return;
       }
+      const seq = ++remoteDirReqSeqRef.current;
+      const cacheKey = `${hostId}::${targetPath}`;
+      const cachedEntries = remoteDirCacheRef.current.get(cacheKey);
       if (activeHostIdRef.current === hostId) {
-        setLoadingRemote(true);
+        if (cachedEntries) {
+          // Show cached entries instantaneously while refreshing silently in background
+          setRemotePath(targetPath);
+          setRemoteFiles(cachedEntries);
+          setLoadingRemote(false);
+        } else {
+          setLoadingRemote(true);
+        }
       }
       try {
         const entries = await riffwaveApi.opsListRemoteDir(hostId, targetPath);
+        if (seq !== remoteDirReqSeqRef.current) return;
+        const cache = remoteDirCacheRef.current;
+        cache.delete(cacheKey);
+        cache.set(cacheKey, entries);
+        if (cache.size > 80) {
+          const oldest = cache.keys().next().value;
+          if (oldest) cache.delete(oldest);
+        }
         updateHostSnapshot(hostId, (cur) => ({
           ...cur,
           remotePath: targetPath,
+          loadedRemotePath: targetPath,
           remoteFiles: entries,
           remoteUpdatedAt: Date.now(),
         }));
         if (activeHostIdRef.current === hostId) {
+          setRemotePath(targetPath);
           setRemoteFiles(entries);
         }
       } catch (err) {
+        if (seq !== remoteDirReqSeqRef.current) return;
         if (maybeHandleHostKeyError(err, () => loadRemoteDir(hostId, targetPath, showErrorToast))) {
           return;
         }
@@ -553,7 +577,7 @@ export function DeployOpsWorkspace() {
           notify("warn", "加载远程 SFTP 目录失败", err instanceof Error ? err.message : String(err));
         }
       } finally {
-        if (activeHostIdRef.current === hostId) {
+        if (seq === remoteDirReqSeqRef.current && activeHostIdRef.current === hostId) {
           setLoadingRemote(false);
         }
       }
@@ -649,7 +673,11 @@ export function DeployOpsWorkspace() {
         void loadMetrics(hostId, false);
       }
     } else if (subTab === "terminal" && sftpDrawerOpen) {
-      if (!isSnapshotFresh(snap.remoteUpdatedAt, 10_000) || snap.remoteFiles.length === 0) {
+      if (
+        snap.loadedRemotePath !== snap.remotePath ||
+        !isSnapshotFresh(snap.remoteUpdatedAt, 10_000) ||
+        snap.remoteFiles.length === 0
+      ) {
         void loadRemoteDir(hostId, snap.remotePath, false);
       }
     } else if (subTab === "tunnels") {
@@ -855,13 +883,13 @@ export function DeployOpsWorkspace() {
   const handleOpenEditRemote = async (entry: SftpEntry) => {
     if (!selectedHost) return;
     setEditTarget(entry);
-    setEditContent("");
+    setEditPreview(null);
     setEditLoading(true);
     try {
-      const text = await riffwaveApi.opsSftpReadText(selectedHost.id, entry.path);
-      setEditContent(text);
+      const preview = await riffwaveApi.opsSftpPreviewFile(selectedHost.id, entry.path);
+      setEditPreview(preview);
     } catch (err) {
-      notify("warn", "无法在线编辑此文件", err instanceof Error ? err.message : String(err));
+      notify("warn", "无法预览此远程文件", err instanceof Error ? err.message : String(err));
       setEditTarget(null);
     } finally {
       setEditLoading(false);
@@ -871,7 +899,11 @@ export function DeployOpsWorkspace() {
   const handleSaveEditRemote = async (path: string, content: string) => {
     if (!selectedHost) return;
     await riffwaveApi.opsSftpWriteText(selectedHost.id, path, content);
-    setEditContent(content);
+    setEditPreview((prev) =>
+      prev && prev.mode === "text"
+        ? { ...prev, content, fileSize: new TextEncoder().encode(content).length }
+        : prev
+    );
     notify("success", "已保存远程文件", path);
     void loadRemoteDir(selectedHost.id, remotePath, false);
   };
@@ -1046,7 +1078,7 @@ export function DeployOpsWorkspace() {
         </>
       )}
 
-      <section className="flex-1 flex flex-col min-w-0 min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
+      <section className="flex-1 flex flex-col min-w-0 min-h-0 relative overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
         <header
           className="h-[42px] px-3.5 border-b flex items-center justify-between gap-2.5 shrink-0"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
@@ -1221,55 +1253,60 @@ export function DeployOpsWorkspace() {
           />
         )}
 
-        {subTab === "terminal" && selectedHost && (
-          <TerminalSftpWorkspace
-            host={selectedHost}
-            validHostIds={validHostIds}
-            isTauri={isTauri}
-            quickCommands={quickCommands}
-            onSaveQuickCommand={async (item) => {
-              const updated = await riffwaveApi.opsSaveQuickCommand(item);
-              setQuickCommands(updated);
-            }}
-            onDeleteQuickCommand={async (id) => {
-              const updated = await riffwaveApi.opsDeleteQuickCommand(id);
-              setQuickCommands(updated);
-            }}
-            onSendTerminalExcerptToAi={handleSendTerminalExcerptToAi}
-            onMaybeHostKeyError={maybeHandleHostKeyError}
-            sftpDrawerOpen={sftpDrawerOpen}
-            onChangeSftpDrawerOpen={handleChangeSftpDrawerOpen}
-            hasWorkspace={hasWorkspace}
-            workspacePath={workspacePath}
-            localFiles={localFiles}
-            onOpenWorkspace={() => void handleOpenWorkspace()}
-            onRefreshLocal={() => void refreshLocalTree()}
-            remotePath={remotePath}
-            terminalCwd={terminalCwdByHost[selectedHost.id] ?? null}
-            remoteFiles={remoteFiles}
-            loadingRemote={loadingRemote}
-            busyPath={sftpBusyPath}
-            transfers={transfers}
-            onCancelTransfer={(tid) => void riffwaveApi.opsSftpCancelTransfer(tid)}
-            onNavigateRemote={navigateRemotePath}
-            onRefreshRemote={() => void loadRemoteDir(selectedHost.id, remotePath, true)}
-            onToggleBookmark={handleToggleBookmark}
-            onMkdirRemote={handleSftpMkdir}
-            onTouchRemote={handleSftpTouch}
-            onRenameRemote={handleSftpRename}
-            onDeleteRemote={handleSftpDelete}
-            onOpenChmod={setChmodTarget}
-            onOpenEditRemote={(e) => void handleOpenEditRemote(e)}
-            onUploadFile={handleSftpUpload}
-            onDownloadEntry={handleSftpDownload}
-            onTailRemoteFile={(filePath) => {
-              setLogService(filePath);
-              setSelectedLogIds([]);
-              setSubTab("logs");
-              void loadLogs(selectedHost.id, filePath, { showErrorToast: true });
-            }}
-            onGoToDeploy={() => setSubTab("deploy")}
-          />
+        {selectedHost && (
+          <div
+            className={subTab === "terminal" ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"}
+            aria-hidden={subTab !== "terminal" || undefined}
+          >
+            <TerminalSftpWorkspace
+              host={selectedHost}
+              validHostIds={validHostIds}
+              isTauri={isTauri}
+              quickCommands={quickCommands}
+              onSaveQuickCommand={async (item) => {
+                const updated = await riffwaveApi.opsSaveQuickCommand(item);
+                setQuickCommands(updated);
+              }}
+              onDeleteQuickCommand={async (id) => {
+                const updated = await riffwaveApi.opsDeleteQuickCommand(id);
+                setQuickCommands(updated);
+              }}
+              onSendTerminalExcerptToAi={handleSendTerminalExcerptToAi}
+              onMaybeHostKeyError={maybeHandleHostKeyError}
+              sftpDrawerOpen={sftpDrawerOpen}
+              onChangeSftpDrawerOpen={handleChangeSftpDrawerOpen}
+              hasWorkspace={hasWorkspace}
+              workspacePath={workspacePath}
+              localFiles={localFiles}
+              onOpenWorkspace={() => void handleOpenWorkspace()}
+              onRefreshLocal={() => void refreshLocalTree()}
+              remotePath={remotePath}
+              terminalCwd={terminalCwdByHost[selectedHost.id] ?? null}
+              remoteFiles={remoteFiles}
+              loadingRemote={loadingRemote}
+              busyPath={sftpBusyPath}
+              transfers={transfers}
+              onCancelTransfer={(tid) => void riffwaveApi.opsSftpCancelTransfer(tid)}
+              onNavigateRemote={navigateRemotePath}
+              onRefreshRemote={() => void loadRemoteDir(selectedHost.id, remotePath, true)}
+              onToggleBookmark={handleToggleBookmark}
+              onMkdirRemote={handleSftpMkdir}
+              onTouchRemote={handleSftpTouch}
+              onRenameRemote={handleSftpRename}
+              onDeleteRemote={handleSftpDelete}
+              onOpenChmod={setChmodTarget}
+              onOpenEditRemote={(e) => void handleOpenEditRemote(e)}
+              onUploadFile={handleSftpUpload}
+              onDownloadEntry={handleSftpDownload}
+              onTailRemoteFile={(filePath) => {
+                setLogService(filePath);
+                setSelectedLogIds([]);
+                setSubTab("logs");
+                void loadLogs(selectedHost.id, filePath, { showErrorToast: true });
+              }}
+              onGoToDeploy={() => setSubTab("deploy")}
+            />
+          </div>
         )}
 
         {subTab === "tunnels" && selectedHost && (
@@ -1351,10 +1388,16 @@ export function DeployOpsWorkspace() {
       <RemoteFileEditorModal
         open={Boolean(editTarget)}
         remotePath={editTarget?.path ?? ""}
-        initialContent={editContent}
+        preview={editPreview}
         loading={editLoading}
         onClose={() => setEditTarget(null)}
         onSave={handleSaveEditRemote}
+        onDownload={
+          editTarget && hasWorkspace
+            ? () => void handleSftpDownload(editTarget)
+            : undefined
+        }
+        onNotify={notify}
       />
     </div>
   );

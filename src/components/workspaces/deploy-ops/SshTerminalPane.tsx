@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -38,6 +38,12 @@ import {
   saveCommandHistory,
 } from "./commandHistory";
 
+export interface SshTerminalPaneHandle {
+  syncCd: (path: string, force?: boolean) => Promise<boolean>;
+  getActiveCwd: () => string | null;
+  hasLiveShell: () => boolean;
+}
+
 interface SshTerminalPaneProps {
   host: HostProfileDto;
   validHostIds?: string[];
@@ -57,7 +63,7 @@ interface ShellTabState extends SshShellSessionDto {
   cwd: string | null;
 }
 
-export function SshTerminalPane({
+export const SshTerminalPane = forwardRef<SshTerminalPaneHandle, SshTerminalPaneProps>(function SshTerminalPane({
   host,
   validHostIds,
   isTauri,
@@ -68,7 +74,7 @@ export function SshTerminalPane({
   onCwdDetected,
   onSendExcerptToAi,
   onMaybeHostKeyError,
-}: SshTerminalPaneProps) {
+}, ref) {
   const { theme, themePreset, preferences, notify } = useWorkbench();
   const [tabsByHost, setTabsByHost] = useState<Record<string, ShellTabState[]>>({});
   const [activeTabIdByHost, setActiveTabIdByHost] = useState<Record<string, string>>({});
@@ -133,6 +139,31 @@ export function SshTerminalPane({
   const activeTab = tabs.find((t) => t.sessionId === activeTabId) ?? tabs[0] ?? null;
   activeTabRef.current = activeTab;
   const liveTabs = useMemo(() => tabs.filter((t) => !t.exited), [tabs]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      syncCd: async (path: string, force = false) => {
+        const cur = activeTabRef.current;
+        if (!isTauri || !cur || cur.exited) return false;
+        try {
+          return await riffwaveApi.opsShellSyncCd(cur.sessionId, path, force);
+        } catch {
+          return false;
+        }
+      },
+      getActiveCwd: () => activeTabRef.current?.cwd ?? null,
+      hasLiveShell: () => Boolean(activeTabRef.current && !activeTabRef.current.exited),
+    }),
+    [isTauri]
+  );
+
+  // When switching between open shell tabs on the same host, sync SFTP to that tab's CWD immediately.
+  useEffect(() => {
+    if (activeTab?.cwd) {
+      onCwdDetectedRef.current?.(activeTab.cwd);
+    }
+  }, [activeTab?.sessionId, activeTab?.cwd]);
 
   const filteredHistory = useMemo(
     () => filterCommandHistory(cmdHistory, historySearch),
@@ -1334,4 +1365,4 @@ export function SshTerminalPane({
       )}
     </div>
   );
-}
+});

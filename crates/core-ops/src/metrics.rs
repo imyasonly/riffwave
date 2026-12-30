@@ -153,9 +153,9 @@ pub async fn run_container_action_via_session(
     action: ContainerAction,
 ) -> Result<String, OpsError> {
     let name = container.trim();
-    if name.is_empty() {
+    if name.is_empty() || name.starts_with('-') {
         return Err(OpsError::InvalidConfig(
-            "container name cannot be empty".to_string(),
+            "container name cannot be empty or start with '-'".to_string(),
         ));
     }
     let verb = match action {
@@ -163,7 +163,7 @@ pub async fn run_container_action_via_session(
         ContainerAction::Start => "start",
         ContainerAction::Stop => "stop",
     };
-    let cmd = format!("docker {verb} {} 2>&1", shell_escape_single_quoted(name));
+    let cmd = format!("docker {verb} -- {} 2>&1", shell_escape_single_quoted(name));
     let out = session.exec(&cmd, Some(30)).await?;
     if out.exit_code != 0 {
         return Err(OpsError::CommandFailed {

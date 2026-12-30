@@ -1158,3 +1158,357 @@ export function formatTtlShort(ttl: number): string {
   if (ttl < 86400) return `${Math.floor(ttl / 3600)}h`;
   return `${Math.floor(ttl / 86400)}d`;
 }
+
+/* ==================== Enterprise DDL, FK, Database, Session & Schema Diff Builders ==================== */
+
+export interface EditableColumnMeta {
+  name: string;
+  dataType: string;
+  nullable: boolean;
+  defaultValue?: string | null;
+  isPrimaryKey?: boolean;
+  isUnique?: boolean;
+  comment?: string | null;
+}
+
+export interface EditableForeignKeyMeta {
+  name: string;
+  columns: string[];
+  referencedTable: string;
+  referencedColumns: string[];
+  onDelete?: string | null;
+  onUpdate?: string | null;
+}
+
+export function buildModifyColumnSql(
+  engine: DbEngine,
+  schema: string | null | undefined,
+  table: string,
+  prevCol: EditableColumnMeta,
+  nextCol: EditableColumnMeta
+): string[] {
+  const fq = formatQualifiedTable(engine, schema, table);
+  const oldQ = quoteSqlIdent(engine, prevCol.name);
+  const newName = nextCol.name.trim() || prevCol.name;
+  const newQ = quoteSqlIdent(engine, newName);
+  const newType = nextCol.dataType.trim() || prevCol.dataType || "TEXT";
+  const stmts: string[] = [];
+
+  if (engine === "mysql" || engine === "mariadb") {
+    const parts = [
+      `ALTER TABLE ${fq}`,
+      newName !== prevCol.name ? `CHANGE COLUMN ${oldQ} ${newQ}` : `MODIFY COLUMN ${newQ}`,
+      newType,
+      nextCol.nullable ? "NULL" : "NOT NULL",
+    ];
+    if (nextCol.defaultValue && nextCol.defaultValue.trim()) {
+      parts.push(`DEFAULT ${nextCol.defaultValue.trim()}`);
+    }
+    if (nextCol.comment && nextCol.comment.trim()) {
+      parts.push(`COMMENT '${nextCol.comment.trim().replace(/'/g, "''")}'`);
+    }
+    stmts.push(`${parts.join(" ")};`);
+    return stmts;
+  }
+
+  if (engine === "sqlite") {
+    if (newName !== prevCol.name) {
+      stmts.push(`ALTER TABLE ${fq} RENAME COLUMN ${oldQ} TO ${newQ};`);
+    }
+    return stmts;
+  }
+
+  if (engine === "mssql") {
+    if (newName !== prevCol.name) {
+      stmts.push(
+        `EXEC sp_rename '${(schema ? `${schema}.` : "") + table}.${prevCol.name}', '${newName.replace(/'/g, "''")}', 'COLUMN';`
+      );
+    }
+    if (newType !== prevCol.dataType || nextCol.nullable !== prevCol.nullable) {
+      stmts.push(
+        `ALTER TABLE ${fq} ALTER COLUMN ${newQ} ${newType} ${nextCol.nullable ? "NULL" : "NOT NULL"};`
+      );
+    }
+    return stmts;
+  }
+
+  if (engine === "clickhouse") {
+    if (newName !== prevCol.name) {
+      stmts.push(`ALTER TABLE ${fq} RENAME COLUMN ${oldQ} TO ${newQ};`);
+    }
+    if (newType !== prevCol.dataType) {
+      stmts.push(`ALTER TABLE ${fq} MODIFY COLUMN ${newQ} ${newType};`);
+    }
+    if ((nextCol.comment ?? "") !== (prevCol.comment ?? "")) {
+      stmts.push(
+        `ALTER TABLE ${fq} COMMENT COLUMN ${newQ} '${(nextCol.comment ?? "").replace(/'/g, "''")}';`
+      );
+    }
+    return stmts;
+  }
+
+  // PostgreSQL (default)
+  if (newName !== prevCol.name) {
+    stmts.push(`ALTER TABLE ${fq} RENAME COLUMN ${oldQ} TO ${newQ};`);
+  }
+  if (newType !== prevCol.dataType) {
+    stmts.push(`ALTER TABLE ${fq} ALTER COLUMN ${newQ} TYPE ${newType};`);
+  }
+  if (nextCol.nullable !== prevCol.nullable) {
+    stmts.push(
+      `ALTER TABLE ${fq} ALTER COLUMN ${newQ} ${nextCol.nullable ? "DROP NOT NULL" : "SET NOT NULL"};`
+    );
+  }
+  const prevDef = (prevCol.defaultValue ?? "").trim();
+  const nextDef = (nextCol.defaultValue ?? "").trim();
+  if (prevDef !== nextDef) {
+    stmts.push(
+      nextDef
+        ? `ALTER TABLE ${fq} ALTER COLUMN ${newQ} SET DEFAULT ${nextDef};`
+        : `ALTER TABLE ${fq} ALTER COLUMN ${newQ} DROP DEFAULT;`
+    );
+  }
+  const prevCmt = (prevCol.comment ?? "").trim();
+  const nextCmt = (nextCol.comment ?? "").trim();
+  if (prevCmt !== nextCmt) {
+    stmts.push(
+      `COMMENT ON COLUMN ${fq}.${newQ} IS ${nextCmt ? `'${nextCmt.replace(/'/g, "''")}'` : "NULL"};`
+    );
+  }
+  return stmts;
+}
+
+export function buildTableCommentSql(
+  engine: DbEngine,
+  schema: string | null | undefined,
+  table: string,
+  comment: string
+): string {
+  const fq = formatQualifiedTable(engine, schema, table);
+  const esc = comment.replace(/'/g, "''");
+  if (engine === "mysql" || engine === "mariadb") {
+    return `ALTER TABLE ${fq} COMMENT = '${esc}';`;
+  }
+  if (engine === "clickhouse") {
+    return `ALTER TABLE ${fq} MODIFY COMMENT '${esc}';`;
+  }
+  return `COMMENT ON TABLE ${fq} IS ${comment.trim() ? `'${esc}'` : "NULL"};`;
+}
+
+export function buildAddForeignKeySql(
+  engine: DbEngine,
+  schema: string | null | undefined,
+  table: string,
+  fk: EditableForeignKeyMeta
+): string {
+  const fq = formatQualifiedTable(engine, schema, table);
+  const fqRef = formatQualifiedTable(engine, schema, fk.referencedTable);
+  const cols = fk.columns.map((c) => quoteSqlIdent(engine, c)).join(", ");
+  const refCols = fk.referencedColumns.map((c) => quoteSqlIdent(engine, c)).join(", ");
+  const cName = fk.name.trim() || `fk_${table}_${fk.columns.join("_")}`;
+  const parts = [
+    `ALTER TABLE ${fq} ADD CONSTRAINT ${quoteSqlIdent(engine, cName)}`,
+    `FOREIGN KEY (${cols}) REFERENCES ${fqRef} (${refCols})`,
+  ];
+  if (fk.onDelete && fk.onDelete !== "NO ACTION" && fk.onDelete !== "NONE") {
+    parts.push(`ON DELETE ${fk.onDelete}`);
+  }
+  if (fk.onUpdate && fk.onUpdate !== "NO ACTION" && fk.onUpdate !== "NONE") {
+    parts.push(`ON UPDATE ${fk.onUpdate}`);
+  }
+  return `${parts.join(" ")};`;
+}
+
+export function buildDropForeignKeySql(
+  engine: DbEngine,
+  schema: string | null | undefined,
+  table: string,
+  fkName: string
+): string {
+  const fq = formatQualifiedTable(engine, schema, table);
+  const qi = quoteSqlIdent(engine, fkName);
+  if (engine === "mysql" || engine === "mariadb") {
+    return `ALTER TABLE ${fq} DROP FOREIGN KEY ${qi};`;
+  }
+  return `ALTER TABLE ${fq} DROP CONSTRAINT ${qi};`;
+}
+
+export function buildCreateDatabaseSql(
+  engine: DbEngine,
+  name: string,
+  opts?: { charset?: string; collation?: string; encoding?: string }
+): string {
+  const clean = name.trim();
+  if (!clean) return "";
+  const qi = quoteSqlIdent(engine, clean);
+  if (engine === "mysql" || engine === "mariadb") {
+    const parts = [`CREATE DATABASE ${qi}`];
+    if (opts?.charset?.trim()) parts.push(`CHARACTER SET ${opts.charset.trim()}`);
+    if (opts?.collation?.trim()) parts.push(`COLLATE ${opts.collation.trim()}`);
+    return `${parts.join(" ")};`;
+  }
+  if (engine === "postgres") {
+    const parts = [`CREATE DATABASE ${qi}`];
+    if (opts?.encoding?.trim()) parts.push(`WITH ENCODING '${opts.encoding.trim().replace(/'/g, "''")}'`);
+    return `${parts.join(" ")};`;
+  }
+  return `CREATE DATABASE ${qi};`;
+}
+
+export function buildDropDatabaseSql(engine: DbEngine, name: string): string {
+  return `DROP DATABASE ${quoteSqlIdent(engine, name.trim())};`;
+}
+
+export function buildDuplicateTableSql(
+  engine: DbEngine,
+  schema: string | null | undefined,
+  sourceTable: string,
+  targetTable: string,
+  includeData: boolean
+): string[] {
+  const fqSrc = formatQualifiedTable(engine, schema, sourceTable);
+  const fqDst = formatQualifiedTable(engine, schema, targetTable.trim());
+  if (engine === "mysql" || engine === "mariadb") {
+    const list = [`CREATE TABLE ${fqDst} LIKE ${fqSrc};`];
+    if (includeData) list.push(`INSERT INTO ${fqDst} SELECT * FROM ${fqSrc};`);
+    return list;
+  }
+  if (engine === "mssql") {
+    return [
+      includeData
+        ? `SELECT * INTO ${fqDst} FROM ${fqSrc};`
+        : `SELECT * INTO ${fqDst} FROM ${fqSrc} WHERE 1 = 0;`,
+    ];
+  }
+  if (engine === "clickhouse") {
+    const list = [`CREATE TABLE ${fqDst} AS ${fqSrc};`];
+    if (includeData) list.push(`INSERT INTO ${fqDst} SELECT * FROM ${fqSrc};`);
+    return list;
+  }
+  // PostgreSQL & SQLite
+  return [
+    includeData
+      ? `CREATE TABLE ${fqDst} AS SELECT * FROM ${fqSrc};`
+      : `CREATE TABLE ${fqDst} AS SELECT * FROM ${fqSrc} WHERE 1 = 0;`,
+  ];
+}
+
+export function buildKillSessionSql(engine: DbEngine, sessionId: string): string | null {
+  const clean = sessionId.trim();
+  if (!clean) return null;
+  if (engine === "mysql" || engine === "mariadb") {
+    return /^\d+$/.test(clean) ? `KILL ${clean};` : null;
+  }
+  if (engine === "postgres") {
+    return /^\d+$/.test(clean) ? `SELECT pg_terminate_backend(${clean});` : null;
+  }
+  if (engine === "mssql") {
+    return /^\d+$/.test(clean) ? `KILL ${clean};` : null;
+  }
+  if (engine === "clickhouse") {
+    return `KILL QUERY WHERE query_id = '${clean.replace(/'/g, "''")}';`;
+  }
+  return null;
+}
+
+export interface StructureDiffResult {
+  addedColumns: EditableColumnMeta[];
+  removedColumns: EditableColumnMeta[];
+  modifiedColumns: Array<{ prev: EditableColumnMeta; next: EditableColumnMeta }>;
+  addedIndexes: Array<{ name: string; columns: string[]; isUnique: boolean; isPrimary: boolean; indexType?: string | null }>;
+  removedIndexes: Array<{ name: string; columns: string[]; isUnique: boolean; isPrimary: boolean; indexType?: string | null }>;
+  addedFks: EditableForeignKeyMeta[];
+  removedFks: EditableForeignKeyMeta[];
+}
+
+export function diffTableStructures(
+  source: {
+    columns: EditableColumnMeta[];
+    indexes: Array<{ name: string; columns: string[]; isUnique: boolean; isPrimary: boolean; indexType?: string | null }>;
+    foreignKeys: EditableForeignKeyMeta[];
+  },
+  target: {
+    columns: EditableColumnMeta[];
+    indexes: Array<{ name: string; columns: string[]; isUnique: boolean; isPrimary: boolean; indexType?: string | null }>;
+    foreignKeys: EditableForeignKeyMeta[];
+  }
+): StructureDiffResult {
+  const srcCols = new Map(source.columns.map((c) => [c.name.toLowerCase(), c]));
+  const dstCols = new Map(target.columns.map((c) => [c.name.toLowerCase(), c]));
+  const addedColumns: EditableColumnMeta[] = [];
+  const removedColumns: EditableColumnMeta[] = [];
+  const modifiedColumns: Array<{ prev: EditableColumnMeta; next: EditableColumnMeta }> = [];
+
+  for (const [k, sc] of srcCols) {
+    const dc = dstCols.get(k);
+    if (!dc) {
+      addedColumns.push(sc);
+    } else if (
+      dc.dataType.toLowerCase() !== sc.dataType.toLowerCase() ||
+      dc.nullable !== sc.nullable ||
+      (dc.defaultValue ?? "").trim() !== (sc.defaultValue ?? "").trim() ||
+      (dc.comment ?? "").trim() !== (sc.comment ?? "").trim()
+    ) {
+      modifiedColumns.push({ prev: dc, next: sc });
+    }
+  }
+  for (const [k, dc] of dstCols) {
+    if (!srcCols.has(k)) removedColumns.push(dc);
+  }
+
+  const srcIdx = new Map(source.indexes.filter((i) => !i.isPrimary).map((i) => [i.name.toLowerCase(), i]));
+  const dstIdx = new Map(target.indexes.filter((i) => !i.isPrimary).map((i) => [i.name.toLowerCase(), i]));
+  const addedIndexes = [...srcIdx.entries()].filter(([k]) => !dstIdx.has(k)).map(([, v]) => v);
+  const removedIndexes = [...dstIdx.entries()].filter(([k]) => !srcIdx.has(k)).map(([, v]) => v);
+
+  const srcFk = new Map(source.foreignKeys.map((f) => [f.name.toLowerCase(), f]));
+  const dstFk = new Map(target.foreignKeys.map((f) => [f.name.toLowerCase(), f]));
+  const addedFks = [...srcFk.entries()].filter(([k]) => !dstFk.has(k)).map(([, v]) => v);
+  const removedFks = [...dstFk.entries()].filter(([k]) => !srcFk.has(k)).map(([, v]) => v);
+
+  return { addedColumns, removedColumns, modifiedColumns, addedIndexes, removedIndexes, addedFks, removedFks };
+}
+
+export function buildSchemaDiffSql(
+  engine: DbEngine,
+  targetSchema: string | null | undefined,
+  targetTable: string,
+  diff: StructureDiffResult
+): string[] {
+  const stmts: string[] = [];
+  for (const fk of diff.removedFks) {
+    stmts.push(buildDropForeignKeySql(engine, targetSchema, targetTable, fk.name));
+  }
+  for (const idx of diff.removedIndexes) {
+    stmts.push(buildDropIndexSql(engine, targetSchema, targetTable, idx.name));
+  }
+  for (const col of diff.addedColumns) {
+    stmts.push(
+      buildAddColumnSql(engine, targetSchema, targetTable, {
+        name: col.name,
+        dataType: col.dataType,
+        nullable: col.nullable,
+        defaultValue: col.defaultValue ?? "",
+      })
+    );
+  }
+  for (const pair of diff.modifiedColumns) {
+    stmts.push(...buildModifyColumnSql(engine, targetSchema, targetTable, pair.prev, pair.next));
+  }
+  for (const col of diff.removedColumns) {
+    stmts.push(buildDropColumnSql(engine, targetSchema, targetTable, col.name));
+  }
+  for (const idx of diff.addedIndexes) {
+    stmts.push(
+      buildCreateIndexSql(engine, targetSchema, targetTable, {
+        name: idx.name,
+        columns: idx.columns,
+        unique: idx.isUnique,
+      })
+    );
+  }
+  for (const fk of diff.addedFks) {
+    stmts.push(buildAddForeignKeySql(engine, targetSchema, targetTable, fk));
+  }
+  return stmts;
+}

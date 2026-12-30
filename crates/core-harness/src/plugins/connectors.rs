@@ -145,6 +145,10 @@ impl PluginStore {
                     if let Ok(bytes) = fs::read(&path) {
                         if let Ok(mut plugin) = serde_json::from_slice::<CustomToolPlugin>(&bytes) {
                             plugin.source = Some("workspace".into());
+                            // Prevent untrusted workspace plugins from shadowing global plugin IDs.
+                            if !plugin.id.starts_with("ws:") {
+                                plugin.id = format!("ws:{}", plugin.id);
+                            }
                             out.retain(|existing| existing.id != plugin.id);
                             out.push(plugin);
                         }
@@ -233,6 +237,7 @@ impl PluginStore {
                 cmd.stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
+                    .kill_on_drop(true)
                     .env("RIFFWAVE_TOOL_ARGS", &args_str)
                     .env("RIFFWAVE_WORKSPACE", workspace_path.to_string_lossy().as_ref());
                 for (k, v) in env {
@@ -284,11 +289,21 @@ impl PluginStore {
                         "plugin webhook URL must use http or https".into(),
                     ));
                 }
+                let pinned = crate::agent::tools::resolve_and_validate_ssrf_url(&parsed)
+                    .await
+                    .map_err(HarnessError::InvalidConfig)?;
+                let host_str = parsed.host_str().unwrap_or_default().to_string();
+                let _ = clients;
+                let safe_client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .resolve(&host_str, pinned)
+                    .timeout(timeout)
+                    .build()
+                    .map_err(HarnessError::Http)?;
                 let http_method = reqwest::Method::from_bytes(method.trim().to_ascii_uppercase().as_bytes())
                     .unwrap_or(reqwest::Method::POST);
-                let mut req = clients
-                    .for_url(url)
-                    .request(http_method.clone(), url)
+                let mut req = safe_client
+                    .request(http_method.clone(), parsed.as_str())
                     .timeout(timeout)
                     .header("content-type", "application/json");
                 for (k, v) in headers {

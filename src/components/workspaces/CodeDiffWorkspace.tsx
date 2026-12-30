@@ -1,7 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Skeleton } from "@/components/ui";
 import {
   ArrowLeft,
+  ArrowRight,
   Columns2,
   FileCode2,
   FileText,
@@ -13,6 +15,11 @@ import {
   Search,
   X,
 } from "lucide-react";
+import {
+  setActiveEditorStatus,
+  useTopHeaderActionsSlot,
+  useTopHeaderNavSlot,
+} from "@/lib/editor-status-store";
 import { useKeymap } from "@/context/KeymapContext";
 import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
 import {
@@ -340,7 +347,6 @@ export function CodeDiffWorkspace() {
     checkpoints,
     preferences,
     agentEditingPaths,
-    setActiveEditorStatus,
     notify,
   } = useWorkbench();
 
@@ -353,6 +359,18 @@ export function CodeDiffWorkspace() {
   const dirtyPathsRef = useRef<Set<string>>(new Set());
 
   const isWorkspaceVisible = (activeTab === "code" || activeTab === "git") && !launchpadOpen;
+  const topHeaderNavSlot = useTopHeaderNavSlot();
+  const topHeaderActionsSlot = useTopHeaderActionsSlot();
+  const [paneActionSlotEl, setPaneActionSlotEl] = useState<Record<EditorPaneId, HTMLDivElement | null>>({
+    left: null,
+    right: null,
+  });
+  const leftActionSlotRef = useCallback((el: HTMLDivElement | null) => {
+    setPaneActionSlotEl((prev) => (prev.left === el ? prev : { ...prev, left: el }));
+  }, []);
+  const rightActionSlotRef = useCallback((el: HTMLDivElement | null) => {
+    setPaneActionSlotEl((prev) => (prev.right === el ? prev : { ...prev, right: el }));
+  }, []);
 
   const { subscribeAction, formatShortcut } = useKeymap();
 
@@ -1729,6 +1747,24 @@ export function CodeDiffWorkspace() {
     [workspacePath, loadTree, notify]
   );
 
+  const handleCopyEntry = useCallback(
+    async (srcPath: string, destPath: string) => {
+      try {
+        const res = await riffwaveApi.copyPath(workspacePath, srcPath, destPath);
+        await loadTree();
+        void refreshGitStatus();
+        const destParent = res.path.includes("/") ? res.path.slice(0, res.path.lastIndexOf("/")) : "";
+        if (destParent) {
+          setExpandedDirs((prev) => ({ ...prev, [destParent]: true }));
+        }
+        notify("success", res.isDir ? "已复制文件夹" : "已复制文件", res.path);
+      } catch (err) {
+        notify("error", "复制失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspacePath, loadTree, refreshGitStatus, notify]
+  );
+
   const handleRenamePath = useCallback(
     async (oldPath: string, newPath: string) => {
       try {
@@ -2122,73 +2158,7 @@ export function CodeDiffWorkspace() {
     const activeBuf = activeTab?.kind === "file" ? buffers[activeTab.path] : undefined;
     const activeWin = activeTab?.kind === "file" ? windowDataMap[activeTab.path] : null;
 
-    const showLeftSlot = paneId === "left";
-    const showRightSlot = (!splitEnabled && paneId === "left") || (splitEnabled && paneId === "right");
-    const showTabStrip = pane.tabs.length > 0 || showLeftSlot || showRightSlot;
-
-    const tabLeftSlot = showLeftSlot ? (
-      <button
-        type="button"
-        onClick={() => setSidebarOpen((v) => !v)}
-        className="rw-btn rw-btn-ghost p-1 shrink-0"
-        title={`切换左侧栏 (${formatShortcut("workbench.toggleSidebar")})`}
-        aria-label="切换左侧栏"
-      >
-        <PanelLeft className="w-3.5 h-3.5" />
-      </button>
-    ) : undefined;
-
-    const tabRightSlot = showRightSlot ? (
-      <div className="flex items-center gap-0.5 shrink-0">
-        <button
-          type="button"
-          onClick={() => setQuickOpenOpen(true)}
-          className="rw-btn rw-btn-ghost p-1 text-caption"
-          title={`快速打开文件 / 符号 (${formatShortcut("code.quickOpen")})`}
-        >
-          <Search className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            openDiffTab(
-              activeFilePath
-                ? dirtyPaths.has(activeFilePath)
-                  ? { kind: "disk", path: activeFilePath }
-                  : { kind: "git_head", path: activeFilePath }
-                : { kind: "paste", text: "" },
-              activeFilePath
-                ? {
-                    kind: dirtyPaths.has(activeFilePath) ? "buffer" : "disk",
-                    path: activeFilePath,
-                  }
-                : { kind: "paste", text: "" }
-            )
-          }
-          className="rw-btn rw-btn-ghost p-1 text-caption"
-          title={`新建差异比对标签 (${formatShortcut("code.compareDiff")})`}
-        >
-          <GitCompareArrows className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={handleToggleSplit}
-          className="rw-btn rw-btn-ghost p-1 text-caption"
-          style={
-            splitEnabled
-              ? {
-                  backgroundColor: "var(--bg-selected)",
-                  color: "var(--accent-primary)",
-                }
-              : undefined
-          }
-          title={`切换左右分栏 (${formatShortcut("code.splitEditor")})`}
-          aria-pressed={splitEnabled}
-        >
-          <Columns2 className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    ) : undefined;
+    const showTabStrip = pane.tabs.length > 0 || closedTabs.length > 0;
 
     return (
       <div
@@ -2205,8 +2175,8 @@ export function CodeDiffWorkspace() {
             dirtyPaths={dirtyPaths}
             justSavedPaths={justSavedPaths}
             agentEditingPaths={agentEditingPaths}
-            leftSlot={tabLeftSlot}
-            rightSlot={tabRightSlot}
+            actionSlotRef={paneId === "left" ? leftActionSlotRef : rightActionSlotRef}
+            compactCloseOthers={true}
             activeLanguage={
               activeTab?.kind === "file"
                 ? activeBuf?.loaded
@@ -2526,6 +2496,30 @@ export function CodeDiffWorkspace() {
           >
             <LazyMonacoCodeEditor
               paneId={paneId}
+              toolbarSlotEl={paneActionSlotEl[paneId]}
+              extraMenuActions={{
+                onQuickOpen: () => setQuickOpenOpen(true),
+                onNewDiffTab: () =>
+                  openDiffTab(
+                    activeFilePath
+                      ? dirtyPaths.has(activeFilePath)
+                        ? { kind: "disk", path: activeFilePath }
+                        : { kind: "git_head", path: activeFilePath }
+                      : { kind: "paste", text: "" },
+                    activeFilePath
+                      ? {
+                          kind: dirtyPaths.has(activeFilePath) ? "buffer" : "disk",
+                          path: activeFilePath,
+                        }
+                      : { kind: "paste", text: "" }
+                  ),
+                canReopenClosed: closedTabs.length > 0,
+                onReopenClosedTab: handleReopenClosedTab,
+                canCloseOthers: pane.tabs.length > 1 && Boolean(pane.activeTabId),
+                onCloseOtherTabs: () => {
+                  if (pane.activeTabId) handleCloseOtherTabs(paneId, pane.activeTabId);
+                },
+              }}
               reviewActions={change && changeEntry && !change.isConflicted ? {
                 working: !!change.unstagedStatus || change.isUntracked,
                 staged: !!change.stagedStatus,
@@ -2628,6 +2622,7 @@ export function CodeDiffWorkspace() {
                   eol: info.eol,
                   onOpenFile: (p, ln) => openFile(p, { line: ln, paneId }),
                   onJumpLine: (ln) => editorRefs.current[paneId]?.jumpToLine(ln),
+                  getSiblingFiles,
                 });
               }}
               onBlurEditor={() => {
@@ -2724,6 +2719,108 @@ export function CodeDiffWorkspace() {
     [gitRepoPath, workspacePath, loadFullBuffer, loadTree, refreshGitStatus]
   );
 
+  // Resolve a workspace-relative path to its containing Git repository root & repo-relative path
+  const resolveGitTargetForWorkspacePath = useCallback(
+    (relPath: string): { repoRoot: string; repoRelPath: string } | null => {
+      const normWs = normalizeRepoKey(workspacePath);
+      const normRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      const absNorm = normWs ? `${normWs}/${normRel}` : normRel;
+
+      const candidates = [
+        ...gitRepositories.map((r) => r.repoRoot),
+        ...(gitRepoPath ? [gitRepoPath] : []),
+      ];
+      let bestRoot = "";
+      let bestNorm = "";
+      for (const root of candidates) {
+        const rNorm = normalizeRepoKey(root);
+        if (!rNorm) continue;
+        if (absNorm === rNorm || absNorm.startsWith(`${rNorm}/`)) {
+          if (rNorm.length > bestNorm.length) {
+            bestRoot = root;
+            bestNorm = rNorm;
+          }
+        }
+      }
+      if (!bestRoot) return null;
+      const repoRelPath =
+        absNorm === bestNorm ? "" : absNorm.slice(bestNorm.length + 1);
+      return { repoRoot: bestRoot, repoRelPath };
+    },
+    [workspacePath, gitRepositories, gitRepoPath]
+  );
+
+  const handleExplorerGitHistory = useCallback(
+    (relPath: string, tab: "history" | "blame") => {
+      const target = resolveGitTargetForWorkspacePath(relPath);
+      if (!target) {
+        notify("info", "当前路径不在 Git 仓库内", relPath);
+        return;
+      }
+      setHistoryModal({
+        open: true,
+        filePath: target.repoRelPath || relPath,
+        tab,
+        repoRoot: target.repoRoot,
+      });
+    },
+    [resolveGitTargetForWorkspacePath, notify]
+  );
+
+  const handleExplorerGitStage = useCallback(
+    async (relPath: string) => {
+      const target = resolveGitTargetForWorkspacePath(relPath);
+      if (!target || !target.repoRelPath) {
+        notify("info", "当前文件不在 Git 仓库内", relPath);
+        return;
+      }
+      try {
+        await riffwaveApi.gitStageFile(target.repoRoot, target.repoRelPath);
+        await handleAfterGitMutation([target.repoRelPath], false, target.repoRoot);
+        notify("success", "已暂存文件", target.repoRelPath);
+      } catch (err) {
+        notify("error", "暂存失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+  );
+
+  const handleExplorerGitUnstage = useCallback(
+    async (relPath: string) => {
+      const target = resolveGitTargetForWorkspacePath(relPath);
+      if (!target || !target.repoRelPath) {
+        notify("info", "当前文件不在 Git 仓库内", relPath);
+        return;
+      }
+      try {
+        await riffwaveApi.gitUnstageFile(target.repoRoot, target.repoRelPath);
+        await handleAfterGitMutation([target.repoRelPath], false, target.repoRoot);
+        notify("info", "已取消暂存", target.repoRelPath);
+      } catch (err) {
+        notify("error", "取消暂存失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+  );
+
+  const handleExplorerGitDiscard = useCallback(
+    async (relPath: string) => {
+      const target = resolveGitTargetForWorkspacePath(relPath);
+      if (!target || !target.repoRelPath) {
+        notify("info", "当前文件不在 Git 仓库内", relPath);
+        return;
+      }
+      try {
+        await riffwaveApi.gitDiscardFile(target.repoRoot, target.repoRelPath);
+        await handleAfterGitMutation([target.repoRelPath], true, target.repoRoot);
+        notify("info", "已撤销未暂存修改", target.repoRelPath);
+      } catch (err) {
+        notify("error", "撤销修改失败", err instanceof Error ? err.message : String(err));
+      }
+    },
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+  );
+
   const activeGitDiffMeta =
     focusedTab?.kind === "git_diff" ? focusedTab.gitDiff ?? null : null;
   const activeCommitFileKey =
@@ -2733,21 +2830,57 @@ export function CodeDiffWorkspace() {
   const gitChangedCount = totalGitChangesCount;
   const gitConflictCount = totalGitConflictCount;
 
-  // Flatten file tree once for bottom-left breadcrumb folder sibling picker
-  const allFilePaths = useMemo(() => {
+  // On-demand directory sibling lookup for bottom breadcrumb popover (avoids cloning 40k file paths)
+  const getSiblingFiles = useCallback((dirPrefix: string, query: string): string[] => {
+    const q = query.trim().toLowerCase();
+    const normPrefix = dirPrefix.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     const out: string[] = [];
+    const LIMIT = 60;
+
+    if (!q) {
+      let targetNodes = treeRef.current;
+      if (normPrefix) {
+        const parts = normPrefix.split("/");
+        for (const part of parts) {
+          const hit = targetNodes.find((n) => n.isDir && n.name === part);
+          if (!hit || !hit.children) return [];
+          targetNodes = hit.children;
+        }
+      }
+      for (const n of targetNodes) {
+        if (!n.isDir) {
+          out.push(n.path);
+          if (out.length >= LIMIT) break;
+        }
+      }
+      return out;
+    }
+
+    const prefixWithSlash = normPrefix ? `${normPrefix}/` : "";
     const walk = (nodes: FileTreeNode[]) => {
       for (const n of nodes) {
+        if (out.length >= LIMIT) return;
+        const norm = n.path.replace(/\\/g, "/");
         if (n.isDir) {
-          if (n.children) walk(n.children);
-        } else {
+          if (
+            !prefixWithSlash ||
+            norm.startsWith(prefixWithSlash) ||
+            prefixWithSlash.startsWith(`${norm}/`)
+          ) {
+            if (n.children) walk(n.children);
+          }
+          continue;
+        }
+        if (prefixWithSlash && !norm.startsWith(prefixWithSlash)) continue;
+        const rest = prefixWithSlash ? norm.slice(prefixWithSlash.length) : norm;
+        if (rest.toLowerCase().includes(q)) {
           out.push(n.path);
         }
       }
     };
-    walk(tree);
+    walk(treeRef.current);
     return out;
-  }, [tree]);
+  }, []);
 
   // Publish active editor status to bottom StatusBar (breadcrumb + class/method outline + line/EOL/lang)
   useEffect(() => {
@@ -2775,24 +2908,23 @@ export function CodeDiffWorkspace() {
       col,
       totalLines,
       eol,
-      siblingFiles: allFilePaths,
+      getSiblingFiles,
       onOpenFile: (fp, ln) => openFile(fp, { line: ln }),
       onJumpLine: (ln) => openFile(targetPath, { line: ln, paneId: focusedPane }),
     });
   }, [
-    allFilePaths,
     buffers,
     focusedPane,
     focusedTab,
+    getSiblingFiles,
     isWorkspaceVisible,
     maximizedGitView,
     openFile,
-    setActiveEditorStatus,
     viewports,
     windowDataMap,
   ]);
 
-  useEffect(() => () => setActiveEditorStatus(null), [setActiveEditorStatus]);
+  useEffect(() => () => setActiveEditorStatus(null), []);
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
@@ -2990,6 +3122,7 @@ export function CodeDiffWorkspace() {
               workspacePath={workspacePath}
               isTauri={isTauri}
               tree={tree}
+              totalFileCount={totalTreeFiles}
               treeLoading={treeLoading}
               onRefreshTree={() => void loadTree()}
               expandedDirs={expandedDirs}
@@ -3067,7 +3200,20 @@ export function CodeDiffWorkspace() {
               onCreateFile={handleCreateFile}
               onCreateDir={handleCreateDir}
               onRenamePath={handleRenamePath}
+              onCopyEntry={handleCopyEntry}
               onDeletePath={handleDeletePath}
+              onOpenInTerminal={(absDirPath, label) => {
+                window.dispatchEvent(
+                  new CustomEvent("riffwave:open-terminal", {
+                    detail: { cwd: absDirPath, title: label },
+                  })
+                );
+              }}
+              onGitFileHistory={handleExplorerGitHistory}
+              onGitCompareHead={(relPath) => handleCompareWithGitHead(relPath, focusedPane)}
+              onGitStageFile={handleExplorerGitStage}
+              onGitUnstageFile={handleExplorerGitUnstage}
+              onGitDiscardFile={handleExplorerGitDiscard}
               onSetDiffLeft={(path) => {
                 setDiffLeftCandidate({ kind: "file", path });
                 notify("info", "已设为比对左侧基准", getFileName(path));
@@ -3289,6 +3435,114 @@ export function CodeDiffWorkspace() {
           </>
         )}
       </section>
+
+      {/* Portal: Back / Forward Navigation in TopHeader */}
+      {isWorkspaceVisible &&
+        topHeaderNavSlot &&
+        !maximizedGitView &&
+        createPortal(
+          <>
+            <button
+              type="button"
+              disabled={navBackRef.current.length === 0 && navVersion >= 0}
+              onClick={() => {
+                const target = navBackRef.current.pop();
+                if (!target) return;
+                const curTab = getActiveTab(focusedPane);
+                const curKey = curTab ? `${focusedPane}:${curTab.id}` : "";
+                const curVp = (curKey && viewports[curKey]) || DEFAULT_VIEWPORT;
+                if (curTab?.path) {
+                  const curLine = curVp.highlightLine ?? curVp.jumpTarget?.line ?? curVp.startLine ?? 1;
+                  navForwardRef.current.push({
+                    path: curTab.path,
+                    line: curLine,
+                    col: curVp.jumpTarget?.col ?? 1,
+                  });
+                }
+                setNavVersion((v) => v + 1);
+                openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
+              }}
+              className="rw-btn rw-btn-ghost p-1"
+              title="后退到上一个位置 (Alt+← 或鼠标侧键)"
+              aria-label="后退"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={navForwardRef.current.length === 0 && navVersion >= 0}
+              onClick={() => {
+                const target = navForwardRef.current.pop();
+                if (!target) return;
+                const curTab = getActiveTab(focusedPane);
+                const curKey = curTab ? `${focusedPane}:${curTab.id}` : "";
+                const curVp = (curKey && viewports[curKey]) || DEFAULT_VIEWPORT;
+                if (curTab?.path) {
+                  const curLine = curVp.highlightLine ?? curVp.jumpTarget?.line ?? curVp.startLine ?? 1;
+                  navBackRef.current.push({
+                    path: curTab.path,
+                    line: curLine,
+                    col: curVp.jumpTarget?.col ?? 1,
+                  });
+                }
+                setNavVersion((v) => v + 1);
+                openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
+              }}
+              className="rw-btn rw-btn-ghost p-1"
+              title="前进到下一个位置 (Alt+→ 或鼠标侧键)"
+              aria-label="前进"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </>,
+          topHeaderNavSlot
+        )}
+
+      {/* Portal: Clean Layout Toggles (Sidebar + Split) in TopHeader */}
+      {isWorkspaceVisible &&
+        topHeaderActionsSlot &&
+        !maximizedGitView &&
+        createPortal(
+          <>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              className="rw-btn rw-btn-ghost p-1"
+              style={
+                sidebarOpen
+                  ? {
+                      backgroundColor: "var(--bg-selected)",
+                      color: "var(--text-primary)",
+                    }
+                  : undefined
+              }
+              title={`切换左侧栏 (${formatShortcut("workbench.toggleSidebar")})`}
+              aria-label="切换左侧栏"
+              aria-pressed={sidebarOpen}
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleSplit}
+              className="rw-btn rw-btn-ghost p-1"
+              style={
+                splitEnabled
+                  ? {
+                      backgroundColor: "var(--bg-selected)",
+                      color: "var(--accent-primary)",
+                    }
+                  : undefined
+              }
+              title={`切换左右分栏 (${formatShortcut("code.splitEditor")})`}
+              aria-label="切换左右分栏"
+              aria-pressed={splitEnabled}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+            </button>
+          </>,
+          topHeaderActionsSlot
+        )}
 
       {/* File History & Blame Modal (Accessible from any Git Diff Tab!) */}
       {historyModalMounted && (

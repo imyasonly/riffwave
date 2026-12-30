@@ -46,7 +46,15 @@ pub fn init_repository(dir: impl AsRef<Path>, default_branch: Option<&str>) -> R
     }
 
     let mut cmd = Command::new("git");
-    cmd.current_dir(dir_path).arg("init");
+    cmd.current_dir(dir_path)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .arg("init");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     if let Some(branch) = default_branch.map(str::trim).filter(|s| !s.is_empty()) {
         let valid = validate_git_arg("default branch", branch)?;
         cmd.arg("-b").arg(valid);
@@ -534,9 +542,9 @@ impl GitRepo {
         }
         let trimmed_val = value.trim();
         if trimmed_val.is_empty() {
-            let _ = self.run_git_raw(&["config", "--local", "--unset", trimmed_key], None, &[]);
+            let _ = self.run_git_raw(&["config", "--local", "--unset", "--", trimmed_key], None, &[]);
         } else {
-            self.run_git(&["config", "--local", trimmed_key, trimmed_val])?;
+            self.run_git(&["config", "--local", "--", trimmed_key, trimmed_val])?;
         }
         self.get_repo_config()
     }

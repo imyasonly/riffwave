@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use core_code::{
-    build_file_tree, compute_text_diff_with_options, create_dir, create_file, delete_path,
+    build_file_tree, compute_text_diff_with_options, copy_path, create_dir, create_file,
+    delete_path,
     detect_formatters, extract_file_symbols, find_symbol_definitions_with_context,
     find_symbol_usages, format_code_with_options, git_file_head, inspect_binary_file,
     inspect_document, list_directory, list_workspace_files, read_file_text, read_hex_window,
@@ -476,6 +477,24 @@ pub fn code_rename_path(
     Ok(UiFsRenameResult {
         old_path: res.old_path,
         new_path: res.new_path,
+        is_dir: res.is_dir,
+    })
+}
+
+#[tauri::command]
+pub fn code_copy_path(
+    workspace_path: String,
+    src_relative_path: String,
+    dest_relative_path: String,
+) -> Result<UiFsOpResult, String> {
+    let res = copy_path(
+        Path::new(&workspace_path),
+        Path::new(&src_relative_path),
+        Path::new(&dest_relative_path),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(UiFsOpResult {
+        path: res.path,
         is_dir: res.is_dir,
     })
 }

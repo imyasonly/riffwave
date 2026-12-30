@@ -463,6 +463,22 @@ export function WorkbenchBottomPanel() {
     return () => window.removeEventListener("riffwave:run-in-terminal", onRun);
   }, [isTauri, openBottomPanel, spawnSession, remember]);
 
+  // Listen to `riffwave:open-terminal` events (e.g. Explorer "在终端中打开")
+  useEffect(() => {
+    const onOpenTerminal = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ cwd?: string; title?: string }>).detail;
+      const targetCwd = detail?.cwd?.trim() || workspaceRef.current || undefined;
+      openBottomPanel("terminal");
+      autoSpawnedRef.current = true;
+      void spawnSession({
+        cwd: targetCwd,
+        title: detail?.title,
+      });
+    };
+    window.addEventListener("riffwave:open-terminal", onOpenTerminal);
+    return () => window.removeEventListener("riffwave:open-terminal", onOpenTerminal);
+  }, [openBottomPanel, spawnSession]);
+
   // Listen to launch script lifecycle events from TopHeader RunConfigsWidget / CommandPalette
   useEffect(() => {
     const onRunScript = async (ev: Event) => {
@@ -825,7 +841,7 @@ export function WorkbenchBottomPanel() {
             }
           >
             <ScrollText className="w-3.5 h-3.5" />
-            <span>Git 控制台</span>
+            <span>Git 日志</span>
             {gitLogUnreadAlerts > 0 && (
               <span
                 className="px-1.5 rounded-full text-micro font-mono-code font-semibold tabular-nums"

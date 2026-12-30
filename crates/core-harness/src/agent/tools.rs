@@ -844,13 +844,21 @@ fn tool_delete_file(args: &Value, summary: String, ctx: &ToolExecContext<'_>) ->
     let Some(file_path) = args.get("file_path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
         return err_result(summary, "`file_path` is required.".into());
     };
-    if file_path.starts_with(".git") || file_path.contains("/.git/") || file_path.contains("\\.git\\") {
+    let has_git_segment = Path::new(file_path).components().any(|c| {
+        matches!(c, std::path::Component::Normal(os) if os.to_string_lossy().eq_ignore_ascii_case(".git"))
+    });
+    if has_git_segment {
         return err_result(summary, "Deleting `.git` metadata is forbidden.".into());
     }
     let canon = match resolve_safe_path(ctx.workspace_root, Path::new(file_path)) {
         Ok(p) => p,
         Err(e) => return err_result(summary, e.to_string()),
     };
+    if canon.components().any(|c| {
+        matches!(c, std::path::Component::Normal(os) if os.to_string_lossy().eq_ignore_ascii_case(".git"))
+    }) {
+        return err_result(summary, "Deleting `.git` metadata is forbidden.".into());
+    }
     if let Ok(root) = core_code::resolve_workspace_root(ctx.workspace_root) {
         if canon == root {
             return err_result(summary, "Deleting workspace root is forbidden.".into());
@@ -1132,7 +1140,9 @@ async fn tool_run_command(
     });
     drop(out_tx);
 
+    const MAX_COLLECTED_BYTES: usize = 2 * 1024 * 1024;
     let mut collected = String::new();
+    let mut collected_truncated = false;
     let deadline = tokio::time::sleep(Duration::from_millis(timeout_ms));
     tokio::pin!(deadline);
     let mut timed_out = false;
@@ -1152,13 +1162,29 @@ async fn tool_run_command(
             }
             item = out_rx.recv() => {
                 let Some((is_err, line)) = item else { break };
-                if !collected.is_empty() {
-                    collected.push('\n');
+                if collected.len() < MAX_COLLECTED_BYTES {
+                    if !collected.is_empty() {
+                        collected.push('\n');
+                    }
+                    if is_err {
+                        collected.push_str("[stderr] ");
+                    }
+                    let remaining = MAX_COLLECTED_BYTES.saturating_sub(collected.len());
+                    if line.len() <= remaining {
+                        collected.push_str(&line);
+                    } else {
+                        let cut = line
+                            .char_indices()
+                            .take_while(|(idx, _)| *idx < remaining)
+                            .last()
+                            .map(|(idx, ch)| idx + ch.len_utf8())
+                            .unwrap_or(0);
+                        collected.push_str(&line[..cut]);
+                        collected_truncated = true;
+                    }
+                } else {
+                    collected_truncated = true;
                 }
-                if is_err {
-                    collected.push_str("[stderr] ");
-                }
-                collected.push_str(&line);
                 let _ = ctx.tx.send(AgentStreamEvent::ToolOutputDelta {
                     session_id: ctx.session_id.to_string(),
                     call_id: ctx.call_id.to_string(),
@@ -1166,6 +1192,9 @@ async fn tool_run_command(
                 }).await;
             }
         }
+    }
+    if collected_truncated {
+        collected.push_str("\n[output truncated at 2 MiB limit]");
     }
 
     if let Some(h) = out_task {
@@ -1458,31 +1487,62 @@ async fn tool_web_fetch(
     if !matches!(parsed.scheme(), "http" | "https") {
         return err_result(summary, "Only http:// and https:// URLs are allowed.".into());
     }
-    if is_blocked_ssrf_host(parsed.host_str()) {
-        return err_result(summary, "Blocked loopback/private network URL for SSRF safety.".into());
-    }
-
     let started = Instant::now();
-    let resp = match ctx
-        .clients
-        .for_url(raw_url)
-        .get(raw_url)
-        .timeout(Duration::from_secs(20))
-        .header("user-agent", "RiffWave-Agent/0.1")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => return err_result(summary, format!("HTTP fetch failed: {e}")),
+    let mut current_url = parsed;
+    const MAX_REDIRECTS: usize = 5;
+    let resp = {
+        let mut final_resp = None;
+        for hop in 0..=MAX_REDIRECTS {
+            if !matches!(current_url.scheme(), "http" | "https") {
+                return err_result(summary, "Only http:// and https:// URLs are allowed.".into());
+            }
+            let pinned = match resolve_and_validate_ssrf_url(&current_url).await {
+                Ok(addr) => addr,
+                Err(msg) => return err_result(summary, msg),
+            };
+            let host_str = current_url.host_str().unwrap_or_default().to_string();
+            let client = match reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .resolve(&host_str, pinned)
+                .timeout(Duration::from_secs(20))
+                .build()
+            {
+                Ok(c) => c,
+                Err(e) => return err_result(summary, format!("Failed to build HTTP client: {e}")),
+            };
+            let r = match client
+                .get(current_url.as_str())
+                .header("user-agent", "RiffWave-Agent/0.2")
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => return err_result(summary, format!("HTTP fetch failed: {e}")),
+            };
+            if r.status().is_redirection() {
+                if hop == MAX_REDIRECTS {
+                    return err_result(summary, "Too many HTTP redirects.".into());
+                }
+                let Some(loc) = r.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) else {
+                    final_resp = Some(r);
+                    break;
+                };
+                current_url = match current_url.join(loc) {
+                    Ok(u) => u,
+                    Err(e) => return err_result(summary, format!("Invalid redirect URL: {e}")),
+                };
+                continue;
+            }
+            final_resp = Some(r);
+            break;
+        }
+        match final_resp {
+            Some(r) => r,
+            None => return err_result(summary, "HTTP fetch failed without response.".into()),
+        }
     };
 
     let status = resp.status();
-    if is_blocked_ssrf_host(resp.url().host_str()) {
-        return err_result(
-            summary,
-            "Blocked redirect to loopback/private network URL for SSRF safety.".into(),
-        );
-    }
     const MAX_WEB_FETCH_BYTES: usize = 2 * 1024 * 1024;
     let mut resp = resp;
     let mut buf = Vec::new();
@@ -1547,6 +1607,53 @@ fn is_blocked_ipv4(v4: std::net::Ipv4Addr) -> bool {
         || is_cgnat
 }
 
+fn is_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_blocked_ipv4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ipv4(mapped);
+            }
+            let s0 = v6.segments()[0];
+            let is_unique_local = (s0 & 0xfe00) == 0xfc00;
+            let is_link_local = (s0 & 0xffc0) == 0xfe80;
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_unique_local
+                || is_link_local
+        }
+    }
+}
+
+pub(crate) async fn resolve_and_validate_ssrf_url(
+    url: &reqwest::Url,
+) -> std::result::Result<std::net::SocketAddr, String> {
+    let Some(host) = url.host_str() else {
+        return Err("URL missing host.".into());
+    };
+    if is_blocked_ssrf_host(Some(host)) {
+        return Err("Blocked loopback/private network URL for SSRF safety.".into());
+    }
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("DNS resolution failed for `{host}`: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("DNS resolution returned no addresses for `{host}`."));
+    }
+    for addr in &addrs {
+        if is_blocked_ip(addr.ip()) {
+            return Err(format!(
+                "Blocked URL resolving to private/loopback IP ({}) for SSRF safety.",
+                addr.ip()
+            ));
+        }
+    }
+    Ok(addrs[0])
+}
+
 fn is_blocked_ssrf_host(host: Option<&str>) -> bool {
     let Some(h) = host else { return true };
     let clean = h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
@@ -1554,22 +1661,7 @@ fn is_blocked_ssrf_host(host: Option<&str>) -> bool {
         return true;
     }
     if let Ok(ip) = clean.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => is_blocked_ipv4(v4),
-            IpAddr::V6(v6) => {
-                if let Some(mapped) = v6.to_ipv4_mapped() {
-                    return is_blocked_ipv4(mapped);
-                }
-                let s0 = v6.segments()[0];
-                let is_unique_local = (s0 & 0xfe00) == 0xfc00;
-                let is_link_local = (s0 & 0xffc0) == 0xfe80;
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_multicast()
-                    || is_unique_local
-                    || is_link_local
-            }
-        };
+        return is_blocked_ip(ip);
     }
     false
 }

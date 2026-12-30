@@ -139,6 +139,18 @@ const SQL_SNIPPETS = [
   { label: "SELECT COUNT(*)", insertText: "SELECT COUNT(*) AS total\nFROM ${1:table_name};" },
   { label: "GROUP BY COUNT", insertText: "SELECT ${1:col}, COUNT(*) AS cnt\nFROM ${2:table_name}\nGROUP BY ${1:col}\nORDER BY cnt DESC\nLIMIT 50;" },
   { label: "LEFT JOIN", insertText: "SELECT a.*, b.*\nFROM ${1:table_a} a\nLEFT JOIN ${2:table_b} b\n  ON a.${3:id} = b.${4:a_id}\nLIMIT 100;" },
+  { label: "WITH CTE", insertText: "WITH cte AS (\n  SELECT *\n  FROM ${1:table_name}\n  LIMIT 100\n)\nSELECT * FROM cte;" },
+  { label: "ROW_NUMBER 窗口函数", insertText: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY ${1:group_col} ORDER BY ${2:created_at} DESC) AS rn\nFROM ${3:table_name};" },
+];
+
+const TOOLBAR_SNIPPET_TEMPLATES = [
+  { label: "基础查询 (SELECT)", sql: "SELECT *\nFROM table_name\nWHERE 1 = 1\nLIMIT 100;\n" },
+  { label: "分组统计 (GROUP BY)", sql: "SELECT col, COUNT(*) AS cnt\nFROM table_name\nGROUP BY col\nORDER BY cnt DESC\nLIMIT 50;\n" },
+  { label: "关联查询 (LEFT JOIN)", sql: "SELECT a.*, b.*\nFROM table_a a\nLEFT JOIN table_b b ON a.id = b.a_id\nLIMIT 100;\n" },
+  { label: "公共表表达式 (WITH CTE)", sql: "WITH summary AS (\n  SELECT col, COUNT(*) AS cnt\n  FROM table_name\n  GROUP BY col\n)\nSELECT * FROM summary\nORDER BY cnt DESC;\n" },
+  { label: "窗口函数 (ROW_NUMBER)", sql: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY created_at DESC) AS rn\nFROM table_name\nLIMIT 100;\n" },
+  { label: "条件更新 (UPDATE)", sql: "UPDATE table_name\nSET col = 'value'\nWHERE id = 1;\n" },
+  { label: "安全删除 (DELETE)", sql: "DELETE FROM table_name\nWHERE id = 1;\n" },
 ];
 
 export function QueryConsoleView({
@@ -164,7 +176,8 @@ export function QueryConsoleView({
   const [activeTabId, setActiveTabId] = useState<string>(() => readTabs(connection)[0].id);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
-  const [bottomTab, setBottomTab] = useState<"result" | "explain" | "history" | "saved">(initialBottomTab);
+  const [bottomTab, setBottomTab] = useState<"result" | "explain" | "messages" | "history" | "saved">(initialBottomTab);
+  const [showSnippetsMenu, setShowSnippetsMenu] = useState(false);
 
   const [editorHeight, setEditorHeight] = useState<number>(loadEditorHeight);
   const [splitMode, setSplitMode] = useState<"split" | "editor" | "result">("split");
@@ -953,6 +966,39 @@ export function QueryConsoleView({
             格式化
           </button>
 
+          {meta.paradigm === "sql" && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSnippetsMenu((v) => !v)}
+                className="rw-btn py-1 px-2.5 text-footnote"
+                title="插入常用 SQL 代码片段"
+              >
+                片段
+              </button>
+              {showSnippetsMenu && (
+                <div
+                  className="absolute left-0 top-8 w-[220px] rounded-[var(--radius-md)] border p-1 z-30 space-y-0.5 text-caption"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
+                >
+                  {TOOLBAR_SNIPPET_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        updateActiveTab({ sql: activeTab.sql.trim() ? `${activeTab.sql.trimEnd()}\n\n${tpl.sql}` : tpl.sql });
+                        setShowSnippetsMenu(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {
@@ -1235,6 +1281,7 @@ export function QueryConsoleView({
               {(
                 [
                   ["result", "结果网格"],
+                  ["messages", `消息${batchResults.length ? ` (${batchResults.length})` : ""}`],
                   ["explain", "执行计划"],
                   ["history", `历史 (${history.length})`],
                   ["saved", `已保存 (${savedQueries.length})`],
@@ -1372,6 +1419,47 @@ export function QueryConsoleView({
                   <Sparkles className="w-3 h-3" />
                   AI 诊断
                 </button>
+              </div>
+            )}
+
+            {bottomTab === "messages" && (
+              <div className="flex-1 min-h-0 overflow-auto rw-scroll p-3 space-y-1.5 font-mono-code text-caption">
+                {batchResults.length === 0 ? (
+                  <div className="py-10 text-center font-sans text-footnote text-[var(--text-muted)]">暂无执行消息</div>
+                ) : (
+                  batchResults.map((br) => (
+                    <div
+                      key={br.index}
+                      className="rounded-[var(--radius-sm)] border px-3 py-2 flex items-start justify-between gap-3"
+                      style={{
+                        backgroundColor: br.error ? "var(--status-err-soft)" : "var(--bg-elevated)",
+                        borderColor: br.error ? "var(--status-err)" : "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold" style={{ color: br.error ? "var(--status-err)" : "var(--status-ok)" }}>
+                            #{br.index} {br.error ? "FAILED" : "OK"}
+                          </span>
+                          {br.result && (
+                            <span className="text-[var(--text-muted)] tabular-nums">
+                              {br.result.columns.length > 0 ? `${br.result.rows.length} 行` : `${br.result.affectedRows ?? 0} 行受影响`} · {br.result.durationMs} ms
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-micro text-[var(--text-secondary)] truncate max-w-[680px]">{br.sql}</div>
+                        {br.error && <div className="text-micro text-[var(--status-err)] break-words">{br.error}</div>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setActiveBatchIdx(br.index - 1); setBottomTab("result"); }}
+                        className="rw-btn py-0.5 px-2 text-micro shrink-0 font-sans"
+                      >
+                        查看
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             )}
 

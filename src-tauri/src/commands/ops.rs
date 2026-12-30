@@ -13,7 +13,8 @@ use core_ops::{
     fetch_host_processes_via_session, friendly_sftp_error,
     kill_remote_process_via_session, list_remote_dir_via_session, load_ops_store_decrypted,
     log_error_to_diagnostic_by_label, mkdir_remote_via_session, open_sftp_session,
-    parse_default_ssh_config, probe_ssh_agent, query_audit_log, read_remote_text_via_session,
+    parse_default_ssh_config, probe_ssh_agent, query_audit_log, read_remote_bytes_via_session,
+    read_remote_text_via_session,
     remove_remote_path_via_session, rename_remote_path_via_session, resolve_jump_chain,
     run_container_action_via_session, save_ops_store_encrypted, shell_escape_single_quoted,
     spawn_dynamic_socks5, spawn_local_forward, start_remote_forward, stop_remote_forward,
@@ -197,6 +198,7 @@ struct ShellBacklog {
     exited: bool,
     exit_code: Option<i32>,
     cwd: Option<String>,
+    at_prompt: bool,
 }
 
 impl ShellBacklog {
@@ -221,6 +223,7 @@ struct LiveSshShell {
     host_id: String,
     writer: ShellWriterHandle,
     backlog: Arc<Mutex<ShellBacklog>>,
+    at_prompt: Arc<std::sync::atomic::AtomicBool>,
 }
 
 struct ActiveTunnelEntry {
@@ -242,6 +245,7 @@ pub struct OpsState {
     pub audit_path: PathBuf,
     pub data: Arc<Mutex<OpsStoreData>>,
     ssh_pool: Arc<AsyncMutex<HashMap<String, Arc<SshSession>>>>,
+    sftp_pool: Arc<AsyncMutex<HashMap<String, Arc<core_ops::SftpSession>>>>,
     connect_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     telemetry_cache: Mutex<HashMap<String, HostTelemetryRuntime>>,
     shells: Arc<Mutex<HashMap<String, LiveSshShell>>>,
@@ -275,6 +279,7 @@ impl OpsState {
             audit_path,
             data: Arc::new(Mutex::new(data)),
             ssh_pool: Arc::new(AsyncMutex::new(HashMap::new())),
+            sftp_pool: Arc::new(AsyncMutex::new(HashMap::new())),
             connect_locks: Mutex::new(HashMap::new()),
             telemetry_cache: Mutex::new(HashMap::new()),
             shells: Arc::new(Mutex::new(HashMap::new())),
@@ -437,6 +442,29 @@ impl OpsState {
             tools,
             recent_calls,
         })
+    }
+
+    async fn evict_sftp_pooled(&self, host_id: &str) {
+        let mut pool = self.sftp_pool.lock().await;
+        pool.remove(host_id);
+    }
+
+    async fn get_or_open_sftp_pooled(
+        &self,
+        host_id: &str,
+    ) -> Result<(HostProfile, Arc<core_ops::SftpSession>), String> {
+        let (host, _) = self.find_host_and_chain(host_id)?;
+        {
+            let pool = self.sftp_pool.lock().await;
+            if let Some(existing) = pool.get(host_id) {
+                return Ok((host, Arc::clone(existing)));
+            }
+        }
+        let (fresh_host, sftp) = self.open_sftp_pooled_with_retry(host_id).await?;
+        let arc = Arc::new(sftp);
+        let mut pool = self.sftp_pool.lock().await;
+        pool.insert(host_id.to_string(), Arc::clone(&arc));
+        Ok((fresh_host, arc))
     }
 
     async fn open_sftp_pooled_with_retry(
@@ -606,6 +634,10 @@ impl OpsState {
     }
 
     async fn evict_pooled(&self, host_id: &str) {
+        {
+            let mut sftp_pool = self.sftp_pool.lock().await;
+            sftp_pool.remove(host_id);
+        }
         let mut pool = self.ssh_pool.lock().await;
         pool.remove(host_id);
     }
@@ -956,6 +988,7 @@ pub struct UiSshShellAttachSnapshot {
     pub exited: bool,
     pub exit_code: Option<i32>,
     pub cwd: Option<String>,
+    pub at_prompt: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1516,6 +1549,38 @@ pub fn ops_import_ssh_config_apply(
 
 /* ==================== Interactive SSH PTY Shell ==================== */
 
+async fn resolve_remote_home_best_effort(host: &HostProfile, session: &SshSession) -> Option<String> {
+    if let Ok(Ok(sftp)) = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        open_sftp_session(session),
+    )
+    .await
+    {
+        if let Ok(Ok(canon)) = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            sftp.canonicalize("."),
+        )
+        .await
+        {
+            let _ = sftp.close().await;
+            let trimmed = canon.trim().to_string();
+            if trimmed.starts_with('/') {
+                return Some(trimmed);
+            }
+        } else {
+            let _ = sftp.close().await;
+        }
+    }
+    let user = host.username.trim();
+    if user == "root" {
+        Some("/root".to_string())
+    } else if !user.is_empty() {
+        Some(format!("/home/{user}"))
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub async fn ops_shell_open(
     app: AppHandle,
@@ -1528,12 +1593,14 @@ pub async fn ops_shell_open(
     let (host, session) = state.get_or_connect_pooled(&host_id).await?;
     let term_cols = cols.unwrap_or(100);
     let term_rows = rows.unwrap_or(28);
+    let home_dir = resolve_remote_home_best_effort(&host, &session).await;
     let (host, session, streams) = match session
-        .open_interactive_shell(
+        .open_interactive_shell_with_home(
             host.effective_term_type(),
             term_cols,
             term_rows,
             host.enable_cwd_tracking,
+            home_dir.clone(),
         )
         .await
     {
@@ -1541,12 +1608,14 @@ pub async fn ops_shell_open(
         Err(err) if is_recoverable_transport_error(&err) => {
             state.evict_pooled(&host_id).await;
             let (fresh_host, fresh_session) = state.get_or_connect_pooled(&host_id).await?;
+            let fresh_home = resolve_remote_home_best_effort(&fresh_host, &fresh_session).await;
             let s = fresh_session
-                .open_interactive_shell(
+                .open_interactive_shell_with_home(
                     fresh_host.effective_term_type(),
                     term_cols,
                     term_rows,
                     fresh_host.enable_cwd_tracking,
+                    fresh_home,
                 )
                 .await
                 .map_err(format_ops_error)?;
@@ -1561,6 +1630,7 @@ pub async fn ops_shell_open(
     let session_id = format!("ssh-shell-{seq_id}");
     let title = format!("{} #{}", host.label, seq_id);
     let backlog = Arc::new(Mutex::new(ShellBacklog::default()));
+    let at_prompt = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     if let Ok(mut shells) = state.shells.lock() {
         shells.insert(
@@ -1569,6 +1639,7 @@ pub async fn ops_shell_open(
                 host_id: host_id.clone(),
                 writer: streams.writer,
                 backlog: Arc::clone(&backlog),
+                at_prompt: Arc::clone(&at_prompt),
             },
         );
     }
@@ -1614,6 +1685,12 @@ pub async fn ops_shell_open(
                             cwd,
                         },
                     );
+                }
+                ShellStreamEvent::PromptState(ap) => {
+                    at_prompt.store(ap, Ordering::Relaxed);
+                    if let Ok(mut b) = backlog.lock() {
+                        b.at_prompt = ap;
+                    }
                 }
                 ShellStreamEvent::Exit(exit_code) => {
                     if let Ok(mut b) = backlog.lock() {
@@ -1661,6 +1738,7 @@ pub fn ops_shell_attach(
             exited: true,
             exit_code: None,
             cwd: None,
+            at_prompt: false,
         });
     };
     let b = entry.lock().map_err(|_| "shell backlog lock failed".to_string())?;
@@ -1670,6 +1748,7 @@ pub fn ops_shell_attach(
         exited: b.exited,
         exit_code: b.exit_code,
         cwd: b.cwd.clone(),
+        at_prompt: b.at_prompt,
     })
 }
 
@@ -1687,6 +1766,38 @@ pub fn ops_shell_write(
         .map(|s| s.writer.clone())
         .ok_or_else(|| "SSH 终端会话已关闭".to_string())?;
     writer.write(data.into_bytes()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn ops_shell_sync_cd(
+    state: State<'_, OpsState>,
+    session_id: String,
+    path: String,
+    force: Option<bool>,
+) -> Result<bool, String> {
+    let (writer, at_prompt) = {
+        let shells = state
+            .shells
+            .lock()
+            .map_err(|_| "shell state lock failed".to_string())?;
+        let Some(shell) = shells.get(&session_id) else {
+            return Ok(false);
+        };
+        (shell.writer.clone(), shell.at_prompt.load(Ordering::Relaxed))
+    };
+    if !force.unwrap_or(false) && !at_prompt {
+        return Ok(false);
+    }
+    let clean = path.trim();
+    if !clean.starts_with('/') || clean.chars().any(char::is_control) {
+        return Ok(false);
+    }
+    let escaped = clean.replace('\'', "'\\''");
+    // Leading space keeps shells with `HISTCONTROL=ignorespace` clean.
+    writer
+        .write(format!(" cd '{escaped}'\r").into_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -2205,11 +2316,28 @@ async fn list_sftp_with_pool(
     host_id: &str,
     remote_path: &str,
 ) -> Result<Vec<UiSftpEntry>, String> {
-    let (_, sftp) = state.open_sftp_pooled_with_retry(host_id).await?;
-    let entries = list_remote_dir_via_session(&sftp, remote_path)
-        .await
-        .map_err(format_ops_error)?;
-    let _ = sftp.close().await;
+    let (_, sftp) = state.get_or_open_sftp_pooled(host_id).await?;
+    let entries = match list_remote_dir_via_session(&sftp, remote_path).await {
+        Ok(list) => list,
+        Err(err) if is_recoverable_transport_error(&err) => {
+            state.evict_pooled(host_id).await;
+            let (_, fresh_sftp) = state.get_or_open_sftp_pooled(host_id).await?;
+            list_remote_dir_via_session(&fresh_sftp, remote_path)
+                .await
+                .map_err(format_ops_error)?
+        }
+        Err(err) => {
+            // Reopen SFTP subsystem once in case the channel timed out on server side
+            state.evict_sftp_pooled(host_id).await;
+            if let Ok((_, fresh_sftp)) = state.get_or_open_sftp_pooled(host_id).await {
+                list_remote_dir_via_session(&fresh_sftp, remote_path)
+                    .await
+                    .map_err(format_ops_error)?
+            } else {
+                return Err(format_ops_error(err));
+            }
+        }
+    };
 
     let norm = normalize_remote_path(remote_path);
     if let Ok(mut guard) = state.data.lock() {
@@ -2218,7 +2346,6 @@ async fn list_sftp_with_pool(
                 h.sftp_recent_paths.retain(|p| p != &norm);
                 h.sftp_recent_paths.insert(0, norm);
                 h.sftp_recent_paths.truncate(SFTP_RECENT_CAP);
-                let _ = state.persist_locked(&guard);
             }
         }
     }
@@ -2372,6 +2499,142 @@ pub async fn ops_sftp_chmod(
         .map(|(p, _)| if p.is_empty() { "/" } else { p })
         .unwrap_or("/");
     list_sftp_with_pool(&state, &host_id, parent).await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum UiRemoteFilePreview {
+    Text {
+        content: String,
+        #[serde(rename = "fileSize")]
+        file_size: u64,
+        truncated: bool,
+        editable: bool,
+    },
+    Binary {
+        inspection: core_code::BinaryInspection,
+        #[serde(rename = "hexWindow")]
+        hex_window: core_code::HexWindow,
+        #[serde(rename = "fileSize")]
+        file_size: u64,
+    },
+}
+
+const MAX_REMOTE_BINARY_PREVIEW_BYTES: usize = 20 * 1024 * 1024;
+const MAX_REMOTE_TRUNCATED_TEXT_BYTES: usize = 512 * 1024;
+
+#[tauri::command]
+pub async fn ops_sftp_preview_file(
+    state: State<'_, OpsState>,
+    host_id: String,
+    remote_path: String,
+) -> Result<UiRemoteFilePreview, String> {
+    let file_name = remote_path
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(remote_path.as_str());
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let is_known_binary_ext = matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "avif"
+            | "pdf"
+            | "xlsx"
+            | "docx"
+            | "zip"
+            | "jar"
+            | "war"
+            | "whl"
+            | "apk"
+    );
+
+    let read_once = |sftp: Arc<core_ops::SftpSession>| {
+        let path = remote_path.clone();
+        async move {
+            if is_known_binary_ext {
+                match read_remote_bytes_via_session(&sftp, &path, MAX_REMOTE_BINARY_PREVIEW_BYTES, false).await {
+                    Ok(ok) => Ok(ok),
+                    Err(err) if is_recoverable_transport_error(&err) => Err(err),
+                    Err(_) => read_remote_bytes_via_session(&sftp, &path, core_code::DEFAULT_HEX_WINDOW_BYTES, true).await,
+                }
+            } else {
+                read_remote_bytes_via_session(&sftp, &path, MAX_REMOTE_EDIT_BYTES, true).await
+            }
+        }
+    };
+
+    let (_, sftp) = state.get_or_open_sftp_pooled(&host_id).await?;
+    let read_result = match read_once(sftp).await {
+        Ok(ok) => Ok(ok),
+        Err(err) if is_recoverable_transport_error(&err) => {
+            state.evict_pooled(&host_id).await;
+            let (_, fresh) = state.get_or_open_sftp_pooled(&host_id).await?;
+            read_once(fresh).await
+        }
+        Err(err) => Err(err),
+    };
+
+    let (mut data, total_size, truncated) = read_result.map_err(format_ops_error)?;
+
+    let probe_len = data.len().min(8192);
+    let has_nul = data[..probe_len].contains(&0);
+
+    let as_text = if is_known_binary_ext || has_nul {
+        None
+    } else {
+        if truncated && data.len() > MAX_REMOTE_TRUNCATED_TEXT_BYTES {
+            data.truncate(MAX_REMOTE_TRUNCATED_TEXT_BYTES);
+        }
+        if truncated {
+            let end = data.len();
+            let mut trimmed = None;
+            for back in 0..=3usize.min(end) {
+                if let Ok(s) = std::str::from_utf8(&data[..end - back]) {
+                    trimmed = Some(s.to_string());
+                    break;
+                }
+            }
+            trimmed
+        } else {
+            String::from_utf8(data.clone()).ok()
+        }
+    };
+
+    if let Some(content) = as_text {
+        return Ok(UiRemoteFilePreview::Text {
+            content,
+            file_size: total_size,
+            truncated,
+            editable: !truncated,
+        });
+    }
+
+    let inspection = core_code::inspect_binary_bytes(file_name, &data, total_size);
+    let hex_len = data.len().min(core_code::DEFAULT_HEX_WINDOW_BYTES);
+    let hex_window = core_code::HexWindow {
+        path: remote_path,
+        file_size: total_size,
+        offset: 0,
+        length: hex_len,
+        bytes: data[..hex_len].to_vec(),
+    };
+    Ok(UiRemoteFilePreview::Binary {
+        inspection,
+        hex_window,
+        file_size: total_size,
+    })
 }
 
 #[tauri::command]

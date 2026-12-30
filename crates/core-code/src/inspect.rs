@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -1579,6 +1579,106 @@ pub enum BinaryInspection {
     },
 }
 
+/// Inspects an in-memory binary payload (e.g. read over SFTP) into an image, PDF,
+/// Excel workbook, Word document, ZIP archive listing, or generic magic-detected binary.
+pub fn inspect_binary_bytes(
+    file_name: &str,
+    data: &[u8],
+    total_file_size: u64,
+) -> BinaryInspection {
+    let ext = Path::new(file_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let magic = &data[..data.len().min(32)];
+    let is_complete = (data.len() as u64) >= total_file_size;
+
+    let img_mime = match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        _ => sniff_image_mime(magic),
+    };
+    if let Some(mime) = img_mime {
+        if is_complete && total_file_size <= MAX_IMAGE_BYTES {
+            let (width, height) = sniff_image_dimensions(data);
+            return BinaryInspection::Image {
+                mime: mime.to_string(),
+                base64: BASE64.encode(data),
+                file_size: total_file_size,
+                width,
+                height,
+            };
+        }
+        return BinaryInspection::Binary {
+            file_size: total_file_size,
+            magic_label: format!("{mime}（超过 15 MB 预览上限，已切换 Hex 视图）"),
+        };
+    }
+
+    if ext == "pdf" || magic.starts_with(b"%PDF-") {
+        if is_complete && total_file_size <= MAX_PDF_BYTES {
+            return BinaryInspection::Pdf {
+                base64: BASE64.encode(data),
+                file_size: total_file_size,
+            };
+        }
+        return BinaryInspection::Binary {
+            file_size: total_file_size,
+            magic_label: "PDF（超过 20 MB 预览上限，已切换 Hex 视图）".to_string(),
+        };
+    }
+
+    let is_zip_ext = matches!(ext.as_str(), "xlsx" | "docx" | "zip" | "jar" | "whl" | "apk" | "war");
+    let is_zip_magic = magic.starts_with(b"PK\x03\x04") || magic.starts_with(b"PK\x05\x06");
+    if is_complete && (is_zip_ext || is_zip_magic) {
+        let mut cursor = Cursor::new(data);
+        if let Ok(entries) = read_zip_central_directory(&mut cursor, data.len() as u64) {
+            if ext == "xlsx" {
+                if let Ok(sheets) = parse_xlsx_from_zip(&mut cursor, &entries) {
+                    return BinaryInspection::Xlsx {
+                        file_size: total_file_size,
+                        sheets,
+                    };
+                }
+            } else if ext == "docx" {
+                if let Ok(blocks) = parse_docx_from_zip(&mut cursor, &entries) {
+                    return BinaryInspection::Docx {
+                        file_size: total_file_size,
+                        blocks,
+                    };
+                }
+            }
+            let total_entries = entries.len();
+            let total_uncompressed: u64 = entries.iter().map(|e| e.uncompressed_size).sum();
+            return BinaryInspection::Archive {
+                file_size: total_file_size,
+                total_entries,
+                total_uncompressed,
+                entries: entries
+                    .into_iter()
+                    .map(|e| ArchiveEntryDto {
+                        name: e.name,
+                        compressed_size: e.compressed_size,
+                        uncompressed_size: e.uncompressed_size,
+                        is_dir: e.is_dir,
+                    })
+                    .collect(),
+            };
+        }
+    }
+
+    BinaryInspection::Binary {
+        file_size: total_file_size,
+        magic_label: describe_magic(magic).to_string(),
+    }
+}
+
 pub fn inspect_binary_file(workspace_root: &Path, relative_path: &Path) -> Result<BinaryInspection> {
     let canon_root = resolve_workspace_root(workspace_root)?;
     let canon_path = resolve_safe_path(&canon_root, relative_path)?;
@@ -1797,7 +1897,7 @@ fn read_u32_le(buf: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
 }
 
-fn read_zip_central_directory(file: &mut File, file_size: u64) -> Result<Vec<ZipEntryMeta>> {
+fn read_zip_central_directory(file: &mut (impl Read + Seek), file_size: u64) -> Result<Vec<ZipEntryMeta>> {
     let tail_len = file_size.min(65_557) as usize;
     if tail_len < 22 {
         return Err(CodeError::InvalidPath {
@@ -1873,7 +1973,7 @@ fn read_zip_central_directory(file: &mut File, file_size: u64) -> Result<Vec<Zip
     Ok(entries)
 }
 
-fn extract_zip_entry_bytes(file: &mut File, entry: &ZipEntryMeta) -> Option<Vec<u8>> {
+fn extract_zip_entry_bytes(file: &mut (impl Read + Seek), entry: &ZipEntryMeta) -> Option<Vec<u8>> {
     if entry.uncompressed_size > MAX_ZIP_ENTRY_BYTES || entry.compressed_size > MAX_ZIP_ENTRY_BYTES {
         return None;
     }
@@ -1907,7 +2007,7 @@ fn extract_zip_entry_bytes(file: &mut File, entry: &ZipEntryMeta) -> Option<Vec<
     }
 }
 
-fn extract_zip_entry_string(file: &mut File, entries: &[ZipEntryMeta], target: &str) -> Option<String> {
+fn extract_zip_entry_string(file: &mut (impl Read + Seek), entries: &[ZipEntryMeta], target: &str) -> Option<String> {
     let entry = entries
         .iter()
         .find(|e| e.name.eq_ignore_ascii_case(target))?;
@@ -1958,7 +2058,7 @@ fn col_letters_to_index(letters: &str) -> usize {
     acc.saturating_sub(1)
 }
 
-fn parse_xlsx_from_zip(file: &mut File, entries: &[ZipEntryMeta]) -> Result<Vec<XlsxSheetDto>> {
+fn parse_xlsx_from_zip(file: &mut (impl Read + Seek), entries: &[ZipEntryMeta]) -> Result<Vec<XlsxSheetDto>> {
     let shared_strings: Vec<String> = extract_zip_entry_string(file, entries, "xl/sharedStrings.xml")
         .map(|xml| {
             XML_SI_TAG
@@ -2176,7 +2276,7 @@ fn parse_docx_paragraphs(xml: &str, out: &mut Vec<DocxBlockDto>) {
     }
 }
 
-fn parse_docx_from_zip(file: &mut File, entries: &[ZipEntryMeta]) -> Result<Vec<DocxBlockDto>> {
+fn parse_docx_from_zip(file: &mut (impl Read + Seek), entries: &[ZipEntryMeta]) -> Result<Vec<DocxBlockDto>> {
     let Some(xml) = extract_zip_entry_string(file, entries, "word/document.xml") else {
         return Err(CodeError::InvalidPath {
             path: "docx".to_string(),

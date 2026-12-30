@@ -212,7 +212,8 @@ impl DbDriver for PostgresDriver {
         let table_rows = sqlx::query(
             "SELECT t.table_schema, t.table_name, t.table_type, \
                     COALESCE(c.reltuples::bigint, -1) AS est_rows, \
-                    COALESCE(pg_relation_size(c.oid), 0)::bigint AS size_bytes \
+                    COALESCE(pg_relation_size(c.oid), 0)::bigint AS size_bytes, \
+                    obj_description(c.oid, 'pg_class') AS table_comment \
              FROM information_schema.tables t \
              LEFT JOIN pg_namespace n ON n.nspname = t.table_schema \
              LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = t.table_name \
@@ -230,6 +231,12 @@ impl DbDriver for PostgresDriver {
             let ttype: String = r.try_get("table_type").unwrap_or_default();
             let est: i64 = r.try_get("est_rows").unwrap_or(-1);
             let sz: i64 = r.try_get("size_bytes").unwrap_or(0);
+            let comment: Option<String> = r
+                .try_get::<Option<String>, _>("table_comment")
+                .ok()
+                .flatten()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let node = schema_map.entry(schema.clone()).or_insert_with(|| DbSchemaNode {
                 name: schema.clone(),
                 tables: Vec::new(),
@@ -242,6 +249,7 @@ impl DbDriver for PostgresDriver {
                 database: Some(current_db.clone()),
                 row_estimate: (est >= 0).then_some(est),
                 size_bytes: (sz > 0).then_some(sz),
+                comment,
             };
             if ttype.contains("VIEW") {
                 node.views.push(obj);
@@ -781,10 +789,7 @@ impl DbDriver for PostgresDriver {
         database: Option<&str>,
         query: &str,
     ) -> Result<DbExplainResult, DbError> {
-        let trimmed = query.trim().trim_end_matches(';');
-        if trimmed.is_empty() {
-            return Err(DbError::InvalidConfig("Query is empty".to_string()));
-        }
+        let trimmed = crate::guardrail::validate_explain_sql(DbEngine::Postgres, query)?;
         let started = Instant::now();
         let mut conn = connect_pg(profile, ep, database).await?;
         let row = sqlx::query(&format!("EXPLAIN (FORMAT JSON) {trimmed}"))

@@ -725,8 +725,16 @@ async fn handle_mcp_post(State(state): State<Arc<HttpBoundaryState>>, req: Reque
 }
 
 fn is_host_allowed(state: &HttpBoundaryState, req: &Request) -> bool {
-    let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return true;
+    if req.headers().get_all(header::HOST).iter().count() != 1 {
+        return false;
+    }
+    let Some(host_val) = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .filter(|h| !h.is_empty())
+    else {
+        return false;
     };
     if state
         .allowed_hosts
@@ -735,16 +743,21 @@ fn is_host_allowed(state: &HttpBoundaryState, req: &Request) -> bool {
     {
         return true;
     }
-    // For private-network binds (`0.0.0.0:<port>` or `[::]:<port>`) in bearer mode,
-    // accept requests targeting the bound port directly so LAN clients work cleanly.
+    // For explicit wildcard binds (`0.0.0.0:<port>` or `[::]:<port>`) in bearer mode,
+    // allow direct IP literal Host headers matching the bound port (e.g. `192.168.1.10:<port>`),
+    // never arbitrary attacker-controlled domain names (prevents DNS rebinding).
     if state.oauth_override.is_none() {
         for allowed in &state.allowed_hosts {
             if let Some(port) = allowed
                 .strip_prefix("0.0.0.0:")
                 .or_else(|| allowed.strip_prefix("[::]:"))
             {
-                if host_val.ends_with(&format!(":{port}")) {
-                    return true;
+                let suffix = format!(":{port}");
+                if let Some(host_only) = host_val.strip_suffix(&suffix) {
+                    let bare = host_only.trim_start_matches('[').trim_end_matches(']');
+                    if bare.parse::<std::net::IpAddr>().is_ok() {
+                        return true;
+                    }
                 }
             }
         }

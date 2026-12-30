@@ -270,6 +270,21 @@ async fn connect_http(
     target_host: &str,
     target_port: u16,
 ) -> Result<TcpStream, OpsError> {
+    if target_host.is_empty()
+        || target_host
+            .bytes()
+            .any(|b| b <= 0x20 || b >= 0x7f || matches!(b, b'/' | b'?' | b'#' | b'@'))
+    {
+        return Err(OpsError::InvalidConfig(format!(
+            "invalid HTTP proxy target host: `{target_host}`"
+        )));
+    }
+    let formatted_host = if target_host.contains(':') && !target_host.starts_with('[') {
+        format!("[{target_host}]")
+    } else {
+        target_host.to_string()
+    };
+
     let mut stream = TcpStream::connect((cfg.host.as_str(), cfg.port))
         .await
         .map_err(|e| OpsError::ConnectionFailed {
@@ -278,7 +293,7 @@ async fn connect_http(
         })?;
 
     let mut req = format!(
-        "CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n"
+        "CONNECT {formatted_host}:{target_port} HTTP/1.1\r\nHost: {formatted_host}:{target_port}\r\n"
     );
     if let Some((user, pass)) = &cfg.auth {
         let token = BASE64_STANDARD.encode(format!("{user}:{}", pass.as_str()));

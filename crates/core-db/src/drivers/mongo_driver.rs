@@ -404,6 +404,7 @@ impl DbDriver for MongoDriver {
                     database: Some(name.clone()),
                     row_estimate: None,
                     size_bytes: None,
+                    comment: None,
                 })
                 .collect();
             databases.push(DbDatabaseNode {

@@ -19,6 +19,7 @@ export interface HostViewSnapshot {
   logsUpdatedAt: number;
   discoveredLogSources: DiscoveredLogSourcesDto | null;
   remotePath: string;
+  loadedRemotePath: string | null;
   remoteFiles: SftpEntry[];
   remoteUpdatedAt: number;
   tunnels: TunnelRuntimeDto[];
@@ -38,6 +39,7 @@ export function emptyHostSnapshot(): HostViewSnapshot {
     logsUpdatedAt: 0,
     discoveredLogSources: null,
     remotePath: "/",
+    loadedRemotePath: null,
     remoteFiles: [],
     remoteUpdatedAt: 0,
     tunnels: [],

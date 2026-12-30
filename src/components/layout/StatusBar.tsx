@@ -10,12 +10,12 @@ import {
   Keyboard,
   Palette,
   RefreshCw,
-  ScrollText,
   Search,
   Settings,
   Terminal,
   X,
 } from "lucide-react";
+import { setStatusBarGitSlot, useActiveEditorStatus } from "@/lib/editor-status-store";
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath } from "@/lib/file-path";
@@ -39,8 +39,6 @@ export function StatusBar() {
     gitReposScanning,
     activeGitRepoPath,
     hiddenGitRepoCount,
-    totalGitChangesCount,
-    totalGitConflictCount,
     selectGitRepo,
     addGitRepository,
     hideGitRepository,
@@ -53,11 +51,9 @@ export function StatusBar() {
     setActiveTab,
     openSettings,
     preferences,
-    activeEditorStatus,
     activeTab,
     launchpadOpen,
     bottomPanelOpen,
-    bottomPanelTab,
     toggleBottomPanel,
     activeTerminalCount,
     gitLogUnreadAlerts,
@@ -65,6 +61,7 @@ export function StatusBar() {
   } = useWorkbench();
   const { presetShortName, conflicts } = useKeymap();
   const { tr } = useI18n();
+  const activeEditorStatus = useActiveEditorStatus();
 
   const [popover, setPopover] = useState<BreadcrumbPopover>(null);
   const [symbols, setSymbols] = useState<SymbolItem[]>([]);
@@ -147,7 +144,11 @@ export function StatusBar() {
   }, [popSearch, symbols]);
 
   const dirFiles = useMemo(() => {
-    if (popover?.kind !== "dir" || !activeEditorStatus?.siblingFiles) return [];
+    if (popover?.kind !== "dir" || !activeEditorStatus) return [];
+    if (activeEditorStatus.getSiblingFiles) {
+      return activeEditorStatus.getSiblingFiles(popover.dirPrefix, popSearch);
+    }
+    if (!activeEditorStatus.siblingFiles) return [];
     const prefix = popover.dirPrefix ? `${popover.dirPrefix}/` : "";
     const q = popSearch.trim().toLowerCase();
     const list = activeEditorStatus.siblingFiles.filter((p) => {
@@ -160,7 +161,10 @@ export function StatusBar() {
       return true;
     });
     return list.slice(0, 60);
-  }, [activeEditorStatus?.siblingFiles, popSearch, popover]);
+  }, [activeEditorStatus, popSearch, popover]);
+
+  const showCodeGitSlot =
+    !launchpadOpen && (activeTab === "code" || activeTab === "git") && hasWorkspace;
 
   if (!preferences.showStatusBar) return null;
 
@@ -172,7 +176,7 @@ export function StatusBar() {
   return (
     <footer
       ref={barRef}
-      className="h-[25px] shrink-0 flex items-center justify-between gap-2 px-2.5 border-t text-caption font-mono-code select-none relative z-30"
+      className="h-[28px] shrink-0 flex items-center justify-between gap-2 px-2.5 border-t text-caption font-mono-code select-none relative z-30"
       style={{
         backgroundColor: "var(--bg-rail)",
         borderColor: "var(--border-subtle)",
@@ -255,87 +259,15 @@ export function StatusBar() {
               );
             })}
           </>
-        ) : hasWorkspace ? (
-          gitRepositories.length >= 2 ? (
-            <div className="flex items-center gap-2">
-              <GitRepoPicker
-                repos={gitRepositories}
-                activeRepoRoot={activeGitRepoPath || gitStatus?.repoRoot || ""}
-                scanning={gitReposScanning}
-                hiddenCount={hiddenGitRepoCount}
-                compact
-                placement="up"
-                onSelect={selectGitRepo}
-                onAddRepo={() => void addGitRepository()}
-                onHideRepo={hideGitRepository}
-                onRestoreHidden={restoreHiddenGitRepositories}
-                onRescan={() => void refreshGitRepositories()}
-              />
-              {gitStatus && (gitStatus.ahead > 0 || gitStatus.behind > 0) && (
-                <span className="flex items-center gap-1 tabular-nums">
-                  <RefreshCw className="w-2.5 h-2.5" />
-                  <span>
-                    ↑{gitStatus.ahead} ↓{gitStatus.behind}
-                  </span>
-                </span>
-              )}
-              {totalGitConflictCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("git")}
-                  className="text-[var(--status-err)] font-medium hover:underline cursor-pointer"
-                >
-                  {totalGitConflictCount} 处冲突
-                </button>
-              )}
-              {totalGitChangesCount > 0 && totalGitConflictCount === 0 && (
-                <span className="text-[var(--text-muted)] tabular-nums">
-                  {totalGitChangesCount} 处变更
-                </span>
-              )}
-            </div>
-          ) : gitStatus ? (
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab("git")}
-                className="flex items-center gap-1 hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              >
-                <GitBranch className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span className="text-[var(--text-secondary)]">{gitStatus.branch}</span>
-              </button>
-              {(gitStatus.ahead > 0 || gitStatus.behind > 0) && (
-                <span className="flex items-center gap-1">
-                  <RefreshCw className="w-2.5 h-2.5" />
-                  <span>
-                    ↑{gitStatus.ahead} ↓{gitStatus.behind}
-                  </span>
-                </span>
-              )}
-              {gitStatus.conflictCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("git")}
-                  className="text-[var(--status-err)] font-medium hover:underline cursor-pointer"
-                >
-                  {gitStatus.conflictCount} 处冲突
-                </button>
-              )}
-            </div>
-          ) : gitReposScanning ? (
-            <span>正在扫描 Git 仓库...</span>
-          ) : (
-            <span>本地目录（未连接 Git 仓库）</span>
-          )
-        ) : (
+        ) : !hasWorkspace ? (
           <span>无项目 · Scratchpad 对话模式</span>
-        )}
+        ) : null}
       </div>
 
-      {/* ==================== RIGHT: CRISP EDITOR METADATA + COMPACT ICON CLUSTER ==================== */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* ==================== RIGHT: CRISP EDITOR METADATA + MERGED GIT CONTROLS + COMPACT ICON CLUSTER ==================== */}
+      <div className="flex items-center gap-2 shrink-0">
         {showCodeBreadcrumb && activeEditorStatus && (
-          <div className="hidden md:flex items-center gap-2.5 text-caption text-[var(--text-muted)] tabular-nums">
+          <div className="hidden lg:flex items-center gap-2 text-caption text-[var(--text-muted)] tabular-nums">
             <button
               type="button"
               onClick={() => setPopover((prev) => (prev?.kind === "symbols" ? null : { kind: "symbols" }))}
@@ -344,15 +276,15 @@ export function StatusBar() {
             >
               {activeEditorStatus.line}:{activeEditorStatus.col}
             </button>
-            <span>{activeEditorStatus.eol}</span>
-            <span>UTF-8</span>
+            <span className="hidden xl:inline">{activeEditorStatus.eol}</span>
+            <span className="hidden xl:inline">UTF-8</span>
             <span className="text-[var(--text-secondary)] uppercase">
               {activeEditorStatus.language || "TEXT"}
             </span>
             <button
               type="button"
               onClick={() => openSettings("editor")}
-              className="hover:text-[var(--text-primary)] px-1 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+              className="hidden xl:inline hover:text-[var(--text-primary)] px-1 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
               title={tr("点击调整自动保存设置", "Click to configure Auto Save")}
             >
               {preferences.autoSave === "off"
@@ -369,7 +301,7 @@ export function StatusBar() {
           </div>
         )}
 
-        {hasWorkspace && gitRepositories.length >= 2 && (
+        {hasWorkspace && gitRepositories.length >= 2 && !showCodeGitSlot && (
           <GitRepoPicker
             repos={gitRepositories}
             activeRepoRoot={activeGitRepoPath || gitStatus?.repoRoot || ""}
@@ -384,7 +316,7 @@ export function StatusBar() {
             onRescan={() => void refreshGitRepositories()}
           />
         )}
-        {hasWorkspace && gitRepositories.length < 2 && gitStatus && (
+        {hasWorkspace && gitRepositories.length < 2 && gitStatus && !showCodeGitSlot && (
           <button
             type="button"
             onClick={() => setActiveTab("git")}
@@ -398,22 +330,31 @@ export function StatusBar() {
           </button>
         )}
 
-        {/* Enterprise Console Triggers: Terminal (ConPTY/Shell) & Git Console Log */}
+        {/* Merged GitBottomDock controls portal slot when Code/Git workspace is active */}
+        {showCodeGitSlot && (
+          <div
+            ref={setStatusBarGitSlot}
+            className="flex items-center gap-1 shrink-0 pl-1.5 border-l empty:hidden"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+        )}
+
+        {/* Unified Bottom Drawer Trigger: Terminal + Git Log + Output inside one drawer */}
         <div
           className="flex items-center gap-0.5 pl-1.5 border-l"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <button
             type="button"
-            onClick={() => toggleBottomPanel("terminal")}
+            onClick={() => toggleBottomPanel()}
             className="relative flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] transition-colors cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             style={
-              bottomPanelOpen && bottomPanelTab === "terminal"
+              bottomPanelOpen
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)", fontWeight: 600 }
                 : undefined
             }
-            title={tr("打开/折叠集成终端 (Ctrl+` / Alt+F12)", "Toggle integrated terminal (Ctrl+` / Alt+F12)")}
-            aria-label={tr("打开或折叠集成终端", "Toggle integrated terminal")}
+            title={tr("打开/折叠底部面板：终端 · Git 日志 · 输出 (Ctrl+`)", "Toggle bottom drawer: Terminal · Git Log · Output (Ctrl+`)")}
+            aria-label={tr("打开或折叠终端与日志面板", "Toggle terminal and Git log drawer")}
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>{tr("终端", "Terminal")}</span>
@@ -423,26 +364,11 @@ export function StatusBar() {
                 style={{ backgroundColor: "var(--status-ok)" }}
               />
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleBottomPanel("git-console")}
-            className="relative flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] transition-colors cursor-pointer hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            style={
-              bottomPanelOpen && bottomPanelTab === "git-console"
-                ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)", fontWeight: 600 }
-                : undefined
-            }
-            title={tr("查看实时 Git 命令执行日志（Fetch / Pull / Push / Commit 输出与警告）", "View live Git command logs")}
-            aria-label={tr("打开 Git 控制台日志", "Open Git Console log")}
-          >
-            <ScrollText className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{tr("Git 日志", "Git Log")}</span>
             {gitLogUnreadAlerts > 0 && (
               <span
                 className="px-1 rounded-full text-micro font-semibold tabular-nums leading-[14px]"
                 style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
+                title={tr(`${gitLogUnreadAlerts} 条未读 Git 日志告警`, `${gitLogUnreadAlerts} unread Git log alerts`)}
               >
                 {gitLogUnreadAlerts}
               </span>

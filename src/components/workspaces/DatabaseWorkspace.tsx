@@ -2,18 +2,26 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  FileCode2,
+  GitCompareArrows,
   GitFork,
   Loader2,
   Lock,
   PanelLeft,
   PlugZap,
+  Plus,
   RefreshCw,
   Search,
   Table2,
   TerminalSquare,
+  Wrench,
+  X,
 } from "lucide-react";
 import { Resizable } from "@/components/ui";
-import { SegmentedTabs, type SegmentedTabItem } from "@/components/workspaces/deploy-ops/OpsEmptyStates";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -29,23 +37,40 @@ import type {
 } from "@/types/riffwave";
 import { ConnectionEditorModal } from "./database/ConnectionEditorModal";
 import { ConnectionsSidebar, objectKeyOf } from "./database/ConnectionsSidebar";
+import { CreateDatabaseModal } from "./database/CreateDatabaseModal";
 import { CreateTableModal } from "./database/CreateTableModal";
 import { DataBrowserView } from "./database/DataBrowserView";
 import { DbAuditLogModal } from "./database/DbAuditLogModal";
 import { NoConnectionsEmptyState } from "./database/DbEmptyStates";
 import { DbMcpServerView } from "./database/DbMcpServerView";
+import { DbObjectsGridView } from "./database/DbObjectsGridView";
 import { DbOverviewView } from "./database/DbOverviewView";
 import { DbQuickOpenModal } from "./database/DbQuickOpenModal";
 import { envBadgeStyle, getEngineMeta } from "./database/engineMeta";
 import { ErDiagramView } from "./database/ErDiagramView";
+import { SchemaCompareModal } from "./database/SchemaCompareModal";
+import { SqlDumpModal } from "./database/SqlDumpModal";
+import { SqlFileRunnerModal } from "./database/SqlFileRunnerModal";
 import { SqlPreviewModal } from "./database/SqlPreviewModal";
-import { buildDropTableSql, buildTruncateTableSql } from "./database/sqlUtils";
+import {
+  buildDropTableSql,
+  buildDuplicateTableSql,
+  buildTruncateTableSql,
+} from "./database/sqlUtils";
+import { TableDesignerView } from "./database/TableDesignerView";
 
 const LazyQueryConsoleView = lazy(() =>
   import("./database/QueryConsoleView").then((m) => ({ default: m.QueryConsoleView }))
 );
 
-type DbSubTab = "overview" | "browser" | "query" | "er" | "mcp";
+type ActiveViewKind =
+  | { kind: "objects" }
+  | { kind: "overview" }
+  | { kind: "query" }
+  | { kind: "er" }
+  | { kind: "mcp" }
+  | { kind: "table"; key: string }
+  | { kind: "design"; key: string };
 
 const SIDEBAR_WIDTH_KEY = "rw.db.sidebarWidth.v1";
 
@@ -56,14 +81,13 @@ function loadSidebarWidth(): number {
   } catch {
     // ignore
   }
-  return 276;
+  return 280;
 }
 
 interface DbConnSnapshot {
   schemaTree: DbSchemaTreeDto | null;
   metrics: DbServerMetricsDto | null;
   metricsError: string | null;
-  selectedObject: DbObjectSummaryDto | null;
   updatedAt: number;
 }
 
@@ -75,23 +99,38 @@ export interface OpenObjectTab {
 }
 
 export function DatabaseWorkspace() {
-  const { isTauri, activeTab, launchpadOpen, sidebarOpen, setSidebarOpen, notify } = useWorkbench();
+  const { isTauri, activeTab, launchpadOpen, sidebarOpen, setSidebarOpen, handoffToAi, notify } = useWorkbench();
   const isWorkspaceVisible = !launchpadOpen && activeTab === "db";
 
-  const [subTab, setSubTab] = useState<DbSubTab>("overview");
+  const [activeView, setActiveView] = useState<ActiveViewKind>({ kind: "overview" });
+  const [objectsDbFilter, setObjectsDbFilter] = useState<string | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
   const [browserSubMode, setBrowserSubMode] = useState<"data" | "structure">("data");
   const [importNonce, setImportNonce] = useState(0);
+  const [queryMounted, setQueryMounted] = useState(false);
+  const [erMounted, setErMounted] = useState(false);
+
   const [connections, setConnections] = useState<DbConnectionProfileDto[]>([]);
   const [selectedConnId, setSelectedConnId] = useState("");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingConn, setEditingConn] = useState<DbConnectionProfileDto | null>(null);
   const [initialEngine, setInitialEngine] = useState<DbEngine>("postgres");
   const [createTableOpen, setCreateTableOpen] = useState(false);
+  const [createDbOpen, setCreateDbOpen] = useState(false);
+  const [dumpModalOpen, setDumpModalOpen] = useState(false);
+  const [dumpInitialTables, setDumpInitialTables] = useState<DbObjectSummaryDto[] | undefined>(undefined);
+  const [sqlRunnerOpen, setSqlRunnerOpen] = useState(false);
+  const [sqlRunnerDb, setSqlRunnerDb] = useState("");
+  const [compareOpen, setCompareOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [testingConnId, setTestingConnId] = useState<string | null>(null);
   const [expandingDb, setExpandingDb] = useState<string | null>(null);
+
+  const [dupTarget, setDupTarget] = useState<DbObjectSummaryDto | null>(null);
+  const [dupName, setDupName] = useState("");
+  const [dupIncludeData, setDupIncludeData] = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
 
   const [schemaTree, setSchemaTree] = useState<DbSchemaTreeDto | null>(null);
   const [loadingSchema, setLoadingSchema] = useState(false);
@@ -100,8 +139,9 @@ export function DatabaseWorkspace() {
   const [metricsError, setMetricsError] = useState<string | null>(null);
 
   const [openObjectsByConn, setOpenObjectsByConn] = useState<Record<string, OpenObjectTab[]>>({});
-  const [selectedObjectByConn, setSelectedObjectByConn] = useState<Record<string, string>>({});
+  const [openDesignsByConn, setOpenDesignsByConn] = useState<Record<string, DbObjectSummaryDto[]>>({});
   const [dirtyObjectKeys, setDirtyObjectKeys] = useState<Set<string>>(() => new Set());
+  const [dirtyDesignKeys, setDirtyDesignKeys] = useState<Set<string>>(() => new Set());
   const [structCacheByConn, setStructCacheByConn] = useState<Record<string, Record<string, DbTableStructureDto>>>({});
 
   const [pendingTableAction, setPendingTableAction] = useState<{
@@ -132,12 +172,31 @@ export function DatabaseWorkspace() {
     () => (selectedConn ? openObjectsByConn[selectedConn.id] ?? [] : []),
     [openObjectsByConn, selectedConn]
   );
-
-  const selectedObjectKey = selectedConn ? selectedObjectByConn[selectedConn.id] ?? "" : "";
-  const selectedObject = useMemo(
-    () => openObjectTabs.find((t) => t.key === selectedObjectKey)?.obj ?? openObjectTabs[0]?.obj ?? null,
-    [openObjectTabs, selectedObjectKey]
+  const openDesignTabs = useMemo(
+    () => (selectedConn ? openDesignsByConn[selectedConn.id] ?? [] : []),
+    [openDesignsByConn, selectedConn]
   );
+
+  const activeTableKey = activeView.kind === "table" ? activeView.key : "";
+  const selectedObject = useMemo(
+    () =>
+      activeTableKey
+        ? openObjectTabs.find((t) => t.key === activeTableKey)?.obj ?? null
+        : openObjectTabs[0]?.obj ?? null,
+    [activeTableKey, openObjectTabs]
+  );
+  const activeDesignObj = useMemo(
+    () =>
+      activeView.kind === "design"
+        ? openDesignTabs.find((o) => objectKeyOf(o) === activeView.key) ?? null
+        : null,
+    [activeView, openDesignTabs]
+  );
+
+  useEffect(() => {
+    if (activeView.kind === "query") setQueryMounted(true);
+    if (activeView.kind === "er" && isSqlEngine) setErMounted(true);
+  }, [activeView.kind, isSqlEngine]);
 
   useEffect(() => {
     try {
@@ -147,14 +206,12 @@ export function DatabaseWorkspace() {
     }
   }, [sidebarWidth]);
 
-  // Fallback out of ER tab when switching to Redis / MongoDB
   useEffect(() => {
-    if (subTab === "er" && selectedConn && !isSqlEngine) {
-      setSubTab("overview");
+    if (activeView.kind === "er" && selectedConn && !isSqlEngine) {
+      setActiveView({ kind: "overview" });
     }
-  }, [isSqlEngine, selectedConn, subTab]);
+  }, [activeView.kind, isSqlEngine, selectedConn]);
 
-  // Ctrl+Shift+O opens DB Quick-Open when DB Studio is active
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (activeTab !== "db") return;
@@ -223,13 +280,10 @@ export function DatabaseWorkspace() {
         schemaTree: null,
         metrics: null,
         metricsError: null,
-        selectedObject: null,
         updatedAt: 0,
       };
       const next: DbConnSnapshot = { ...prev, updatedAt: Date.now() };
-      if (schemaRes.status === "fulfilled") {
-        next.schemaTree = schemaRes.value;
-      }
+      if (schemaRes.status === "fulfilled") next.schemaTree = schemaRes.value;
       if (metricsRes.status === "fulfilled") {
         next.metrics = metricsRes.value;
         next.metricsError = null;
@@ -253,7 +307,6 @@ export function DatabaseWorkspace() {
     [isTauri, notify, refreshConnections]
   );
 
-  // Lazy-load schemas/tables when user expands an unloaded database (e.g. PostgreSQL)
   const handleExpandDatabase = useCallback(
     async (dbName: string) => {
       const cid = activeConnIdRef.current;
@@ -297,7 +350,6 @@ export function DatabaseWorkspace() {
     [isTauri, notify]
   );
 
-  // Hydrate SWR snapshot on connection change
   useEffect(() => {
     const cid = selectedConn?.id ?? "";
     if (!cid) {
@@ -310,6 +362,7 @@ export function DatabaseWorkspace() {
     setSchemaTree(snap?.schemaTree ?? null);
     setMetrics(snap?.metrics ?? null);
     setMetricsError(snap?.metricsError ?? null);
+    setObjectsDbFilter(null);
     void refreshSavedAndHistory(cid);
     if (isTauri && (!snap || Date.now() - snap.updatedAt > 20_000)) {
       void loadSchemaAndMetrics(cid, false);
@@ -322,12 +375,8 @@ export function DatabaseWorkspace() {
   ) => {
     const updated = await riffwaveApi.dbSaveConnection(dto);
     setConnections(updated);
-    if (opts?.select !== false) {
-      setSelectedConnId(dto.id);
-    }
-    if (!opts?.silent) {
-      notify("success", editingConn ? "已更新数据库连接" : "已添加数据库连接", dto.name);
-    }
+    if (opts?.select !== false) setSelectedConnId(dto.id);
+    if (!opts?.silent) notify("success", editingConn ? "已更新数据库连接" : "已添加数据库连接", dto.name);
   };
 
   const handleDuplicateConnection = async (conn: DbConnectionProfileDto) => {
@@ -346,11 +395,8 @@ export function DatabaseWorkspace() {
     setTestingConnId(conn.id);
     try {
       const res = await riffwaveApi.dbTestConnection(conn.id);
-      if (res.ok) {
-        notify("success", `连接成功 (${res.latencyMs} ms)`, res.serverVersion || conn.name);
-      } else {
-        notify("error", `连接失败：${conn.name}`, res.error || "请检查网络或认证信息");
-      }
+      if (res.ok) notify("success", `连接成功 (${res.latencyMs} ms)`, res.serverVersion || conn.name);
+      else notify("error", `连接失败：${conn.name}`, res.error || "请检查网络或认证信息");
       await refreshConnections();
     } catch (err) {
       notify("error", "测试连接失败", err instanceof Error ? err.message : String(err));
@@ -374,11 +420,8 @@ export function DatabaseWorkspace() {
     const updated = await riffwaveApi.dbDeleteConnection(id);
     cacheRef.current.delete(id);
     setConnections(updated);
-    setOpenObjectsByConn((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
+    setOpenObjectsByConn((prev) => { const n = { ...prev }; delete n[id]; return n; });
+    setOpenDesignsByConn((prev) => { const n = { ...prev }; delete n[id]; return n; });
     setSelectedConnId((prev) => (prev === id ? (updated[0]?.id ?? "") : prev));
     notify("info", "已删除数据库连接", target?.name);
   };
@@ -408,25 +451,28 @@ export function DatabaseWorkspace() {
                   }
                 : t
             )
-          : [
-              ...list,
-              {
-                key,
-                obj,
-                initialFilter: opts?.initialFilter,
-                filterNonce: nextNonce,
-              },
-            ];
+          : [...list, { key, obj, initialFilter: opts?.initialFilter, filterNonce: nextNonce }];
         return { ...prev, [cid]: updatedList };
       });
-      setSelectedObjectByConn((prev) => ({ ...prev, [cid]: key }));
       setBrowserSubMode(mode);
       if (opts?.switchToBrowser !== false) {
-        setSubTab("browser");
+        setActiveView({ kind: "table", key });
       }
     },
     []
   );
+
+  const handleOpenDesignTable = useCallback((obj: DbObjectSummaryDto) => {
+    const cid = activeConnIdRef.current;
+    if (!cid) return;
+    const key = objectKeyOf(obj);
+    setOpenDesignsByConn((prev) => {
+      const list = prev[cid] ?? [];
+      if (list.some((o) => objectKeyOf(o) === key)) return prev;
+      return { ...prev, [cid]: [...list, obj] };
+    });
+    setActiveView({ kind: "design", key });
+  }, []);
 
   const handleCloseObjectTab = useCallback((key: string) => {
     const cid = activeConnIdRef.current;
@@ -434,10 +480,13 @@ export function DatabaseWorkspace() {
     setOpenObjectsByConn((prev) => {
       const list = prev[cid] ?? [];
       const next = list.filter((t) => t.key !== key);
-      setSelectedObjectByConn((selPrev) => {
-        if (selPrev[cid] !== key) return selPrev;
-        return { ...selPrev, [cid]: next[next.length - 1]?.key ?? "" };
-      });
+      setActiveView((cur) =>
+        cur.kind === "table" && cur.key === key
+          ? next.length > 0
+            ? { kind: "table", key: next[next.length - 1].key }
+            : { kind: "objects" }
+          : cur
+      );
       return { ...prev, [cid]: next };
     });
     setDirtyObjectKeys((prev) => {
@@ -448,14 +497,31 @@ export function DatabaseWorkspace() {
     });
   }, []);
 
-  const handleCloseOtherObjectTabs = useCallback((keepKey: string) => {
+  const handleCloseDesignTab = useCallback((key: string) => {
     const cid = activeConnIdRef.current;
     if (!cid) return;
-    setOpenObjectsByConn((prev) => {
+    setOpenDesignsByConn((prev) => {
       const list = prev[cid] ?? [];
-      return { ...prev, [cid]: list.filter((t) => t.key === keepKey) };
+      const next = list.filter((o) => objectKeyOf(o) !== key);
+      setActiveView((cur) =>
+        cur.kind === "design" && cur.key === key ? { kind: "objects" } : cur
+      );
+      return { ...prev, [cid]: next };
     });
-    setSelectedObjectByConn((prev) => ({ ...prev, [cid]: keepKey }));
+    setDirtyDesignKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const handleCloseAllDocTabs = useCallback(() => {
+    const cid = activeConnIdRef.current;
+    if (!cid) return;
+    setOpenObjectsByConn((prev) => ({ ...prev, [cid]: [] }));
+    setOpenDesignsByConn((prev) => ({ ...prev, [cid]: [] }));
+    setActiveView({ kind: "objects" });
   }, []);
 
   const handleObjectDirtyChange = useCallback((key: string, dirty: boolean) => {
@@ -468,10 +534,20 @@ export function DatabaseWorkspace() {
     });
   }, []);
 
+  const handleDesignDirtyChange = useCallback((key: string, dirty: boolean) => {
+    setDirtyDesignKeys((prev) => {
+      if (prev.has(key) === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
   const handleOpenQueryWithSql = (sql: string, title = "") => {
     setSeedQuery((prev) => ({ nonce: prev.nonce + 1, text: sql, title }));
     setQueryBottomTab("result");
-    setSubTab("query");
+    setActiveView({ kind: "query" });
   };
 
   const handleOpenImportTable = (obj: DbObjectSummaryDto) => {
@@ -506,10 +582,10 @@ export function DatabaseWorkspace() {
         database: pendingTableAction.obj.database ?? selectedConn.database ?? null,
         maxRows: 1,
       });
-      const label = pendingTableAction.action === "truncate" ? "已清空表" : "已删除表";
-      notify("success", `${label}：${pendingTableAction.obj.name}`);
+      notify("success", `${pendingTableAction.action === "truncate" ? "已清空表" : "已删除表"}：${pendingTableAction.obj.name}`);
       if (pendingTableAction.action === "drop") {
         handleCloseObjectTab(objectKeyOf(pendingTableAction.obj));
+        handleCloseDesignTab(objectKeyOf(pendingTableAction.obj));
       }
       setPendingTableAction(null);
       await loadSchemaAndMetrics(selectedConn.id, false);
@@ -517,6 +593,33 @@ export function DatabaseWorkspace() {
       notify("error", "执行表操作失败", err instanceof Error ? err.message : String(err));
     } finally {
       setRunningTableAction(false);
+    }
+  };
+
+  const handleOpenDuplicate = (obj: DbObjectSummaryDto) => {
+    setDupTarget(obj);
+    setDupName(`${obj.name}_copy`);
+    setDupIncludeData(false);
+  };
+
+  const handleConfirmDuplicate = async () => {
+    if (!dupTarget || !selectedConn || !dupName.trim()) return;
+    setDupBusy(true);
+    try {
+      const stmts = buildDuplicateTableSql(selectedConn.engine, dupTarget.schema, dupTarget.name, dupName.trim(), dupIncludeData);
+      for (const sql of stmts) {
+        await riffwaveApi.dbExecuteQuery(selectedConn.id, sql, {
+          database: dupTarget.database ?? selectedConn.database ?? null,
+          maxRows: 1,
+        });
+      }
+      notify("success", `已复制表：${dupName.trim()}`);
+      setDupTarget(null);
+      await loadSchemaAndMetrics(selectedConn.id, false);
+    } catch (err) {
+      notify("error", "复制表失败", err instanceof Error ? err.message : String(err));
+    } finally {
+      setDupBusy(false);
     }
   };
 
@@ -530,17 +633,6 @@ export function DatabaseWorkspace() {
     }
     return Array.from(set);
   }, [schemaTree]);
-
-  const tabItems: ReadonlyArray<SegmentedTabItem<DbSubTab>> = useMemo(
-    () => [
-      { id: "overview", label: "概览监控", icon: Activity },
-      { id: "browser", label: "数据与结构", icon: Table2, badge: openObjectTabs.length || undefined, badgeTone: "neutral" },
-      { id: "query", label: "查询控制台", icon: TerminalSquare },
-      ...(isSqlEngine ? ([{ id: "er", label: "ER 关系图", icon: GitFork }] as const) : []),
-      { id: "mcp", label: "MCP 服务", icon: PlugZap },
-    ],
-    [isSqlEngine, openObjectTabs.length]
-  );
 
   const envBadge = selectedConn ? envBadgeStyle(selectedConn.environment) : null;
   const connDot =
@@ -562,7 +654,7 @@ export function DatabaseWorkspace() {
             loadingSchema={loadingSchema}
             expandingDb={expandingDb}
             savedQueryCount={savedQueries.length}
-            selectedObjectKey={selectedObjectKey}
+            selectedObjectKey={activeTableKey || (activeView.kind === "design" ? activeView.key : "")}
             dirtyObjectKeys={dirtyObjectKeys}
             testingConnId={testingConnId}
             onSelectConnection={(id) => {
@@ -589,12 +681,28 @@ export function DatabaseWorkspace() {
             onOpenCreateTable={() => setCreateTableOpen(true)}
             onSelectObject={(obj, mode) => handleSelectObject(obj, mode)}
             onOpenObjectInNewTab={(obj, mode) => handleSelectObject(obj, mode)}
+            onOpenDesignTable={handleOpenDesignTable}
+            onDuplicateTable={handleOpenDuplicate}
+            onDumpSql={(tables) => {
+              setDumpInitialTables(tables);
+              setDumpModalOpen(true);
+            }}
+            onOpenObjectsGrid={(dbName) => {
+              setObjectsDbFilter(dbName ?? null);
+              setActiveView({ kind: "objects" });
+            }}
+            onOpenCreateDatabase={() => setCreateDbOpen(true)}
+            onOpenSqlFileRunner={(dbName) => {
+              setSqlRunnerDb(dbName ?? selectedConn?.database ?? "");
+              setSqlRunnerOpen(true);
+            }}
+            onOpenEr={() => setActiveView({ kind: "er" })}
             onOpenQueryWithSql={handleOpenQueryWithSql}
             onOpenImportTable={handleOpenImportTable}
             onRunTableAction={handleRequestTableAction}
             onOpenSavedQueries={() => {
               setQueryBottomTab("saved");
-              setSubTab("query");
+              setActiveView({ kind: "query" });
             }}
             onOpenAuditLog={() => setAuditOpen(true)}
           />
@@ -603,20 +711,20 @@ export function DatabaseWorkspace() {
             value={sidebarWidth}
             min={210}
             max={440}
-            defaultValue={276}
+            defaultValue={280}
             onChange={setSidebarWidth}
             ariaLabel="调整数据库连接栏宽度"
           />
         </>
       )}
 
-      <section className="flex-1 flex flex-col min-w-0 min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
-        {/* Top Bar */}
+      <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
+        {/* Navicat Main Action Ribbon */}
         <header
-          className="h-[42px] px-3.5 border-b flex items-center justify-between gap-2.5 shrink-0"
+          className="h-[42px] px-3 border-b flex items-center justify-between gap-2 shrink-0 overflow-x-auto rw-scroll-x"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
@@ -634,10 +742,10 @@ export function DatabaseWorkspace() {
                   setEditingConn(selectedConn);
                   setEditorOpen(true);
                 }}
-                className="flex items-center gap-2 min-w-0 px-2 py-1 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex items-center gap-1.5 min-w-0 px-2 py-1 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
               >
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: connDot }} />
-                <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate max-w-[150px]">
+                <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate max-w-[140px]">
                   {selectedConn.name}
                 </span>
                 <span className="rw-badge text-micro font-mono-code shrink-0" style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }}>
@@ -649,178 +757,505 @@ export function DatabaseWorkspace() {
                   </span>
                 )}
                 {selectedConn.readOnly && <Lock className="w-3 h-3 text-[var(--status-warn)] shrink-0" />}
-                {selectedConn.sshHostId && (
-                  <span className="text-micro font-mono-code text-[var(--accent-cyan)] hidden xl:inline">SSH</span>
-                )}
               </button>
             ) : (
               <span className="text-body-sm font-medium text-[var(--text-muted)]">DB Studio</span>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 overflow-x-auto rw-scroll-x">
-            <SegmentedTabs items={tabItems} activeId={subTab} onChange={setSubTab} ariaLabel="数据库管理视图切换" />
-            <button
-              type="button"
-              onClick={() => setQuickOpen(true)}
-              className="rw-btn py-1 px-2 text-footnote shrink-0"
-              title="快速跳转表、视图、查询与连接 (Ctrl+Shift+O)"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">跳转</span>
-            </button>
-            {selectedConn && subTab !== "mcp" && subTab !== "er" && (
+          {selectedConn && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveView({ kind: "query" })}
+                className="rw-btn py-1 px-2 text-caption shrink-0"
+                style={activeView.kind === "query" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
+              >
+                <TerminalSquare className="w-3.5 h-3.5" />
+                <span>查询</span>
+              </button>
+              {isSqlEngine && !selectedConn.readOnly && (
+                <button type="button" onClick={() => setCreateTableOpen(true)} className="rw-btn py-1 px-2 text-caption shrink-0">
+                  <Plus className="w-3.5 h-3.5 text-[var(--status-ok)]" />
+                  <span>新建表</span>
+                </button>
+              )}
+              {isSqlEngine && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView({ kind: "er" })}
+                    className="rw-btn py-1 px-2 text-caption shrink-0"
+                    style={activeView.kind === "er" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
+                  >
+                    <GitFork className="w-3.5 h-3.5" />
+                    <span>ER 模型</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setDumpInitialTables(undefined); setDumpModalOpen(true); }}
+                    className="rw-btn py-1 px-2 text-caption shrink-0 hidden md:inline-flex"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>转储</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setSqlRunnerDb(selectedConn.database ?? ""); setSqlRunnerOpen(true); }}
+                    className="rw-btn py-1 px-2 text-caption shrink-0 hidden lg:inline-flex"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5" />
+                    <span>运行 SQL</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareOpen(true)}
+                    className="rw-btn py-1 px-2 text-caption shrink-0 hidden xl:inline-flex"
+                  >
+                    <GitCompareArrows className="w-3.5 h-3.5" />
+                    <span>对比</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveView({ kind: "overview" })}
+                className="rw-btn py-1 px-2 text-caption shrink-0"
+                style={activeView.kind === "overview" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">监控</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView({ kind: "mcp" })}
+                className="rw-btn py-1 px-2 text-caption shrink-0"
+                style={activeView.kind === "mcp" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
+              >
+                <PlugZap className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">MCP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickOpen(true)}
+                className="rw-btn rw-btn-ghost p-1.5 shrink-0"
+                title="快速跳转 (Ctrl+Shift+O)"
+                aria-label="快速跳转"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 disabled={loadingSchema || loadingMetrics}
                 onClick={() => void loadSchemaAndMetrics(selectedConn.id, true)}
-                className="rw-btn py-1 px-2.5 text-footnote shrink-0"
+                className="rw-btn rw-btn-ghost p-1.5 shrink-0"
+                title="刷新连接与 Schema"
+                aria-label="刷新"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingSchema || loadingMetrics ? "animate-spin" : ""}`} />
-                <span className="hidden sm:inline">刷新</span>
+              </button>
+            </div>
+          )}
+        </header>
+
+        {/* Unified Navicat Multi-Document Tab Strip */}
+        {selectedConn && activeView.kind !== "mcp" && (
+          <div
+            className="h-[32px] px-2 border-b flex items-center justify-between gap-2 shrink-0"
+            style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="flex items-center gap-1 overflow-x-auto rw-scroll-x min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setActiveView({ kind: "objects" })}
+                className="inline-flex items-center gap-1.5 h-[24px] px-2 rounded-[var(--radius-xs)] border text-caption shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: activeView.kind === "objects" ? "var(--bg-selected)" : "transparent",
+                  borderColor: activeView.kind === "objects" ? "var(--border-default)" : "transparent",
+                  color: activeView.kind === "objects" ? "var(--text-primary)" : "var(--text-muted)",
+                  fontWeight: activeView.kind === "objects" ? 600 : 500,
+                }}
+              >
+                <Database className="w-3 h-3 text-[var(--accent-primary)]" />
+                <span>对象{objectsDbFilter ? ` · ${objectsDbFilter}` : ""}</span>
+              </button>
+
+              {openObjectTabs.map((t) => {
+                const active = activeView.kind === "table" && activeView.key === t.key;
+                const dirty = dirtyObjectKeys.has(t.key);
+                return (
+                  <div
+                    key={`tbl-${t.key}`}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) { e.preventDefault(); handleCloseObjectTab(t.key); }
+                    }}
+                    className="inline-flex items-center gap-1 h-[24px] px-2 rounded-[var(--radius-xs)] border text-caption shrink-0"
+                    style={{
+                      backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                      borderColor: active ? "var(--border-default)" : "transparent",
+                      color: active ? "var(--text-primary)" : "var(--text-muted)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      title={t.obj.comment ? `${t.obj.name} — ${t.obj.comment}` : t.obj.name}
+                      onClick={() => setActiveView({ kind: "table", key: t.key })}
+                      className="inline-flex items-center gap-1.5 cursor-pointer font-mono-code whitespace-nowrap"
+                      style={{ fontWeight: active ? 600 : 500 }}
+                    >
+                      {t.obj.objectType === "view" ? <Eye className="w-3 h-3 text-[var(--accent-violet)]" /> : <Table2 className="w-3 h-3 text-[var(--accent-cyan)]" />}
+                      <span>{t.obj.name}</span>
+                      {dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />}
+                    </button>
+                    <button type="button" onClick={() => handleCloseObjectTab(t.key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={`关闭 ${t.obj.name}`}>
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {openDesignTabs.map((o) => {
+                const key = objectKeyOf(o);
+                const active = activeView.kind === "design" && activeView.key === key;
+                const dirty = dirtyDesignKeys.has(key);
+                return (
+                  <div
+                    key={`des-${key}`}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) { e.preventDefault(); handleCloseDesignTab(key); }
+                    }}
+                    className="inline-flex items-center gap-1 h-[24px] px-2 rounded-[var(--radius-xs)] border text-caption shrink-0"
+                    style={{
+                      backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                      borderColor: active ? "var(--border-default)" : "transparent",
+                      color: active ? "var(--text-primary)" : "var(--text-muted)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      title={o.comment ? `设计表：${o.name} — ${o.comment}` : `设计表：${o.name}`}
+                      onClick={() => setActiveView({ kind: "design", key })}
+                      className="inline-flex items-center gap-1.5 cursor-pointer font-mono-code whitespace-nowrap"
+                      style={{ fontWeight: active ? 600 : 500 }}
+                    >
+                      <Wrench className="w-3 h-3 text-[var(--accent-primary)]" />
+                      <span>设计 · {o.name}</span>
+                      {dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />}
+                    </button>
+                    <button type="button" onClick={() => handleCloseDesignTab(key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={`关闭设计 ${o.name}`}>
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {queryMounted && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView({ kind: "query" })}
+                  className="inline-flex items-center gap-1.5 h-[24px] px-2 rounded-[var(--radius-xs)] border text-caption shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: activeView.kind === "query" ? "var(--bg-selected)" : "transparent",
+                    borderColor: activeView.kind === "query" ? "var(--border-default)" : "transparent",
+                    color: activeView.kind === "query" ? "var(--text-primary)" : "var(--text-muted)",
+                    fontWeight: activeView.kind === "query" ? 600 : 500,
+                  }}
+                >
+                  <TerminalSquare className="w-3 h-3 text-[var(--accent-primary)]" />
+                  <span>查询台</span>
+                </button>
+              )}
+
+              {erMounted && isSqlEngine && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView({ kind: "er" })}
+                  className="inline-flex items-center gap-1.5 h-[24px] px-2 rounded-[var(--radius-xs)] border text-caption shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: activeView.kind === "er" ? "var(--bg-selected)" : "transparent",
+                    borderColor: activeView.kind === "er" ? "var(--border-default)" : "transparent",
+                    color: activeView.kind === "er" ? "var(--text-primary)" : "var(--text-muted)",
+                    fontWeight: activeView.kind === "er" ? 600 : 500,
+                  }}
+                >
+                  <GitFork className="w-3 h-3 text-[var(--accent-cyan)]" />
+                  <span>ER 模型</span>
+                </button>
+              )}
+            </div>
+
+            {(openObjectTabs.length > 0 || openDesignTabs.length > 0) && (
+              <button
+                type="button"
+                onClick={handleCloseAllDocTabs}
+                className="text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                title="关闭所有表与设计标签"
+              >
+                关闭全部
               </button>
             )}
           </div>
-        </header>
-
-        {subTab === "mcp" && (
-          <DbMcpServerView
-            isTauri={isTauri}
-            connections={connections}
-            schemaTree={schemaTree}
-            liveEvents={mcpEvents}
-            onConnectionsUpdated={setConnections}
-            onOpenAuditLog={() => setAuditOpen(true)}
-            onNotify={notify}
-          />
         )}
 
-        {subTab !== "mcp" && !selectedConn && (
-          <NoConnectionsEmptyState
-            onAddConnection={() => {
-              setEditingConn(null);
-              setInitialEngine("postgres");
-              setEditorOpen(true);
-            }}
-            onQuickAddSqlite={() => {
-              setEditingConn(null);
-              setInitialEngine("sqlite");
-              setEditorOpen(true);
-            }}
-          />
-        )}
-
-        {subTab === "overview" && selectedConn && (
-          <DbOverviewView
-            connection={selectedConn}
-            isTauri={isTauri}
-            isVisible={isWorkspaceVisible}
-            metrics={metrics}
-            loadingMetrics={loadingMetrics}
-            metricsError={metricsError}
-            schemaTree={schemaTree}
-            onRefresh={() => void loadSchemaAndMetrics(selectedConn.id, true)}
-            onTestConnection={() => void handleQuickTestConnection(selectedConn)}
-            onOpenQuery={() => setSubTab("query")}
-            onOpenQueryWithSql={handleOpenQueryWithSql}
-            onOpenBrowser={() => setSubTab("browser")}
-            onOpenObject={(obj, mode) => handleSelectObject(obj, mode)}
-            onOpenCreateTable={() => setCreateTableOpen(true)}
-            onEditConnection={() => {
-              setEditingConn(selectedConn);
-              setEditorOpen(true);
-            }}
-          />
-        )}
-
-        {subTab === "browser" && selectedConn && (
-          <DataBrowserView
-            connection={selectedConn}
-            isVisible={isWorkspaceVisible}
-            schemaTree={schemaTree}
-            selectedObject={selectedObject}
-            openTabs={openObjectTabs}
-            dirtyObjectKeys={dirtyObjectKeys}
-            initialSubMode={browserSubMode}
-            openImportNonce={importNonce}
-            onStructureLoaded={handleStructureLoaded}
-            onSelectObject={(obj, mode, opts) => handleSelectObject(obj, mode ?? "data", opts)}
-            onCloseTab={handleCloseObjectTab}
-            onCloseOtherTabs={handleCloseOtherObjectTabs}
-            onDirtyChange={handleObjectDirtyChange}
-            onSchemaChanged={() => void loadSchemaAndMetrics(selectedConn.id, false)}
-            onOpenCreateTable={() => setCreateTableOpen(true)}
-            onNotify={notify}
-          />
-        )}
-
-        {subTab === "query" && selectedConn && (
-          <Suspense
-            fallback={
-              <div
-                className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]"
-                style={{ backgroundColor: "var(--bg-canvas)" }}
-              >
-                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-                <span>加载 SQL 控制台…</span>
-              </div>
-            }
-          >
-            <LazyQueryConsoleView
-              connection={selectedConn}
+        {/* Main Workspace Stage (preserves QueryConsole & ER Canvas state via rw-workspace-pane) */}
+        <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden relative">
+          {activeView.kind === "mcp" && (
+            <DbMcpServerView
+              isTauri={isTauri}
+              connections={connections}
               schemaTree={schemaTree}
-              tableStructureCache={structCacheByConn[selectedConn.id] ?? {}}
-              savedQueries={savedQueries}
-              history={history}
-              initialBottomTab={queryBottomTab}
-              seedQueryNonce={seedQuery.nonce}
-              seedQueryText={seedQuery.text}
-              seedQueryTitle={seedQuery.title}
-              onStructureLoaded={handleStructureLoaded}
-              onRefreshSavedAndHistory={() => void refreshSavedAndHistory(selectedConn.id)}
+              liveEvents={mcpEvents}
+              onConnectionsUpdated={setConnections}
+              onOpenAuditLog={() => setAuditOpen(true)}
               onNotify={notify}
             />
-          </Suspense>
-        )}
+          )}
 
-        {subTab === "er" && selectedConn && isSqlEngine && (
-          <ErDiagramView
-            connection={selectedConn}
-            schemaTree={schemaTree}
-            onStructureLoaded={handleStructureLoaded}
-            onOpenTable={(obj, mode) => handleSelectObject(obj, mode)}
-            onOpenQueryWithSql={handleOpenQueryWithSql}
-            onNotify={notify}
-          />
-        )}
+          {activeView.kind !== "mcp" && !selectedConn && (
+            <NoConnectionsEmptyState
+              onAddConnection={() => {
+                setEditingConn(null);
+                setInitialEngine("postgres");
+                setEditorOpen(true);
+              }}
+              onQuickAddSqlite={() => {
+                setEditingConn(null);
+                setInitialEngine("sqlite");
+                setEditorOpen(true);
+              }}
+            />
+          )}
+
+          {activeView.kind === "overview" && selectedConn && (
+            <DbOverviewView
+              connection={selectedConn}
+              isTauri={isTauri}
+              isVisible={isWorkspaceVisible}
+              metrics={metrics}
+              loadingMetrics={loadingMetrics}
+              metricsError={metricsError}
+              schemaTree={schemaTree}
+              onRefresh={() => void loadSchemaAndMetrics(selectedConn.id, true)}
+              onTestConnection={() => void handleQuickTestConnection(selectedConn)}
+              onOpenQuery={() => setActiveView({ kind: "query" })}
+              onOpenQueryWithSql={handleOpenQueryWithSql}
+              onOpenBrowser={() => setActiveView({ kind: "objects" })}
+              onOpenObject={(obj, mode) => handleSelectObject(obj, mode)}
+              onOpenCreateTable={() => setCreateTableOpen(true)}
+              onEditConnection={() => {
+                setEditingConn(selectedConn);
+                setEditorOpen(true);
+              }}
+            />
+          )}
+
+          {activeView.kind === "objects" && selectedConn && (
+            <DbObjectsGridView
+              connection={selectedConn}
+              schemaTree={schemaTree}
+              databaseFilter={objectsDbFilter}
+              onOpenTable={(obj) => handleSelectObject(obj, "data")}
+              onDesignTable={handleOpenDesignTable}
+              onDuplicateTable={handleOpenDuplicate}
+              onDumpSql={(tables) => { setDumpInitialTables(tables); setDumpModalOpen(true); }}
+              onTableAction={handleRequestTableAction}
+              onCreateTable={() => setCreateTableOpen(true)}
+              onOpenEr={() => setActiveView({ kind: "er" })}
+            />
+          )}
+
+          {activeView.kind === "table" && selectedConn && (
+            <DataBrowserView
+              connection={selectedConn}
+              isVisible={isWorkspaceVisible}
+              schemaTree={schemaTree}
+              selectedObject={selectedObject}
+              openTabs={openObjectTabs}
+              dirtyObjectKeys={dirtyObjectKeys}
+              initialSubMode={browserSubMode}
+              openImportNonce={importNonce}
+              hideInternalTabs
+              onStructureLoaded={handleStructureLoaded}
+              onSelectObject={(obj, mode, opts) => handleSelectObject(obj, mode ?? "data", opts)}
+              onOpenDesignTable={handleOpenDesignTable}
+              onOpenQueryWithSql={handleOpenQueryWithSql}
+              onCloseTab={handleCloseObjectTab}
+              onDirtyChange={handleObjectDirtyChange}
+              onSchemaChanged={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+              onOpenCreateTable={() => setCreateTableOpen(true)}
+              onNotify={notify}
+            />
+          )}
+
+          {activeView.kind === "design" && selectedConn && activeDesignObj && (
+            <TableDesignerView
+              key={`${selectedConn.id}:${activeView.key}`}
+              connection={selectedConn}
+              schemaTree={schemaTree}
+              target={activeDesignObj}
+              onSaved={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+              onDuplicateTable={handleOpenDuplicate}
+              onDropped={() => {
+                handleCloseObjectTab(activeView.key);
+                handleCloseDesignTab(activeView.key);
+              }}
+              onDirtyChange={(dirty) => handleDesignDirtyChange(activeView.key, dirty)}
+              onNotify={notify}
+            />
+          )}
+
+          {queryMounted && selectedConn && (
+            <div className={activeView.kind === "query" ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"} aria-hidden={activeView.kind !== "query" || undefined}>
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-canvas)" }}>
+                    <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
+                    <span>加载 SQL 控制台…</span>
+                  </div>
+                }
+              >
+                <LazyQueryConsoleView
+                  connection={selectedConn}
+                  schemaTree={schemaTree}
+                  tableStructureCache={structCacheByConn[selectedConn.id] ?? {}}
+                  savedQueries={savedQueries}
+                  history={history}
+                  initialBottomTab={queryBottomTab}
+                  seedQueryNonce={seedQuery.nonce}
+                  seedQueryText={seedQuery.text}
+                  seedQueryTitle={seedQuery.title}
+                  onStructureLoaded={handleStructureLoaded}
+                  onRefreshSavedAndHistory={() => void refreshSavedAndHistory(selectedConn.id)}
+                  onNotify={notify}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          {erMounted && selectedConn && isSqlEngine && (
+            <div className={activeView.kind === "er" ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"} aria-hidden={activeView.kind !== "er" || undefined}>
+              <ErDiagramView
+                connection={selectedConn}
+                schemaTree={schemaTree}
+                onStructureLoaded={handleStructureLoaded}
+                onOpenTable={(obj, mode) => handleSelectObject(obj, mode)}
+                onOpenDesignTable={handleOpenDesignTable}
+                onOpenQueryWithSql={handleOpenQueryWithSql}
+                onNotify={notify}
+              />
+            </div>
+          )}
+        </div>
       </section>
 
+      {/* Modals */}
       <ConnectionEditorModal
         open={editorOpen}
         editingConnection={editingConn}
         initialEngine={initialEngine}
         isTauri={isTauri}
-        onClose={() => {
-          setEditorOpen(false);
-          setEditingConn(null);
-        }}
+        onClose={() => { setEditorOpen(false); setEditingConn(null); }}
         onSave={handleSaveConnection}
         onDelete={handleDeleteConnection}
       />
 
       {selectedConn && isSqlEngine && (
-        <CreateTableModal
-          open={createTableOpen}
-          connection={selectedConn}
-          schemas={availableSchemas}
-          defaultDatabase={selectedConn.database}
-          onClose={() => setCreateTableOpen(false)}
-          onCreated={(obj) => {
-            void loadSchemaAndMetrics(selectedConn.id, false);
-            handleSelectObject(obj, "data");
-          }}
-          onNotify={notify}
-        />
+        <>
+          <CreateTableModal
+            open={createTableOpen}
+            connection={selectedConn}
+            schemas={availableSchemas}
+            defaultDatabase={selectedConn.database}
+            onClose={() => setCreateTableOpen(false)}
+            onCreated={(obj) => {
+              void loadSchemaAndMetrics(selectedConn.id, false);
+              handleSelectObject(obj, "data");
+            }}
+            onNotify={notify}
+          />
+          <CreateDatabaseModal
+            open={createDbOpen}
+            connection={selectedConn}
+            onClose={() => setCreateDbOpen(false)}
+            onCreated={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+            onNotify={notify}
+          />
+          <SqlDumpModal
+            open={dumpModalOpen}
+            connection={selectedConn}
+            schemaTree={schemaTree}
+            initialTables={dumpInitialTables}
+            onClose={() => setDumpModalOpen(false)}
+            onNotify={notify}
+          />
+          <SqlFileRunnerModal
+            open={sqlRunnerOpen}
+            connection={selectedConn}
+            database={sqlRunnerDb || selectedConn.database || ""}
+            onClose={() => setSqlRunnerOpen(false)}
+            onLoadIntoEditor={(sql, title) => handleOpenQueryWithSql(sql, title)}
+            onSendErrorToAi={(sql, errMsg) => {
+              handoffToAi({
+                id: `diag-db-sql-${Date.now()}`,
+                source: "db_query_error",
+                severity: "error",
+                title: `SQL 脚本执行失败：${selectedConn.name}`,
+                summary: errMsg,
+                createdAt: new Date().toLocaleTimeString(),
+                metadata: { engine: selectedConn.engine, database: sqlRunnerDb },
+                rawExcerpt: `${sql}\n\nERROR:\n${errMsg}`,
+                suggestedPromptZh: "请分析这条 SQL 脚本执行失败的原因并给出修复后的 SQL。",
+              });
+            }}
+            onFinished={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+          />
+          <SchemaCompareModal
+            open={compareOpen}
+            connection={selectedConn}
+            schemaTree={schemaTree}
+            onOpenQueryWithSql={handleOpenQueryWithSql}
+            onClose={() => setCompareOpen(false)}
+            onNotify={notify}
+          />
+        </>
+      )}
+
+      {/* Duplicate Table Dialog */}
+      {dupTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "var(--backdrop-color)" }}
+          onPointerDown={() => !dupBusy && setDupTarget(null)}
+        >
+          <div
+            className="w-[420px] max-w-[92vw] rounded-[var(--radius-lg)] border p-4 space-y-3"
+            style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-body-sm font-semibold">
+                <Copy className="w-4 h-4 text-[var(--accent-primary)]" />
+                复制表：{dupTarget.name}
+              </div>
+              <button type="button" onClick={() => setDupTarget(null)} className="rw-btn rw-btn-ghost p-1"><X className="w-4 h-4" /></button>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-caption text-[var(--text-muted)]">新表名</span>
+              <input autoFocus type="text" value={dupName} onChange={(e) => setDupName(e.target.value)} className="rw-input w-full py-1.5 px-2.5 font-mono-code text-footnote" />
+            </label>
+            <label className="inline-flex items-center gap-2 text-footnote cursor-pointer">
+              <input type="checkbox" checked={dupIncludeData} onChange={(e) => setDupIncludeData(e.target.checked)} />
+              同时复制表内数据（结构 + 数据）
+            </label>
+            <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+              <button type="button" disabled={dupBusy} onClick={() => setDupTarget(null)} className="rw-btn py-1 px-3 text-footnote">取消</button>
+              <button type="button" disabled={dupBusy || !dupName.trim()} onClick={() => void handleConfirmDuplicate()} className="rw-btn rw-btn-primary py-1 px-4 text-footnote">
+                {dupBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                确认复制
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <SqlPreviewModal
@@ -836,11 +1271,7 @@ export function DatabaseWorkspace() {
         onConfirm={() => void handleConfirmTableAction()}
       />
 
-      <DbAuditLogModal
-        open={auditOpen}
-        connections={connections}
-        onClose={() => setAuditOpen(false)}
-      />
+      <DbAuditLogModal open={auditOpen} connections={connections} onClose={() => setAuditOpen(false)} />
 
       <DbQuickOpenModal
         open={quickOpen}

@@ -228,6 +228,144 @@ pub fn rename_path(
     })
 }
 
+/// Copies a file or directory strictly inside `workspace_root`.
+///
+/// If the destination already exists, automatically picks a sibling copy suffix
+/// (`foo copy.rs`, `foo copy 2.rs`, etc.) so copying never clobbers existing files.
+/// Rejects copying the workspace root or copying a directory into its own descendant.
+pub fn copy_path(
+    workspace_root: &Path,
+    src_relative_path: &Path,
+    dest_relative_path: &Path,
+) -> Result<FsOpResult> {
+    let canon_root = resolve_workspace_root(workspace_root)?;
+    let src_abs = resolve_safe_path(&canon_root, src_relative_path)?;
+
+    if src_abs == canon_root {
+        return Err(CodeError::InvalidPath {
+            path: src_relative_path.display().to_string(),
+            reason: "cannot copy the workspace root directory".to_string(),
+        });
+    }
+
+    let src_meta = fs::symlink_metadata(&src_abs).map_err(|e| CodeError::io_path(&src_abs, e))?;
+    let is_dir = src_meta.is_dir();
+
+    let dest_confined = resolve_confined_internal(&canon_root, dest_relative_path)?;
+    if dest_confined == canon_root {
+        return Err(CodeError::InvalidPath {
+            path: dest_relative_path.display().to_string(),
+            reason: "cannot copy onto the workspace root directory".to_string(),
+        });
+    }
+
+    let dest_parent = dest_confined.parent().ok_or_else(|| CodeError::InvalidPath {
+        path: dest_relative_path.display().to_string(),
+        reason: "destination path has no parent directory".to_string(),
+    })?;
+    if !dest_parent.exists() {
+        fs::create_dir_all(dest_parent).map_err(|e| CodeError::io_path(dest_parent, e))?;
+    }
+    let canon_dest_parent =
+        fs::canonicalize(dest_parent).map_err(|e| CodeError::io_path(dest_parent, e))?;
+    if !canon_dest_parent.starts_with(&canon_root) {
+        return Err(CodeError::PathOutsideWorkspace {
+            workspace: strip_windows_verbatim_prefix(&canon_root),
+            path: dest_relative_path.display().to_string(),
+        });
+    }
+
+    let base_name = dest_confined
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CodeError::InvalidPath {
+            path: dest_relative_path.display().to_string(),
+            reason: "destination path has no valid file name".to_string(),
+        })?;
+
+    let final_dest = resolve_non_colliding_copy_target(&canon_dest_parent, base_name, is_dir)?;
+
+    if is_dir && final_dest.starts_with(&src_abs) {
+        return Err(CodeError::InvalidPath {
+            path: dest_relative_path.display().to_string(),
+            reason: "cannot copy a directory into its own descendant".to_string(),
+        });
+    }
+
+    if is_dir {
+        copy_dir_recursive(&src_abs, &final_dest, 0)?;
+    } else {
+        fs::copy(&src_abs, &final_dest).map_err(|e| CodeError::io_path(&final_dest, e))?;
+    }
+
+    Ok(FsOpResult {
+        path: to_relative_slash_path(&canon_root, &final_dest),
+        is_dir,
+    })
+}
+
+fn resolve_non_colliding_copy_target(
+    parent: &Path,
+    base_name: &str,
+    is_dir: bool,
+) -> Result<std::path::PathBuf> {
+    let direct = parent.join(base_name);
+    if direct.symlink_metadata().is_err() {
+        return Ok(direct);
+    }
+
+    let (stem, ext) = if !is_dir {
+        match base_name.rfind('.') {
+            Some(idx) if idx > 0 => (&base_name[..idx], &base_name[idx..]),
+            _ => (base_name, ""),
+        }
+    } else {
+        (base_name, "")
+    };
+
+    for idx in 1..=500usize {
+        let candidate_name = if idx == 1 {
+            format!("{stem} copy{ext}")
+        } else {
+            format!("{stem} copy {idx}{ext}")
+        };
+        let cand = parent.join(&candidate_name);
+        if cand.symlink_metadata().is_err() {
+            return Ok(cand);
+        }
+    }
+    Err(CodeError::AlreadyExists {
+        path: base_name.to_string(),
+    })
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(CodeError::InvalidPath {
+            path: src.display().to_string(),
+            reason: "directory nesting depth limit exceeded while copying".to_string(),
+        });
+    }
+    fs::create_dir_all(dst).map_err(|e| CodeError::io_path(dst, e))?;
+    for entry in fs::read_dir(src).map_err(|e| CodeError::io_path(src, e))? {
+        let entry = entry.map_err(|e| CodeError::io_path(src, e))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| CodeError::io_path(&entry.path(), e))?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &target, depth + 1)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target).map_err(|e| CodeError::io_path(&target, e))?;
+        }
+    }
+    Ok(())
+}
+
 /// Deletes a file, symlink, or directory strictly inside `workspace_root`.
 ///
 /// Always rejects deleting the workspace root itself or paths escaping the workspace.

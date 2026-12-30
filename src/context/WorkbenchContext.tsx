@@ -92,18 +92,8 @@ export interface PendingModuleTransition {
   wasRailHidden: boolean;
 }
 
-export interface ActiveEditorStatus {
-  path: string;
-  language: string;
-  content: string;
-  line: number;
-  col: number;
-  totalLines: number;
-  eol: "LF" | "CRLF";
-  onOpenFile: (path: string, line?: number) => void;
-  onJumpLine: (line: number) => void;
-  siblingFiles?: string[];
-}
+import { useActiveEditorPath, setActiveEditorStatus as publishActiveEditorStatus, type ActiveEditorStatus } from "@/lib/editor-status-store";
+export type { ActiveEditorStatus };
 
 export interface WorkbenchPreferences {
   language: AppLanguage;
@@ -681,7 +671,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const [splashReplayNonce, setSplashReplayNonce] = useState(0);
   const [splashCinematic, setSplashCinematic] = useState(false);
   const [splashFlying, setSplashFlying] = useState(false);
-  const [activeEditorStatus, setActiveEditorStatus] = useState<ActiveEditorStatus | null>(null);
+  const activeEditorPath = useActiveEditorPath();
+  const setActiveEditorStatus = publishActiveEditorStatus;
   const [modelHubOpen, setModelHubOpen] = useState(false);
   const [modelHubTab, setModelHubTab] = useState<ModelHubTab>("providers");
   const [pluginsHubOpen, setPluginsHubOpen] = useState(false);
@@ -861,13 +852,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
           const nextEnabled = normalizeEnabledModules([...currentEnabled, railId]);
           setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
           emitImmediateModuleAdd(railId, currentEnabled);
-          runViewTransition(
-            () => {
-              setActiveTabState(tab);
-              setLaunchpadOpen(false);
-            },
-            { kind: "fade" }
-          );
+          setActiveTabState(tab);
+          setLaunchpadOpen(false);
           notify("info", `已自动开启「${meta.nameZh}」`, "可在设置中心随时调整显示的模块");
           return;
         }
@@ -879,25 +865,15 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
               const nextEnabled = normalizeEnabledModules([...latest, railId]);
               setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
               emitImmediateModuleAdd(railId, latest);
-              runViewTransition(
-                () => {
-                  setActiveTabState(tab);
-                  setLaunchpadOpen(false);
-                },
-                { kind: "fade" }
-              );
+              setActiveTabState(tab);
+              setLaunchpadOpen(false);
             },
           },
         });
         return;
       }
-      runViewTransition(
-        () => {
-          setActiveTabState(tab);
-          setLaunchpadOpen(false);
-        },
-        { kind: "fade" }
-      );
+      setActiveTabState(tab);
+      setLaunchpadOpen(false);
     },
     [emitImmediateModuleAdd, notify]
   );
@@ -2080,15 +2056,15 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     if (!isTauriRuntime()) return;
     const ws = workspacePath.trim();
     const standaloneName =
-      !ws && activeEditorStatus?.path
-        ? getPathBasename(activeEditorStatus.path)
+      !ws && activeEditorPath
+        ? getPathBasename(activeEditorPath)
         : !ws && standaloneFiles.length > 0
           ? getPathBasename(standaloneFiles[0])
           : null;
     void riffwaveApi
       .reportWindowWorkspace(ws || null, standaloneName)
       .catch(() => undefined);
-  }, [workspacePath, activeEditorStatus?.path, standaloneFiles]);
+  }, [workspacePath, activeEditorPath, standaloneFiles]);
 
   // Cross-window sync for preferences, theme preset, and recent workspaces
   useEffect(() => {
@@ -2255,7 +2231,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       replayStartupSplash,
       splashFlying,
       setSplashFlying,
-      activeEditorStatus,
+      activeEditorStatus: null,
       setActiveEditorStatus,
       modelHubOpen,
       modelHubTab,
@@ -2389,7 +2365,6 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       splashCinematic,
       replayStartupSplash,
       splashFlying,
-      activeEditorStatus,
       modelHubOpen,
       modelHubTab,
       openModelHub,

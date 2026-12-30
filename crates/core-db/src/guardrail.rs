@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::DbError;
-use crate::models::DbMcpSettings;
+use crate::models::{DbEngine, DbMcpSettings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,7 +41,18 @@ pub struct RiskAssessment {
 
 /// Strips SQL comments (`--`, `#`, `/* ... */`) and replaces string literal contents
 /// with empty quotes (`''`) so literals cannot bypass or trigger keyword classification.
+///
+/// NOTE: MySQL executable conditional comments (`/*!...*/`) are intentionally preserved
+/// (with delimiters stripped) so hidden DDL/DML inside conditional comments is always
+/// inspected and never silently stripped.
 pub fn strip_sql_comments_and_literals(sql: &str) -> String {
+    strip_sql_comments_and_literals_with_escape(sql, false)
+}
+
+pub fn strip_sql_comments_and_literals_with_escape(
+    sql: &str,
+    allow_backslash_escapes: bool,
+) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut i = 0;
@@ -66,8 +77,17 @@ pub fn strip_sql_comments_and_literals(sql: &str) -> String {
             out.push(' ');
             continue;
         }
-        // Block comment /* ... */
+        // Block comment /* ... */ — preserve MySQL executable conditional comments /*! ... */
         if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            if i + 2 < bytes.len() && bytes[i + 2] == b'!' {
+                // Skip `/*!` and optional 5-digit version prefix, expose inner SQL to classifier
+                i += 3;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                out.push(' ');
+                continue;
+            }
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -76,12 +96,44 @@ pub fn strip_sql_comments_and_literals(sql: &str) -> String {
             out.push(' ');
             continue;
         }
+        if b == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            // Closing delimiter of an unwrapped `/*!...*/` conditional comment
+            i += 2;
+            out.push(' ');
+            continue;
+        }
+        // PostgreSQL E'...' escape string literal (supports backslash escapes regardless of dialect)
+        if (b == b'E' || b == b'e')
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'\''
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            out.push('\'');
+            i += 2;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push('\'');
+            continue;
+        }
         // Single-quoted string literal
         if b == b'\'' {
             out.push('\'');
             i += 1;
             while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                if allow_backslash_escapes && bytes[i] == b'\\' && i + 1 < bytes.len() {
                     i += 2;
                     continue;
                 }
@@ -152,17 +204,28 @@ fn match_dollar_tag(slice: &[u8]) -> Option<usize> {
     None
 }
 
-/// Splits stripped SQL text into individual statements on top-level semicolons.
+/// Splits SQL text into individual statements on top-level semicolons.
 pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
+    split_sql_statements_with_escape(raw_sql, false)
+}
+
+pub fn split_sql_statements_for_engine(engine: DbEngine, raw_sql: &str) -> Vec<String> {
+    let allow_backslash = matches!(engine, DbEngine::Mysql | DbEngine::Mariadb | DbEngine::Clickhouse);
+    split_sql_statements_with_escape(raw_sql, allow_backslash)
+}
+
+pub fn split_sql_statements_with_escape(raw_sql: &str, allow_backslash_escapes: bool) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
     let bytes = raw_sql.as_bytes();
     let mut i = 0;
     let mut in_single = false;
+    let mut single_uses_backslash = false;
     let mut in_double = false;
     let mut in_backtick = false;
     let mut in_line_comment = false;
     let mut in_block_comment = false;
+    let mut dollar_tag: Option<Vec<u8>> = None;
 
     while i < bytes.len() {
         let b = bytes[i];
@@ -186,8 +249,22 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
             i += ch.len_utf8();
             continue;
         }
+        if let Some(ref tag) = dollar_tag {
+            if i + tag.len() <= bytes.len() && &bytes[i..i + tag.len()] == tag.as_slice() {
+                if let Ok(s) = std::str::from_utf8(tag) {
+                    current.push_str(s);
+                }
+                i += tag.len();
+                dollar_tag = None;
+                continue;
+            }
+            let ch = raw_sql[i..].chars().next().unwrap_or(' ');
+            current.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
         if in_single {
-            if b == b'\\' && i + 1 < bytes.len() {
+            if single_uses_backslash && b == b'\\' && i + 1 < bytes.len() {
                 current.push('\\');
                 let ch = raw_sql[i + 1..].chars().next().unwrap_or(' ');
                 current.push(ch);
@@ -202,6 +279,7 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
                     i += 1;
                 } else {
                     in_single = false;
+                    single_uses_backslash = false;
                 }
                 continue;
             }
@@ -212,7 +290,15 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
         }
         if in_double {
             if b == b'"' {
-                in_double = false;
+                current.push('"');
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'"' {
+                    current.push('"');
+                    i += 1;
+                } else {
+                    in_double = false;
+                }
+                continue;
             }
             let ch = raw_sql[i..].chars().next().unwrap_or(' ');
             current.push(ch);
@@ -221,7 +307,15 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
         }
         if in_backtick {
             if b == b'`' {
-                in_backtick = false;
+                current.push('`');
+                i += 1;
+                if i < bytes.len() && bytes[i] == b'`' {
+                    current.push('`');
+                    i += 1;
+                } else {
+                    in_backtick = false;
+                }
+                continue;
             }
             let ch = raw_sql[i..].chars().next().unwrap_or(' ');
             current.push(ch);
@@ -242,16 +336,46 @@ pub fn split_sql_statements(raw_sql: &str) -> Vec<String> {
             continue;
         }
         if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            if i + 2 < bytes.len() && bytes[i + 2] == b'!' {
+                // Keep MySQL conditional comment content visible so `;` inside is not hidden
+                current.push_str("/*!");
+                i += 3;
+                continue;
+            }
             in_block_comment = true;
             current.push_str("/*");
             i += 2;
             continue;
         }
+        if (b == b'E' || b == b'e')
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'\''
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+        {
+            in_single = true;
+            single_uses_backslash = true;
+            current.push(b as char);
+            current.push('\'');
+            i += 2;
+            continue;
+        }
         if b == b'\'' {
             in_single = true;
+            single_uses_backslash = allow_backslash_escapes;
             current.push('\'');
             i += 1;
             continue;
+        }
+        if b == b'$' {
+            if let Some(tag_len) = match_dollar_tag(&bytes[i..]) {
+                let tag = bytes[i..i + tag_len].to_vec();
+                if let Ok(s) = std::str::from_utf8(&tag) {
+                    current.push_str(s);
+                }
+                i += tag_len;
+                dollar_tag = Some(tag);
+                continue;
+            }
         }
         if b == b'"' {
             in_double = true;
@@ -296,8 +420,8 @@ fn severity_rank(kind: StatementKind) -> u8 {
     }
 }
 
-fn classify_single_sql(stmt: &str) -> RiskAssessment {
-    let cleaned = strip_sql_comments_and_literals(stmt);
+fn classify_single_sql_with_mode(stmt: &str, allow_backslash_escapes: bool) -> RiskAssessment {
+    let cleaned = strip_sql_comments_and_literals_with_escape(stmt, allow_backslash_escapes);
     let upper = cleaned
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -335,7 +459,7 @@ fn classify_single_sql(stmt: &str) -> RiskAssessment {
             blocked_by_pattern: None,
         };
     }
-    if first == "ALTER" && (has_word("DROP")) {
+    if first == "ALTER" && has_word("DROP") {
         return RiskAssessment {
             kind: StatementKind::Destructive,
             destructive_reason: Some("ALTER ... DROP permanently removes column/constraint/index".to_string()),
@@ -365,7 +489,7 @@ fn classify_single_sql(stmt: &str) -> RiskAssessment {
                 blocked_by_pattern: None,
             };
         }
-        if has_word("INSERT") || has_word("UPDATE") || has_word("DELETE") || has_word("MERGE") {
+        if has_word("INSERT") || has_word("UPDATE") || has_word("DELETE") || has_word("MERGE") || has_word("INTO") {
             return RiskAssessment {
                 kind: StatementKind::WriteDml,
                 destructive_reason: None,
@@ -399,10 +523,59 @@ fn classify_single_sql(stmt: &str) -> RiskAssessment {
             blocked_by_pattern: None,
         };
     }
-    if matches!(
-        first,
-        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "VALUES" | "TABLE"
-    ) {
+    if first == "SELECT" {
+        if has_word("OUTFILE") || has_word("DUMPFILE") {
+            return RiskAssessment {
+                kind: StatementKind::Destructive,
+                destructive_reason: Some("SELECT ... INTO OUTFILE/DUMPFILE writes files on the DB server".to_string()),
+                blocked_by_pattern: None,
+            };
+        }
+        if has_word("INTO") {
+            return RiskAssessment {
+                kind: StatementKind::WriteDml,
+                destructive_reason: None,
+                blocked_by_pattern: None,
+            };
+        }
+        if has_word("DROP") || has_word("TRUNCATE") || has_word("DELETE") || has_word("UPDATE") || has_word("INSERT") || has_word("ALTER") || has_word("CREATE") {
+            // Guards against MySQL executable conditional comments embedded inside SELECT (e.g. SELECT /*!50000 DROP TABLE x */ 1)
+            return RiskAssessment {
+                kind: StatementKind::Admin,
+                destructive_reason: Some("SELECT contains embedded mutating or DDL keywords".to_string()),
+                blocked_by_pattern: None,
+            };
+        }
+        return RiskAssessment {
+            kind: StatementKind::ReadOnly,
+            destructive_reason: None,
+            blocked_by_pattern: None,
+        };
+    }
+    if first == "EXPLAIN" {
+        if has_word("ANALYZE")
+            && (has_word("DELETE")
+                || has_word("UPDATE")
+                || has_word("INSERT")
+                || has_word("MERGE")
+                || has_word("DROP")
+                || has_word("TRUNCATE")
+                || has_word("ALTER")
+                || has_word("CREATE"))
+        {
+            return RiskAssessment {
+                kind: StatementKind::WriteDml,
+                destructive_reason: Some("EXPLAIN ANALYZE executes mutating SQL statements".to_string()),
+                blocked_by_pattern: None,
+            };
+        }
+        return RiskAssessment {
+            kind: StatementKind::ReadOnly,
+            destructive_reason: None,
+            blocked_by_pattern: None,
+        };
+    }
+    if matches!(first, "SHOW" | "DESCRIBE" | "DESC" | "VALUES" | "TABLE") {
         return RiskAssessment {
             kind: StatementKind::ReadOnly,
             destructive_reason: None,
@@ -440,9 +613,8 @@ fn classify_single_sql(stmt: &str) -> RiskAssessment {
     }
 }
 
-/// Classifies one or more SQL statements, returning the highest risk across all statements.
-pub fn classify_sql(sql: &str) -> RiskAssessment {
-    let stmts = split_sql_statements(sql);
+fn classify_sql_with_mode(sql: &str, allow_backslash_escapes: bool) -> RiskAssessment {
+    let stmts = split_sql_statements_with_escape(sql, allow_backslash_escapes);
     if stmts.is_empty() {
         return RiskAssessment {
             kind: StatementKind::ReadOnly,
@@ -450,14 +622,71 @@ pub fn classify_sql(sql: &str) -> RiskAssessment {
             blocked_by_pattern: None,
         };
     }
-    let mut worst = classify_single_sql(&stmts[0]);
+    let mut worst = classify_single_sql_with_mode(&stmts[0], allow_backslash_escapes);
     for stmt in &stmts[1..] {
-        let candidate = classify_single_sql(stmt);
+        let candidate = classify_single_sql_with_mode(stmt, allow_backslash_escapes);
         if severity_rank(candidate.kind) > severity_rank(worst.kind) {
             worst = candidate;
         }
     }
     worst
+}
+
+/// Classifies one or more SQL statements, returning the highest risk across both
+/// standard-SQL (`''` escapes) and MySQL/ClickHouse (`\'` escapes) interpretations
+/// so backslash-quote desync attacks can never downgrade risk.
+pub fn classify_sql(sql: &str) -> RiskAssessment {
+    let std_risk = classify_sql_with_mode(sql, false);
+    let bs_risk = classify_sql_with_mode(sql, true);
+    if severity_rank(bs_risk.kind) > severity_rank(std_risk.kind) {
+        bs_risk
+    } else {
+        std_risk
+    }
+}
+
+/// Dialect-aware SQL classification (always fails closed on backslash-quote desyncs).
+pub fn classify_sql_for_engine(engine: DbEngine, sql: &str) -> RiskAssessment {
+    match engine {
+        DbEngine::Mysql | DbEngine::Mariadb | DbEngine::Clickhouse => {
+            // Evaluate both modes because MySQL NO_BACKSLASH_ESCAPES can be enabled server-side.
+            classify_sql(sql)
+        }
+        _ => classify_sql_with_mode(sql, false),
+    }
+}
+
+/// Validates that a query passed to `EXPLAIN` is a single, read-only SQL statement
+/// with no stacked statements or SHOWPLAN toggles.
+pub fn validate_explain_sql(engine: DbEngine, query: &str) -> Result<String, DbError> {
+    let stmts_std = split_sql_statements_with_escape(query, false);
+    let stmts_engine = split_sql_statements_for_engine(engine, query);
+    if stmts_std.is_empty() || stmts_engine.is_empty() {
+        return Err(DbError::InvalidConfig("Query is empty".to_string()));
+    }
+    if stmts_std.len() > 1 || stmts_engine.len() > 1 {
+        return Err(DbError::GuardrailBlocked(
+            "EXPLAIN only accepts a single SQL statement.".to_string(),
+        ));
+    }
+    let stmt = stmts_engine[0].trim().trim_end_matches(';').trim();
+    if stmt.is_empty() {
+        return Err(DbError::InvalidConfig("Query is empty".to_string()));
+    }
+    let upper = strip_sql_comments_and_literals(stmt).to_ascii_uppercase();
+    if upper.contains("SHOWPLAN") {
+        return Err(DbError::GuardrailBlocked(
+            "SHOWPLAN directives are not allowed inside EXPLAIN.".to_string(),
+        ));
+    }
+    let assessment = classify_sql_for_engine(engine, stmt);
+    if assessment.kind != StatementKind::ReadOnly {
+        return Err(DbError::GuardrailBlocked(format!(
+            "EXPLAIN only allows read-only queries (classified as {}).",
+            assessment.kind.as_str()
+        )));
+    }
+    Ok(stmt.to_string())
 }
 
 /// Classifies a Redis command array (e.g., `["GET", "foo"]` or `["FLUSHALL"]`).
@@ -474,7 +703,8 @@ pub fn classify_redis_command(args: &[String]) -> RiskAssessment {
 
     const DESTRUCTIVE: &[&str] = &[
         "FLUSHALL", "FLUSHDB", "SHUTDOWN", "DEBUG", "SLAVEOF", "REPLICAOF", "SWAPDB", "MODULE",
-        "SCRIPT", "ACL",
+        "SCRIPT", "ACL", "FUNCTION", "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL",
+        "FCALL_RO",
     ];
     if DESTRUCTIVE.contains(&cmd.as_str()) {
         return RiskAssessment {
@@ -490,15 +720,23 @@ pub fn classify_redis_command(args: &[String]) -> RiskAssessment {
             blocked_by_pattern: None,
         };
     }
+    if cmd == "MEMORY" && sub == "PURGE" {
+        return RiskAssessment {
+            kind: StatementKind::Admin,
+            destructive_reason: Some("Redis MEMORY PURGE is an administrative operation".to_string()),
+            blocked_by_pattern: None,
+        };
+    }
 
     const READ_ONLY: &[&str] = &[
         "PING", "ECHO", "INFO", "DBSIZE", "TIME", "TYPE", "TTL", "PTTL", "EXISTS", "GET", "MGET",
         "STRLEN", "GETRANGE", "HGET", "HMGET", "HGETALL", "HKEYS", "HVALS", "HLEN", "HEXISTS",
         "HSCAN", "LRANGE", "LLEN", "LINDEX", "SMEMBERS", "SCARD", "SISMEMBER", "SSCAN", "ZRANGE",
         "ZREVRANGE", "ZRANGEBYSCORE", "ZCARD", "ZSCORE", "ZRANK", "ZREVRANK", "ZSCAN", "SCAN",
-        "XRANGE", "XREVRANGE", "XLEN", "XINFO", "MEMORY", "OBJECT", "KEYS",
+        "XRANGE", "XREVRANGE", "XLEN", "XINFO", "OBJECT", "KEYS",
     ];
     if READ_ONLY.contains(&cmd.as_str())
+        || (cmd == "MEMORY" && matches!(sub.as_str(), "USAGE" | "STATS" | "DOCTOR" | "MALLOC-STATS"))
         || (cmd == "CONFIG" && sub == "GET")
         || (cmd == "CLIENT" && sub == "LIST")
     {

@@ -116,6 +116,7 @@ impl DbDriver for SqliteDriver {
                     database: Some("main".to_string()),
                     row_estimate: None,
                     size_bytes: None,
+                    comment: None,
                 });
             } else {
                 let q = format!("SELECT COUNT(*) AS cnt FROM {}", quote_ident(DbEngine::Sqlite, &name));
@@ -132,6 +133,7 @@ impl DbDriver for SqliteDriver {
                     database: Some("main".to_string()),
                     row_estimate: cnt,
                     size_bytes: None,
+                    comment: None,
                 });
             }
         }
@@ -554,14 +556,12 @@ impl DbDriver for SqliteDriver {
     async fn explain_query(
         &self,
         profile: &DbConnectionProfile,
-        _ep: Option<&EndpointOverride>,
+        ep: Option<&EndpointOverride>,
         _database: Option<&str>,
         query: &str,
     ) -> Result<DbExplainResult, DbError> {
-        let trimmed = query.trim().trim_end_matches(';');
-        if trimmed.is_empty() {
-            return Err(DbError::InvalidConfig("Query is empty".to_string()));
-        }
+        let _ = ep;
+        let trimmed = crate::guardrail::validate_explain_sql(DbEngine::Sqlite, query)?;
         let started = Instant::now();
         let mut conn = connect_sqlite(profile).await?;
         let rows = sqlx::query(&format!("EXPLAIN QUERY PLAN {trimmed}"))

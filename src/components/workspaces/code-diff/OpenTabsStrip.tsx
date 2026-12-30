@@ -41,6 +41,8 @@ export interface OpenTabsStripProps {
   onFocusPane?: () => void;
   leftSlot?: ReactNode;
   rightSlot?: ReactNode;
+  actionSlotRef?: (el: HTMLDivElement | null) => void;
+  compactCloseOthers?: boolean;
 }
 
 interface TabContextMenuState {
@@ -72,6 +74,8 @@ export function OpenTabsStrip({
   onFocusPane,
   leftSlot,
   rightSlot,
+  actionSlotRef,
+  compactCloseOthers = false,
 }: OpenTabsStripProps) {
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null);
@@ -117,7 +121,7 @@ export function OpenTabsStrip({
     setConfirmCloseId(null);
   }, [activeTabId]);
 
-  if (tabs.length === 0 && !canReopenClosed && !leftSlot && !rightSlot) return null;
+  if (tabs.length === 0 && !canReopenClosed && !leftSlot && !rightSlot && !actionSlotRef) return null;
 
   // Keep pinned tabs grouped to the left while preserving relative order inside each group
   const orderedTabs = [
@@ -155,19 +159,13 @@ export function OpenTabsStrip({
     <div
       className="shrink-0 border-b select-none"
       style={{
-        backgroundColor: "var(--bg-canvas)",
-        borderColor: "var(--border-default)",
+        backgroundColor: "var(--bg-inset)",
+        borderColor: "var(--border-subtle)",
       }}
       onMouseDown={() => onFocusPane?.()}
     >
-      {/* Recessed Tab Well with High-Contrast Active Tab (High-Contrast Hierarchy) */}
-      <div
-        className="flex items-stretch justify-between gap-1 h-[36px] min-w-0 border-b"
-        style={{
-          backgroundColor: "var(--bg-inset)",
-          borderColor: "var(--border-default)",
-        }}
-      >
+      {/* Unified Single-Row Tab & Editor Action Strip */}
+      <div className="flex items-stretch justify-between gap-1 h-[36px] min-w-0">
         {leftSlot && (
           <div
             className="flex items-center px-1.5 border-r shrink-0"
@@ -186,7 +184,7 @@ export function OpenTabsStrip({
               el.scrollLeft += e.deltaY;
             }
           }}
-          className="flex items-stretch overflow-x-auto rw-scroll flex-1 min-w-0"
+          className="flex items-stretch rw-tabs-scroll flex-1 min-w-0"
           role="tablist"
           aria-label="已打开标签"
         >
@@ -432,10 +430,10 @@ export function OpenTabsStrip({
         </div>
 
         <div
-          className="flex items-center gap-1 px-2 border-l shrink-0"
+          className="flex items-center gap-1 px-2 border-l shrink-0 empty:hidden"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          {canReopenClosed && onReopenClosedTab && (
+          {!compactCloseOthers && canReopenClosed && onReopenClosedTab && (
             <button
               type="button"
               onClick={onReopenClosedTab}
@@ -446,7 +444,7 @@ export function OpenTabsStrip({
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
           )}
-          {tabs.length > 1 && activeTabId && (
+          {!compactCloseOthers && tabs.length > 1 && activeTabId && (
             <button
               type="button"
               onClick={() => {
@@ -458,6 +456,9 @@ export function OpenTabsStrip({
             >
               关闭其他
             </button>
+          )}
+          {actionSlotRef && (
+            <div ref={actionSlotRef} className="flex items-center gap-1 empty:hidden" />
           )}
           {rightSlot}
         </div>

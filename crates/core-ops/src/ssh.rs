@@ -233,6 +233,7 @@ pub enum ShellInputCommand {
 pub enum ShellStreamEvent {
     Output(String),
     CwdChanged(String),
+    PromptState(bool),
     Exit(Option<i32>),
 }
 
@@ -828,6 +829,18 @@ impl SshSession {
         rows: u32,
         enable_cwd_tracking: bool,
     ) -> Result<InteractiveShellStreams, OpsError> {
+        self.open_interactive_shell_with_home(term_type, cols, rows, enable_cwd_tracking, None)
+            .await
+    }
+
+    pub async fn open_interactive_shell_with_home(
+        &self,
+        term_type: &str,
+        cols: u32,
+        rows: u32,
+        enable_cwd_tracking: bool,
+        home_dir: Option<String>,
+    ) -> Result<InteractiveShellStreams, OpsError> {
         let mut channel = {
             let guard = self.handle.lock().await;
             guard
@@ -852,7 +865,8 @@ impl SshSession {
 
         tokio::spawn(async move {
             let mut carry: Vec<u8> = Vec::new();
-            let mut cwd_tracker = enable_cwd_tracking.then(|| CwdTracker::new(true));
+            let mut cwd_tracker = enable_cwd_tracking.then(|| CwdTracker::new_with_home(true, home_dir));
+            let mut last_at_prompt = false;
             let mut exit_code: Option<i32> = None;
 
             loop {
@@ -862,6 +876,11 @@ impl SshSession {
                             Some(ShellInputCommand::Write(bytes)) => {
                                 if let Some(tracker) = cwd_tracker.as_mut() {
                                     tracker.on_input(&bytes);
+                                    let ap = tracker.is_at_prompt();
+                                    if ap != last_at_prompt {
+                                        last_at_prompt = ap;
+                                        let _ = ev_tx.send(ShellStreamEvent::PromptState(ap));
+                                    }
                                 }
                                 if channel.data(&bytes[..]).await.is_err() {
                                     break;
@@ -888,6 +907,11 @@ impl SshSession {
                                     if let Some(tracker) = cwd_tracker.as_mut() {
                                         if let Some(cwd) = tracker.feed(&text) {
                                             let _ = ev_tx.send(ShellStreamEvent::CwdChanged(cwd));
+                                        }
+                                        let ap = tracker.is_at_prompt();
+                                        if ap != last_at_prompt {
+                                            last_at_prompt = ap;
+                                            let _ = ev_tx.send(ShellStreamEvent::PromptState(ap));
                                         }
                                     }
                                     let _ = ev_tx.send(ShellStreamEvent::Output(text));
@@ -1298,9 +1322,9 @@ pub fn build_log_tail_command(opts: &LogTailOptions) -> Result<String, OpsError>
     match &opts.source {
         LogSource::DockerContainer { container } => {
             let name = container.trim();
-            if name.is_empty() {
+            if name.is_empty() || name.starts_with('-') {
                 return Err(OpsError::InvalidConfig(
-                    "docker container name cannot be empty".to_string(),
+                    "docker container name is empty or starts with '-'".to_string(),
                 ));
             }
             let mut cmd = format!("docker logs --tail {lines}");
@@ -1308,16 +1332,16 @@ pub fn build_log_tail_command(opts: &LogTailOptions) -> Result<String, OpsError>
                 cmd.push_str(" --since ");
                 cmd.push_str(&shell_escape_single_quoted(since));
             }
-            cmd.push(' ');
+            cmd.push_str(" -- ");
             cmd.push_str(&shell_escape_single_quoted(name));
             cmd.push_str(" 2>&1");
             Ok(cmd)
         }
         LogSource::SystemdUnit { unit } => {
             let name = unit.trim();
-            if name.is_empty() {
+            if name.is_empty() || name.starts_with('-') {
                 return Err(OpsError::InvalidConfig(
-                    "systemd unit name cannot be empty".to_string(),
+                    "systemd unit name is empty or starts with '-'".to_string(),
                 ));
             }
             let mut cmd = format!(
@@ -1339,7 +1363,7 @@ pub fn build_log_tail_command(opts: &LogTailOptions) -> Result<String, OpsError>
                 ));
             }
             Ok(format!(
-                "tail -n {lines} {} 2>&1",
+                "tail -n {lines} -- {} 2>&1",
                 shell_escape_single_quoted(trimmed)
             ))
         }

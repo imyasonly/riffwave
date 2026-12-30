@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use chrono::Utc;
 use futures_util::TryStreamExt;
-use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlSslMode};
+use sqlx::mysql::{MySqlConnectOptions, MySqlConnection, MySqlRow, MySqlSslMode};
 use sqlx::{ConnectOptions, Connection, Row};
 
 use crate::drivers::sql_common::{
@@ -24,6 +24,20 @@ use crate::models::{
 };
 
 pub struct MysqlDriver;
+
+/// Decodes a MySQL text/varchar/blob column safely across MySQL 5.7 / 8.0 / MariaDB
+/// (where `information_schema` TEXT/CAST columns may arrive as `Vec<u8>` bytes in `sqlx`).
+fn mysql_text_col(row: &MySqlRow, idx: usize) -> Option<String> {
+    row.try_get::<Option<String>, _>(idx)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            row.try_get::<Option<Vec<u8>>, _>(idx)
+                .ok()
+                .flatten()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        })
+}
 
 async fn connect_mysql(
     profile: &DbConnectionProfile,
@@ -139,7 +153,8 @@ impl DbDriver for MysqlDriver {
         let all_rows = if let Some(target_db) = database_override.map(str::trim).filter(|s| !s.is_empty()) {
             sqlx::query(
                 "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, \
-                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz \
+                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz, \
+                        CAST(TABLE_COMMENT AS CHAR) AS table_comment \
                  FROM information_schema.TABLES \
                  WHERE TABLE_SCHEMA = ? \
                  ORDER BY TABLE_SCHEMA, TABLE_NAME",
@@ -151,7 +166,8 @@ impl DbDriver for MysqlDriver {
         } else {
             sqlx::query(
                 "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, \
-                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz \
+                        (COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0)) AS sz, \
+                        CAST(TABLE_COMMENT AS CHAR) AS table_comment \
                  FROM information_schema.TABLES \
                  WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') \
                  ORDER BY TABLE_SCHEMA, TABLE_NAME",
@@ -162,9 +178,10 @@ impl DbDriver for MysqlDriver {
         };
 
         for r in all_rows {
-            let schema_name: String = r.try_get(0).unwrap_or_default();
-            let name: String = r.try_get(1).unwrap_or_default();
-            let ttype: String = r.try_get(2).unwrap_or_default();
+            let schema_name = mysql_text_col(&r, 0).unwrap_or_default();
+            let name = mysql_text_col(&r, 1).unwrap_or_default();
+            let ttype = mysql_text_col(&r, 2).unwrap_or_default();
+            let is_view = ttype.contains("VIEW");
             let est: Option<i64> = r
                 .try_get::<u64, _>(3)
                 .ok()
@@ -175,13 +192,17 @@ impl DbDriver for MysqlDriver {
                 .ok()
                 .map(|v| v as i64)
                 .or_else(|| r.try_get::<i64, _>(4).ok());
+            let comment: Option<String> = mysql_text_col(&r, 5)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !(is_view && s.eq_ignore_ascii_case("VIEW")));
             let obj = DbObjectSummary {
                 name,
-                object_type: if ttype.contains("VIEW") { "view" } else { "table" }.to_string(),
+                object_type: if is_view { "view" } else { "table" }.to_string(),
                 schema: Some(schema_name.clone()),
                 database: Some(schema_name.clone()),
                 row_estimate: est,
                 size_bytes: sz.filter(|&s| s > 0),
+                comment,
             };
             let entry = tables_by_db
                 .entry(schema_name.to_ascii_lowercase())
@@ -246,7 +267,8 @@ impl DbDriver for MysqlDriver {
         let mut conn = connect_mysql(profile, ep, Some(target_db)).await?;
 
         let col_rows = sqlx::query(
-            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_KEY, COLUMN_COMMENT \
+            "SELECT CAST(COLUMN_NAME AS CHAR), CAST(COLUMN_TYPE AS CHAR), CAST(IS_NULLABLE AS CHAR), \
+                    CAST(COLUMN_DEFAULT AS CHAR), CAST(COLUMN_KEY AS CHAR), CAST(COLUMN_COMMENT AS CHAR) \
              FROM information_schema.COLUMNS \
              WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
              ORDER BY ORDINAL_POSITION",
@@ -260,17 +282,15 @@ impl DbDriver for MysqlDriver {
         let columns: Vec<DbColumnInfo> = col_rows
             .iter()
             .map(|r| {
-                let name: String = r.try_get(0).unwrap_or_default();
-                let data_type: String = r.try_get(1).unwrap_or_default();
-                let nullable = r
-                    .try_get::<String, _>(2)
+                let name = mysql_text_col(r, 0).unwrap_or_default();
+                let data_type = mysql_text_col(r, 1).unwrap_or_default();
+                let nullable = mysql_text_col(r, 2)
                     .map(|s| s.eq_ignore_ascii_case("YES"))
                     .unwrap_or(true);
-                let default_value: Option<String> = r.try_get(3).ok().flatten();
-                let key: String = r.try_get(4).unwrap_or_default();
-                let comment: Option<String> = r
-                    .try_get::<String, _>(5)
-                    .ok()
+                let default_value = mysql_text_col(r, 3);
+                let key = mysql_text_col(r, 4).unwrap_or_default();
+                let comment = mysql_text_col(r, 5)
+                    .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
                 DbColumnInfo {
                     name,
@@ -654,10 +674,7 @@ impl DbDriver for MysqlDriver {
         database: Option<&str>,
         query: &str,
     ) -> Result<DbExplainResult, DbError> {
-        let trimmed = query.trim().trim_end_matches(';');
-        if trimmed.is_empty() {
-            return Err(DbError::InvalidConfig("Query is empty".to_string()));
-        }
+        let trimmed = crate::guardrail::validate_explain_sql(profile.engine, query)?;
         let started = Instant::now();
         let mut conn = connect_mysql(profile, ep, database).await?;
         let row = sqlx::query(&format!("EXPLAIN FORMAT=JSON {trimmed}"))

@@ -945,11 +945,7 @@ pub async fn harness_fetch_provider_models(
         })
         .unwrap_or_default();
 
-    let mut url = resolve_models_endpoint(proto, base);
-    if proto == WireProtocol::GeminiGenerate && !resolved_key.is_empty() {
-        let sep = if url.contains('?') { '&' } else { '?' };
-        url = format!("{url}{sep}key={resolved_key}");
-    }
+    let url = resolve_models_endpoint(proto, base);
 
     let clients = HttpClientPair::new().map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
     let client = clients.for_url(&url);
@@ -964,7 +960,11 @@ pub async fn harness_fetch_provider_models(
             }
             req = req.header("anthropic-version", "2023-06-01");
         }
-        WireProtocol::GeminiGenerate => {}
+        WireProtocol::GeminiGenerate => {
+            if !resolved_key.is_empty() {
+                req = req.header("x-goog-api-key", &resolved_key);
+            }
+        }
         WireProtocol::OpenAiChat | WireProtocol::OpenAiResponses => {
             if !resolved_key.is_empty() {
                 req = req.bearer_auth(&resolved_key);
@@ -972,10 +972,11 @@ pub async fn harness_fetch_provider_models(
         }
     }
 
+    let safe_url = url.split('?').next().unwrap_or(&url);
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("拉取模型列表失败（{url}）: {e}"))?;
+        .map_err(|e| format!("拉取模型列表失败（{safe_url}）: {e}"))?;
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     if !status.is_success() {

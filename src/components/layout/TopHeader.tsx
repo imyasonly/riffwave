@@ -14,6 +14,11 @@ import {
   X,
 } from "lucide-react";
 import { Kbd, Tooltip } from "@/components/ui";
+import {
+  setTopHeaderActionsSlot,
+  setTopHeaderNavSlot,
+  useActiveEditorPath,
+} from "@/lib/editor-status-store";
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { getAppIconPreset } from "@/lib/app-icons";
@@ -30,12 +35,12 @@ export function TopHeader() {
     hasWorkspace,
     hasStandaloneFiles,
     standaloneFiles,
-    activeEditorStatus,
     requestOpenWorkspace,
     pickAndOpenFiles,
     closeWorkspace,
     pickWorkspace,
     recentWorkspaces,
+    activeTab,
     launchpadOpen,
     setLaunchpadOpen,
     setCommandPaletteOpen,
@@ -55,6 +60,7 @@ export function TopHeader() {
     notify,
   } = useWorkbench();
   const { tr } = useI18n();
+  const activeEditorPath = useActiveEditorPath();
   const activeAppIcon = getAppIconPreset(preferences.appIcon);
   const { formatShortcut } = useKeymap();
   const paletteShortcut = formatShortcut("workbench.commandPalette");
@@ -157,12 +163,13 @@ export function TopHeader() {
   const projectName = hasWorkspace
     ? workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
     : hasStandaloneFiles
-      ? getPathBasename(activeEditorStatus?.path || standaloneFiles[0] || "") || tr("外部文件", "External File")
+      ? getPathBasename(activeEditorPath || standaloneFiles[0] || "") || tr("外部文件", "External File")
       : tr("无项目 · 快速对话", "Scratchpad · Quick Chat");
 
   const isMac =
     typeof navigator !== "undefined" &&
     /mac/i.test(navigator.platform || navigator.userAgent);
+  const showCodeHeaderSlots = !launchpadOpen && (activeTab === "code" || activeTab === "git");
 
   return (
     <>
@@ -177,7 +184,7 @@ export function TopHeader() {
 
       <header
         ref={headerRef}
-        className={`h-[42px] shrink-0 flex items-center justify-between ${
+        className={`h-[38px] shrink-0 flex items-center justify-between ${
           isTauri ? (isMac ? "pl-[78px] pr-3" : "pl-3 pr-0") : "px-3"
         } border-b select-none relative z-40`}
         style={{
@@ -297,7 +304,7 @@ export function TopHeader() {
               <div
                 role="dialog"
                 aria-label="项目工作区切换"
-                className="absolute left-0 top-9 w-[390px] max-w-[92vw] rounded-[var(--radius-md)] border p-3 z-50 rw-popover space-y-3"
+                className="absolute left-0 top-8 w-[390px] max-w-[92vw] rounded-[var(--radius-md)] border p-3 z-50 rw-popover space-y-3"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-default)",
@@ -433,6 +440,14 @@ export function TopHeader() {
               </div>
             )}
           </div>
+
+          {showCodeHeaderSlots && (
+            <div
+              ref={setTopHeaderNavSlot}
+              className="hidden sm:flex items-center gap-0.5 pl-1.5 border-l shrink-0 empty:hidden"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
+          )}
         </div>
 
         {/* CENTER: Frameless Window Drag & Double-Click Maximize Region */}
@@ -442,8 +457,15 @@ export function TopHeader() {
           onDoubleClick={handleToggleMaximize}
         />
 
-        {/* RIGHT: IDEA-style Run/Services Widget + Command Palette + Native Frameless Window Controls */}
+        {/* RIGHT: Code Layout Slot + IDEA-style Run/Services Widget + Command Palette + Native Window Controls */}
         <div className="flex items-center gap-1.5">
+          {showCodeHeaderSlots && (
+            <div
+              ref={setTopHeaderActionsSlot}
+              className="flex items-center gap-0.5 pr-1.5 border-r shrink-0 empty:hidden"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
+          )}
           {hasWorkspace && !launchpadOpen && (
             <RunConfigsWidget
               open={openMenu === "run"}
@@ -504,13 +526,13 @@ export function TopHeader() {
           {/* Native Frameless Window Controls (Windows / Linux Tauri Desktop; macOS uses native Overlay traffic lights) */}
           {isTauri && !isMac && (
             <div
-              className="flex items-center h-[42px] ml-1.5 border-l"
+              className="flex items-center h-[38px] ml-1.5 border-l"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <button
                 type="button"
                 onClick={handleMinimize}
-                className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                className="w-[40px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 title={tr("最小化", "Minimize")}
                 aria-label={tr("最小化窗口", "Minimize window")}
               >
@@ -519,7 +541,7 @@ export function TopHeader() {
               <button
                 type="button"
                 onClick={handleToggleMaximize}
-                className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+                className="w-[40px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 title={isMaximized ? tr("还原窗口", "Restore window") : tr("最大化窗口", "Maximize window")}
                 aria-label={isMaximized ? tr("还原窗口", "Restore window") : tr("最大化窗口", "Maximize window")}
               >
@@ -532,7 +554,7 @@ export function TopHeader() {
               <button
                 type="button"
                 onClick={handleCloseWindow}
-                className="w-[44px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
+                className="w-[42px] h-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-[#e81123] transition-colors cursor-pointer"
                 title={tr("关闭窗口", "Close window")}
                 aria-label={tr("关闭窗口", "Close window")}
               >

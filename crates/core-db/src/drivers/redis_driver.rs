@@ -665,6 +665,7 @@ impl DbDriver for RedisDriver {
                         database: Some(name),
                         row_estimate: count,
                         size_bytes: None,
+                        comment: None,
                     }],
                     views: Vec::new(),
                 }],

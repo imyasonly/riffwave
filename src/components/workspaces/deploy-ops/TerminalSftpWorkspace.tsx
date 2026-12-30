@@ -7,7 +7,14 @@ import type {
   SftpTransferItem,
 } from "@/types/riffwave";
 import { SftpView } from "./SftpView";
-import { SshTerminalPane } from "./SshTerminalPane";
+import { SshTerminalPane, type SshTerminalPaneHandle } from "./SshTerminalPane";
+
+function normPosix(raw: string): string {
+  const t = raw.trim();
+  if (!t || t === "/") return "/";
+  const p = t.startsWith("/") ? t : `/${t}`;
+  return p.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
+}
 
 const SFTP_HEIGHT_KEY = "rw.ops.sftpDrawerHeight.v1";
 const SFTP_FOLLOW_CWD_KEY = "rw.ops.sftpFollowCwd.v1";
@@ -114,6 +121,8 @@ export function TerminalSftpWorkspace({
   onGoToDeploy,
 }: TerminalSftpWorkspaceProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const terminalRef = useRef<SshTerminalPaneHandle | null>(null);
+  const lastSftpSentCdRef = useRef<{ path: string; ts: number } | null>(null);
   const [sftpHeight, setSftpHeight] = useState<number>(() => readStoredHeight());
   const [sftpMaximized, setSftpMaximized] = useState(false);
   const [followTerminalCwd, setFollowTerminalCwd] = useState<boolean>(() => readStoredFollowCwd());
@@ -140,21 +149,45 @@ export function TerminalSftpWorkspace({
       } catch {
         // ignore storage errors
       }
-      if (next && terminalCwd && terminalCwd !== remotePath) {
-        onNavigateRemote(terminalCwd);
+      if (next && terminalCwd && normPosix(terminalCwd) !== normPosix(remotePath)) {
+        onNavigateRemote(normPosix(terminalCwd));
       }
       return next;
     });
   };
 
   const handleCwdDetected = (cwd: string) => {
-    if (followTerminalCwd && cwd && cwd !== remotePath) {
-      onNavigateRemote(cwd);
+    if (!followTerminalCwd || !cwd) return;
+    const norm = normPosix(cwd);
+    const guard = lastSftpSentCdRef.current;
+    if (guard && guard.path === norm && Date.now() - guard.ts < 1200) {
+      return;
+    }
+    if (norm !== normPosix(remotePath)) {
+      onNavigateRemote(norm);
     }
   };
 
+  const handleUserNavigateRemote = (nextPath: string) => {
+    const norm = normPosix(nextPath);
+    onNavigateRemote(norm);
+    if (followTerminalCwd && terminalRef.current?.hasLiveShell()) {
+      const curTermCwd = terminalRef.current.getActiveCwd();
+      if (!curTermCwd || normPosix(curTermCwd) !== norm) {
+        lastSftpSentCdRef.current = { path: norm, ts: Date.now() };
+        void terminalRef.current.syncCd(norm, false);
+      }
+    }
+  };
+
+  const handleSyncSftpToTerminal = (targetPath: string) => {
+    const norm = normPosix(targetPath);
+    lastSftpSentCdRef.current = { path: norm, ts: Date.now() };
+    void terminalRef.current?.syncCd(norm, true);
+  };
+
   const handleSyncCwdToSftp = (cwd: string) => {
-    onNavigateRemote(cwd);
+    onNavigateRemote(normPosix(cwd));
     if (!sftpDrawerOpen) onChangeSftpDrawerOpen(true);
   };
 
@@ -199,6 +232,7 @@ export function TerminalSftpWorkspace({
       {/* Top: Full-width Interactive SSH Terminal + bottom command bar */}
       <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         <SshTerminalPane
+          ref={terminalRef}
           host={host}
           validHostIds={validHostIds}
           isTauri={isTauri}
@@ -258,7 +292,7 @@ export function TerminalSftpWorkspace({
           busyPath={busyPath}
           transfers={transfers}
           onCancelTransfer={onCancelTransfer}
-          onNavigateRemote={onNavigateRemote}
+          onNavigateRemote={handleUserNavigateRemote}
           onRefreshRemote={onRefreshRemote}
           onToggleBookmark={onToggleBookmark}
           onMkdirRemote={onMkdirRemote}
@@ -288,6 +322,7 @@ export function TerminalSftpWorkspace({
           }}
           followTerminalCwd={followTerminalCwd}
           onToggleFollowTerminalCwd={toggleFollowTerminalCwd}
+          onSyncSftpToTerminal={handleSyncSftpToTerminal}
         />
       </div>
     </div>

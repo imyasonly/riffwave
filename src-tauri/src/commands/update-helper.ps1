@@ -68,15 +68,12 @@ try {
         throw 'Staged installer file not found.'
     }
 
-    if ($Kind -eq 'interactive') {
-        Start-Process -FilePath $Setup | Out-Null
-        exit 0
+    if ($Kind -ne 'interactive') {
+        Wait-AppExitedAndUnlocked -parentPid $ParentId -exePath $Executable -timeoutSeconds 30
     }
 
-    Wait-AppExitedAndUnlocked -parentPid $ParentId -exePath $Executable -timeoutSeconds 30
-
     # Lock the staged installer for reading without write/delete sharing and re-verify SHA-256
-    # to eliminate TOCTOU tampering between download verification and execution.
+    # to eliminate TOCTOU tampering between download verification and execution (for both silent & interactive).
     $held = [IO.File]::Open($Setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     if (-not $Expected) {
         throw 'Missing expected SHA-256 digest for in-app installer verification.'
@@ -84,6 +81,11 @@ try {
     $actual = Get-StreamSha256 $held
     if ($actual -ne $Expected) {
         throw "Installer SHA-256 mismatch (expected $Expected, got $actual)."
+    }
+
+    if ($Kind -eq 'interactive') {
+        Start-Process -FilePath $Setup | Out-Null
+        exit 0
     }
 
     $installDir = if ($Executable) { (Split-Path -Parent $Executable).TrimEnd([char]92) } else { '' }

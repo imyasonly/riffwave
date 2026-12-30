@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignHorizontalJustifyStart,
+  AlignVerticalJustifyStart,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
+  Grid,
   KeyRound,
   LayoutGrid,
   Link2,
   ListFilter,
   Loader2,
+  Magnet,
   Maximize2,
   Minus,
   Plus,
@@ -15,6 +21,9 @@ import {
   Search,
   Table2,
   TerminalSquare,
+  Trash2,
+  Wrench,
+  X,
 } from "lucide-react";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
@@ -24,23 +33,37 @@ import type {
   DbSchemaTreeDto,
   DbTableStructureDto,
 } from "@/types/riffwave";
-import { downloadTextFile, formatQualifiedTable, quoteSqlIdent } from "./sqlUtils";
+import {
+  buildAddForeignKeySql,
+  buildDropForeignKeySql,
+  downloadTextFile,
+  formatQualifiedTable,
+  quoteSqlIdent,
+} from "./sqlUtils";
 
 interface ErDiagramViewProps {
   connection: DbConnectionProfileDto;
   schemaTree: DbSchemaTreeDto | null;
   onStructureLoaded?: (structure: DbTableStructureDto) => void;
   onOpenTable: (obj: DbObjectSummaryDto, mode: "data" | "structure") => void;
+  onOpenDesignTable?: (obj: DbObjectSummaryDto) => void;
   onOpenQueryWithSql: (sql: string, title?: string) => void;
   onNotify: (kind: "success" | "info" | "warn" | "error", title: string, detail?: string) => void;
 }
 
 interface ErEdge {
   id: string;
+  name: string;
+  sourceKey: string;
+  targetKey: string;
   sourceTable: string;
+  sourceSchema?: string | null;
   sourceColumn: string;
   targetTable: string;
+  targetSchema?: string | null;
   targetColumn: string;
+  onDelete?: string | null;
+  onUpdate?: string | null;
   inferred: boolean;
 }
 
@@ -49,20 +72,61 @@ interface NodePos {
   y: number;
 }
 
-const CARD_W = 240;
+type DragSession =
+  | {
+      kind: "pan";
+      pointerId: number;
+      startX: number;
+      startY: number;
+      origX: number;
+      origY: number;
+    }
+  | {
+      kind: "node";
+      pointerId: number;
+      primaryKey: string;
+      startX: number;
+      startY: number;
+      origPositions: Record<string, NodePos>;
+      moved: boolean;
+    }
+  | {
+      kind: "marquee";
+      pointerId: number;
+      startWorldX: number;
+      startWorldY: number;
+      curWorldX: number;
+      curWorldY: number;
+    }
+  | {
+      kind: "minimap";
+      pointerId: number;
+    };
+
+const CARD_W = 248;
 const HEADER_H = 34;
 const ROW_H = 22;
-const MAX_VISIBLE_COLS = 14;
-const MAX_INITIAL_TABLES = 40;
+const COLLAPSED_MAX_COLS = 14;
+const MAX_INITIAL_TABLES = 60;
+const GRID_STEP = 20;
+const LOAD_BATCH_SIZE = 6;
+const MINIMAP_W = 168;
+const MINIMAP_H = 112;
+
+function nodeKeyOf(st: Pick<DbTableStructureDto, "schema" | "table">): string {
+  return `${st.schema?.trim() || ""}.${st.table}`;
+}
 
 function posStorageKey(connId: string): string {
-  return `rw.db.erPos.v1:${connId}`;
+  return `rw.db.erPos.v2:${connId}`;
 }
 
 function loadPositions(connId: string): Record<string, NodePos> {
   try {
     const raw = localStorage.getItem(posStorageKey(connId));
-    return raw ? (JSON.parse(raw) as Record<string, NodePos>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, NodePos>;
+    return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
   }
@@ -76,35 +140,67 @@ function savePositions(connId: string, pos: Record<string, NodePos>) {
   }
 }
 
-function cardHeight(st: DbTableStructureDto): number {
-  const shown = Math.min(st.columns.length, MAX_VISIBLE_COLS);
-  const extra = st.columns.length > MAX_VISIBLE_COLS ? 18 : 0;
-  return HEADER_H + Math.max(1, shown) * ROW_H + extra + 8;
+function snapCoord(v: number, enabled: boolean): number {
+  return enabled ? Math.round(v / GRID_STEP) * GRID_STEP : Math.round(v);
 }
 
-function autoLayout(tables: DbTableStructureDto[], edges: ErEdge[]): Record<string, NodePos> {
+function getVisibleColumns(
+  st: DbTableStructureDto,
+  fkCols: Set<string>,
+  compactMode: boolean,
+  expanded: boolean
+) {
+  const filtered = compactMode
+    ? st.columns.filter((c) => c.isPrimaryKey || fkCols.has(c.name))
+    : st.columns;
+  const base = filtered.length > 0 ? filtered : st.columns.slice(0, 3);
+  if (expanded || compactMode || base.length <= COLLAPSED_MAX_COLS) {
+    return { list: base, hiddenCount: 0 };
+  }
+  return { list: base.slice(0, COLLAPSED_MAX_COLS), hiddenCount: base.length - COLLAPSED_MAX_COLS };
+}
+
+function calcCardHeight(
+  st: DbTableStructureDto,
+  fkCols: Set<string>,
+  compactMode: boolean,
+  expanded: boolean
+): number {
+  const { list, hiddenCount } = getVisibleColumns(st, fkCols, compactMode, expanded);
+  const extraH = hiddenCount > 0 || (expanded && st.columns.length > COLLAPSED_MAX_COLS) ? 24 : 0;
+  return HEADER_H + Math.max(1, list.length) * ROW_H + extraH + 8;
+}
+
+function autoLayoutHierarchical(
+  tables: DbTableStructureDto[],
+  edges: ErEdge[],
+  fkColMap: Map<string, Set<string>>,
+  compactMode: boolean
+): Record<string, NodePos> {
   const parents = new Map<string, Set<string>>();
   const children = new Map<string, Set<string>>();
   for (const t of tables) {
-    parents.set(t.table, new Set());
-    children.set(t.table, new Set());
+    const k = nodeKeyOf(t);
+    parents.set(k, new Set());
+    children.set(k, new Set());
   }
   for (const e of edges) {
-    if (parents.has(e.sourceTable) && children.has(e.targetTable)) {
-      // Child table (sourceTable has FK) -> Parent table (targetTable is referenced)
-      parents.get(e.sourceTable)!.add(e.targetTable);
-      children.get(e.targetTable)!.add(e.sourceTable);
+    if (parents.has(e.sourceKey) && children.has(e.targetKey) && e.sourceKey !== e.targetKey) {
+      parents.get(e.sourceKey)!.add(e.targetKey);
+      children.get(e.targetKey)!.add(e.sourceKey);
     }
   }
 
-  // Assign layered column depth: roots (referenced parents with no outgoing FKs) on the left
-  const byName = new Map(tables.map((t) => [t.table, t]));
+  const byKey = new Map(tables.map((t) => [nodeKeyOf(t), t]));
   const depth = new Map<string, number>();
-  const connected = tables.filter((t) => (parents.get(t.table)?.size ?? 0) > 0 || (children.get(t.table)?.size ?? 0) > 0);
+  const connected = tables.filter((t) => {
+    const k = nodeKeyOf(t);
+    return (parents.get(k)?.size ?? 0) > 0 || (children.get(k)?.size ?? 0) > 0;
+  });
   const isolated = tables.filter((t) => !connected.includes(t));
 
-  const roots = connected.filter((t) => (parents.get(t.table)?.size ?? 0) === 0);
-  const queue: string[] = (roots.length > 0 ? roots : connected.slice(0, 1)).map((t) => t.table);
+  const roots = connected.filter((t) => (parents.get(nodeKeyOf(t))?.size ?? 0) === 0);
+  const queue = (roots.length > 0 ? roots : connected.slice(0, 1)).map(nodeKeyOf);
   for (const r of queue) depth.set(r, 0);
 
   let head = 0;
@@ -113,18 +209,19 @@ function autoLayout(tables: DbTableStructureDto[], edges: ErEdge[]): Record<stri
     const curD = depth.get(cur) ?? 0;
     for (const ch of children.get(cur) ?? []) {
       if (!depth.has(ch)) {
-        depth.set(ch, Math.min(4, curD + 1));
+        depth.set(ch, Math.min(5, curD + 1));
         queue.push(ch);
       }
     }
   }
   for (const t of connected) {
-    if (!depth.has(t.table)) depth.set(t.table, 1);
+    const k = nodeKeyOf(t);
+    if (!depth.has(k)) depth.set(k, 1);
   }
 
   const layers = new Map<number, DbTableStructureDto[]>();
   for (const t of connected) {
-    const d = depth.get(t.table) ?? 0;
+    const d = depth.get(nodeKeyOf(t)) ?? 0;
     const arr = layers.get(d) ?? [];
     arr.push(t);
     layers.set(d, arr);
@@ -132,65 +229,115 @@ function autoLayout(tables: DbTableStructureDto[], edges: ErEdge[]): Record<stri
 
   const pos: Record<string, NodePos> = {};
   let maxY = 40;
-  const sortedLayerKeys = Array.from(layers.keys()).sort((a, b) => a - b);
-  for (const lk of sortedLayerKeys) {
+  for (const lk of Array.from(layers.keys()).sort((a, b) => a - b)) {
     const colTables = layers.get(lk) ?? [];
     let y = 40;
-    const x = 40 + lk * (CARD_W + 96);
+    const x = 40 + lk * (CARD_W + 100);
     for (const t of colTables) {
-      pos[t.table] = { x, y };
-      y += cardHeight(t) + 38;
+      const k = nodeKeyOf(t);
+      pos[k] = { x, y };
+      y += calcCardHeight(t, fkColMap.get(k) ?? new Set(), compactMode, false) + 40;
       maxY = Math.max(maxY, y);
     }
   }
 
-  // Lay out isolated tables cleanly in a 4-column grid underneath
+  // Isolated tables in a clean 4-column grid underneath
   let colIdx = 0;
   let rowMaxH = 0;
   let ix = 40;
-  let iy = connected.length > 0 ? maxY + 32 : 40;
+  let iy = connected.length > 0 ? maxY + 40 : 40;
   for (const t of isolated) {
-    const st = byName.get(t.table)!;
-    pos[t.table] = { x: ix, y: iy };
-    rowMaxH = Math.max(rowMaxH, cardHeight(st));
+    const k = nodeKeyOf(t);
+    const st = byKey.get(k)!;
+    pos[k] = { x: ix, y: iy };
+    rowMaxH = Math.max(rowMaxH, calcCardHeight(st, fkColMap.get(k) ?? new Set(), compactMode, false));
     colIdx += 1;
     if (colIdx >= 4) {
       colIdx = 0;
       ix = 40;
-      iy += rowMaxH + 44;
+      iy += rowMaxH + 40;
       rowMaxH = 0;
     } else {
-      ix += CARD_W + 64;
+      ix += CARD_W + 60;
+    }
+  }
+  return pos;
+}
+
+function autoLayoutGrid(
+  tables: DbTableStructureDto[],
+  fkColMap: Map<string, Set<string>>,
+  compactMode: boolean
+): Record<string, NodePos> {
+  const cols = Math.max(2, Math.ceil(Math.sqrt(tables.length)));
+  const pos: Record<string, NodePos> = {};
+  let colIdx = 0;
+  let x = 40;
+  let y = 40;
+  let rowMaxH = 0;
+  for (const t of tables) {
+    const k = nodeKeyOf(t);
+    pos[k] = { x, y };
+    rowMaxH = Math.max(rowMaxH, calcCardHeight(t, fkColMap.get(k) ?? new Set(), compactMode, false));
+    colIdx += 1;
+    if (colIdx >= cols) {
+      colIdx = 0;
+      x = 40;
+      y += rowMaxH + 40;
+      rowMaxH = 0;
+    } else {
+      x += CARD_W + 60;
     }
   }
   return pos;
 }
 
 function inferForeignKeys(tables: DbTableStructureDto[], explicit: ErEdge[]): ErEdge[] {
-  const byLower = new Map<string, DbTableStructureDto>();
-  for (const t of tables) byLower.set(t.table.toLowerCase(), t);
+  const byLower = new Map<string, DbTableStructureDto[]>();
+  for (const t of tables) {
+    const k = t.table.toLowerCase();
+    const list = byLower.get(k) ?? [];
+    list.push(t);
+    byLower.set(k, list);
+  }
   const existingKeys = new Set(
-    explicit.map((e) => `${e.sourceTable}.${e.sourceColumn}->${e.targetTable}.${e.targetColumn}`.toLowerCase())
+    explicit.map(
+      (e) =>
+        `${e.sourceKey}.${e.sourceColumn}->${e.targetKey}.${e.targetColumn}`.toLowerCase()
+    )
   );
   const out: ErEdge[] = [];
 
   for (const t of tables) {
+    const srcKey = nodeKeyOf(t);
     for (const c of t.columns) {
       const colLow = c.name.toLowerCase();
       if (!colLow.endsWith("_id") || colLow === "id") continue;
       const stem = colLow.slice(0, -3);
+      const candidates = [
+        ...(byLower.get(stem) ?? []),
+        ...(byLower.get(`${stem}s`) ?? []),
+        ...(byLower.get(`${stem}es`) ?? []),
+      ];
       const target =
-        byLower.get(stem) ?? byLower.get(`${stem}s`) ?? byLower.get(`${stem}es`);
-      if (!target || target.table === t.table) continue;
+        candidates.find((cand) => cand.schema === t.schema && nodeKeyOf(cand) !== srcKey) ??
+        candidates.find((cand) => nodeKeyOf(cand) !== srcKey);
+      if (!target) continue;
+      const dstKey = nodeKeyOf(target);
       const pkCol = target.columns.find((tc) => tc.isPrimaryKey)?.name ?? "id";
-      const sig = `${t.table}.${c.name}->${target.table}.${pkCol}`.toLowerCase();
+      const sig = `${srcKey}.${c.name}->${dstKey}.${pkCol}`.toLowerCase();
       if (existingKeys.has(sig)) continue;
       existingKeys.add(sig);
       out.push({
         id: `inf:${sig}`,
+        name: `inferred_${t.table}_${c.name}`,
+        sourceKey: srcKey,
+        targetKey: dstKey,
         sourceTable: t.table,
+        sourceSchema: t.schema,
         sourceColumn: c.name,
         targetTable: target.table,
+        targetSchema: target.schema,
         targetColumn: pkCol,
         inferred: true,
       });
@@ -236,21 +383,82 @@ function buildDbml(tables: DbTableStructureDto[], edges: ErEdge[]): string {
   return lines.join("\n");
 }
 
+function computeEdgeGeometry(
+  edge: ErEdge,
+  srcSt: DbTableStructureDto,
+  dstSt: DbTableStructureDto,
+  srcPos: NodePos,
+  dstPos: NodePos,
+  fkColMap: Map<string, Set<string>>,
+  compactMode: boolean,
+  expandedCards: Record<string, boolean>
+) {
+  const srcVis = getVisibleColumns(srcSt, fkColMap.get(edge.sourceKey) ?? new Set(), compactMode, Boolean(expandedCards[edge.sourceKey])).list;
+  const dstVis = getVisibleColumns(dstSt, fkColMap.get(edge.targetKey) ?? new Set(), compactMode, Boolean(expandedCards[edge.targetKey])).list;
+  const srcColIdx = Math.max(0, srcVis.findIndex((c) => c.name === edge.sourceColumn));
+  const dstColIdx = Math.max(0, dstVis.findIndex((c) => c.name === edge.targetColumn));
+
+  const y1 = srcPos.y + HEADER_H + srcColIdx * ROW_H + ROW_H / 2 + 2;
+  const y2 = dstPos.y + HEADER_H + dstColIdx * ROW_H + ROW_H / 2 + 2;
+
+  const srcCenter = srcPos.x + CARD_W / 2;
+  const dstCenter = dstPos.x + CARD_W / 2;
+  const srcToRight = srcCenter <= dstCenter;
+  const x1 = srcToRight ? srcPos.x + CARD_W : srcPos.x;
+  const x2 = srcToRight ? dstPos.x : dstPos.x + CARD_W;
+  const dir1 = srcToRight ? 1 : -1;
+  const dir2 = srcToRight ? -1 : 1;
+  const handle = Math.max(52, Math.abs(x2 - x1) * 0.45);
+  const path = `M ${x1} ${y1} C ${x1 + dir1 * handle} ${y1}, ${x2 + dir2 * handle} ${y2}, ${x2} ${y2}`;
+
+  // Crow's foot N on source (FK) side
+  const fx = x1 + dir1 * 12;
+  const crowPath = `M ${fx} ${y1} L ${x1} ${y1 - 5.5} M ${fx} ${y1} L ${x1} ${y1} M ${fx} ${y1} L ${x1} ${y1 + 5.5}`;
+  // One-bar "||" on target (PK) side
+  const tx1 = x2 + dir2 * 8;
+  const tx2 = x2 + dir2 * 13;
+  const onePath = `M ${tx1} ${y2 - 5.5} L ${tx1} ${y2 + 5.5} M ${tx2} ${y2 - 5.5} L ${tx2} ${y2 + 5.5}`;
+
+  return { x1, y1, x2, y2, path, crowPath, onePath, midX: (x1 + x2) / 2, midY: (y1 + y2) / 2 };
+}
+
+function escapeXml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 export function ErDiagramView({
   connection,
   schemaTree,
   onStructureLoaded,
   onOpenTable,
+  onOpenDesignTable,
   onOpenQueryWithSql,
   onNotify,
 }: ErDiagramViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
+  const minimapRef = useRef<SVGSVGElement>(null);
   const loadSeqRef = useRef(0);
+  const dragRef = useRef<DragSession | null>(null);
+  const spaceDownRef = useRef(false);
+
+  const [isDragging, setIsDragging] = useState(false);
+  const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+        spaceDownRef.current = true;
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") spaceDownRef.current = false;
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
     return () => {
       loadSeqRef.current += 1;
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
     };
   }, []);
 
@@ -276,34 +484,69 @@ export function ErDiagramView({
   const [schemaFilter, setSchemaFilter] = useState<string>("");
   const [tableSearch, setTableSearch] = useState("");
   const [showTablePicker, setShowTablePicker] = useState(false);
-  const [selectedTableNames, setSelectedTableNames] = useState<Set<string> | null>(null);
+  const [selectedTableKeysFilter, setSelectedTableKeysFilter] = useState<Set<string> | null>(null);
   const [copiedDdl, setCopiedDdl] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showCreateFk, setShowCreateFk] = useState(false);
+  const [fkDraft, setFkDraft] = useState({
+    name: "",
+    sourceKey: "",
+    sourceCol: "",
+    targetKey: "",
+    targetCol: "",
+    onDelete: "NO ACTION",
+    onUpdate: "NO ACTION",
+  });
+  const [fkBusy, setFkBusy] = useState(false);
+
+  // Display options
+  const [inferFk, setInferFk] = useState(true);
+  const [compactMode, setCompactMode] = useState(false);
+  const [showTypes, setShowTypes] = useState(true);
+  const [showNullability, setShowNullability] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
 
   const [structures, setStructures] = useState<DbTableStructureDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
-  const [inferFk, setInferFk] = useState(true);
   const [positions, setPositions] = useState<Record<string, NodePos>>(() => loadPositions(connection.id));
+  const positionsRef = useRef<Record<string, NodePos>>(positions);
+  positionsRef.current = positions;
+
   const [pan, setPan] = useState({ x: 24, y: 24 });
   const [zoom, setZoom] = useState(0.95);
-  const [selectedTable, setSelectedTable] = useState<string | null>(null);
-  const [dragState, setDragState] = useState<
-    | null
-    | { kind: "pan"; startX: number; startY: number; origX: number; origY: number }
-    | { kind: "node"; table: string; startX: number; startY: number; origX: number; origY: number }
-  >(null);
+  const [vpSize, setVpSize] = useState({ w: 960, h: 640 });
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+  const selectedKeysRef = useRef<Set<string>>(selectedKeys);
+  selectedKeysRef.current = selectedKeys;
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp || typeof ResizeObserver === "undefined") return;
+    const sync = () => setVpSize({ w: vp.clientWidth || 960, h: vp.clientHeight || 640 });
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, []);
 
   const filteredTableObjects = useMemo(() => {
     return allTableObjects.filter((obj) => {
       if (schemaFilter && obj.schema !== schemaFilter) return false;
-      if (selectedTableNames && !selectedTableNames.has(obj.name)) return false;
+      const key = `${obj.schema?.trim() || ""}.${obj.name}`;
+      if (selectedTableKeysFilter && !selectedTableKeysFilter.has(key)) return false;
       return true;
     });
-  }, [allTableObjects, schemaFilter, selectedTableNames]);
+  }, [allTableObjects, schemaFilter, selectedTableKeysFilter]);
 
   const loadAll = useCallback(async () => {
     const seq = ++loadSeqRef.current;
-    const targets = selectedTableNames ? filteredTableObjects : filteredTableObjects.slice(0, MAX_INITIAL_TABLES);
+    const targets = selectedTableKeysFilter
+      ? filteredTableObjects
+      : filteredTableObjects.slice(0, MAX_INITIAL_TABLES);
     if (targets.length === 0) {
       setStructures([]);
       setLoading(false);
@@ -312,46 +555,71 @@ export function ErDiagramView({
     setLoading(true);
     setProgress({ done: 0, total: targets.length });
     const loaded: DbTableStructureDto[] = [];
-    for (let i = 0; i < targets.length; i++) {
+    let done = 0;
+
+    for (let i = 0; i < targets.length; i += LOAD_BATCH_SIZE) {
       if (seq !== loadSeqRef.current) return;
-      const obj = targets[i];
-      try {
-        const st = await riffwaveApi.dbDescribeTable(connection.id, obj.name, {
-          database: obj.database ?? connection.database ?? null,
-          schema: obj.schema ?? null,
-        });
-        if (seq !== loadSeqRef.current) return;
-        loaded.push(st);
-        onStructureLoaded?.(st);
-      } catch {
-        // skip unreadable table
+      const chunk = targets.slice(i, i + LOAD_BATCH_SIZE);
+      const results = await Promise.allSettled(
+        chunk.map((obj) =>
+          riffwaveApi.dbDescribeTable(connection.id, obj.name, {
+            database: obj.database ?? connection.database ?? null,
+            schema: obj.schema ?? null,
+          })
+        )
+      );
+      if (seq !== loadSeqRef.current) return;
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          loaded.push(r.value);
+          onStructureLoaded?.(r.value);
+        }
       }
-      if (seq !== loadSeqRef.current) return;
-      setProgress({ done: i + 1, total: targets.length });
+      done += chunk.length;
+      setProgress({ done, total: targets.length });
     }
     if (seq !== loadSeqRef.current) return;
     setStructures(loaded);
     setLoading(false);
-  }, [connection.database, connection.id, filteredTableObjects, onStructureLoaded, selectedTableNames]);
+  }, [connection.database, connection.id, filteredTableObjects, onStructureLoaded, selectedTableKeysFilter]);
 
   useEffect(() => {
     setPositions(loadPositions(connection.id));
-    setSelectedTable(null);
+    setSelectedKeys(new Set());
+    setSelectedEdgeId(null);
     void loadAll();
   }, [connection.id, loadAll]);
 
+  const structByKey = useMemo(() => {
+    const m = new Map<string, DbTableStructureDto>();
+    for (const s of structures) m.set(nodeKeyOf(s), s);
+    return m;
+  }, [structures]);
+
   const edges = useMemo<ErEdge[]>(() => {
     const explicit: ErEdge[] = [];
-    const nameSet = new Set(structures.map((s) => s.table));
     for (const s of structures) {
+      const srcKey = nodeKeyOf(s);
       for (const fk of s.foreignKeys) {
-        if (!nameSet.has(fk.referencedTable)) continue;
+        // Match target table within same schema first, then across schemas
+        const target =
+          structures.find((x) => x.schema === s.schema && x.table === fk.referencedTable) ??
+          structures.find((x) => x.table === fk.referencedTable);
+        if (!target) continue;
+        const dstKey = nodeKeyOf(target);
         explicit.push({
-          id: `fk:${s.table}:${fk.name}`,
+          id: `fk:${srcKey}:${fk.name}`,
+          name: fk.name,
+          sourceKey: srcKey,
+          targetKey: dstKey,
           sourceTable: s.table,
+          sourceSchema: s.schema,
           sourceColumn: fk.columns[0] ?? "",
-          targetTable: fk.referencedTable,
+          targetTable: target.table,
+          targetSchema: target.schema,
           targetColumn: fk.referencedColumns[0] ?? "",
+          onDelete: fk.onDelete,
+          onUpdate: fk.onUpdate,
           inferred: false,
         });
       }
@@ -359,203 +627,603 @@ export function ErDiagramView({
     return inferFk ? [...explicit, ...inferForeignKeys(structures, explicit)] : explicit;
   }, [inferFk, structures]);
 
-  // Populate initial positions if missing
+  const fkColMap = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const e of edges) {
+      const set = m.get(e.sourceKey) ?? new Set<string>();
+      set.add(e.sourceColumn);
+      m.set(e.sourceKey, set);
+    }
+    return m;
+  }, [edges]);
+
+  // Populate missing node positions automatically without overwriting user dragged positions
   useEffect(() => {
     if (structures.length === 0) return;
     setPositions((prev) => {
-      const missing = structures.some((s) => !prev[s.table]);
+      const missing = structures.some((s) => !prev[nodeKeyOf(s)]);
       if (!missing) return prev;
-      const auto = autoLayout(structures, edges);
+      const auto = autoLayoutHierarchical(structures, edges, fkColMap, compactMode);
       const next = { ...auto, ...prev };
       savePositions(connection.id, next);
       return next;
     });
-  }, [connection.id, edges, structures]);
+  }, [compactMode, connection.id, edges, fkColMap, structures]);
 
-  const connectedTables = useMemo(() => {
-    if (!selectedTable) return null;
-    const set = new Set<string>([selectedTable]);
+  const connectedKeys = useMemo(() => {
+    if (selectedKeys.size === 0) return null;
+    const set = new Set<string>(selectedKeys);
     for (const e of edges) {
-      if (e.sourceTable === selectedTable) set.add(e.targetTable);
-      if (e.targetTable === selectedTable) set.add(e.sourceTable);
+      if (selectedKeys.has(e.sourceKey)) set.add(e.targetKey);
+      if (selectedKeys.has(e.targetKey)) set.add(e.sourceKey);
     }
     return set;
-  }, [edges, selectedTable]);
+  }, [edges, selectedKeys]);
 
   const canvasBounds = useMemo(() => {
     let maxX = 960;
     let maxY = 640;
     for (const st of structures) {
-      const p = positions[st.table] ?? { x: 40, y: 40 };
-      maxX = Math.max(maxX, p.x + CARD_W + 120);
-      maxY = Math.max(maxY, p.y + cardHeight(st) + 120);
+      const k = nodeKeyOf(st);
+      const p = positions[k] ?? { x: 40, y: 40 };
+      const h = calcCardHeight(st, fkColMap.get(k) ?? new Set(), compactMode, Boolean(expandedCards[k]));
+      maxX = Math.max(maxX, p.x + CARD_W + 140);
+      maxY = Math.max(maxY, p.y + h + 140);
     }
     return { w: maxX, h: maxY };
-  }, [positions, structures]);
+  }, [compactMode, expandedCards, fkColMap, positions, structures]);
 
-  const fitView = () => {
+  const fitView = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp) return;
-    const z = Math.min(1.1, Math.max(0.35, Math.min((vp.clientWidth - 40) / canvasBounds.w, (vp.clientHeight - 40) / canvasBounds.h)));
+    const z = Math.min(
+      1.15,
+      Math.max(0.28, Math.min((vp.clientWidth - 48) / canvasBounds.w, (vp.clientHeight - 48) / canvasBounds.h))
+    );
     setZoom(Number(z.toFixed(2)));
-    setPan({ x: 20, y: 20 });
-  };
+    setPan({ x: 24, y: 24 });
+  }, [canvasBounds.h, canvasBounds.w]);
 
-  const handleAutoLayout = () => {
-    const next = autoLayout(structures, edges);
+  const handleLayout = (kind: "hierarchical" | "grid") => {
+    const next =
+      kind === "hierarchical"
+        ? autoLayoutHierarchical(structures, edges, fkColMap, compactMode)
+        : autoLayoutGrid(structures, fkColMap, compactMode);
     setPositions(next);
     savePositions(connection.id, next);
     setPan({ x: 24, y: 24 });
   };
 
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!dragState) return;
-    const dx = e.clientX - dragState.startX;
-    const dy = e.clientY - dragState.startY;
-    if (dragState.kind === "pan") {
-      setPan({ x: dragState.origX + dx, y: dragState.origY + dy });
-    } else {
-      const nx = Math.max(10, Math.round(dragState.origX + dx / zoom));
-      const ny = Math.max(10, Math.round(dragState.origY + dy / zoom));
-      setPositions((prev) => ({ ...prev, [dragState.table]: { x: nx, y: ny } }));
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (dragState?.kind === "node") {
-      savePositions(connection.id, positions);
-    }
-    setDragState(null);
-  };
-
-  const generateJoinSql = () => {
-    if (!selectedTable) return;
-    const rels = edges.filter((e) => e.sourceTable === selectedTable || e.targetTable === selectedTable);
-    const st = structures.find((s) => s.table === selectedTable);
-    const fqMain = formatQualifiedTable(connection.engine, st?.schema, selectedTable);
-    if (rels.length === 0) {
-      onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\nLIMIT 100;`, `查询 ${selectedTable}`);
-      return;
-    }
-    const joins = rels.map((r) => {
-      const other = r.sourceTable === selectedTable ? r.targetTable : r.sourceTable;
-      const otherSt = structures.find((s) => s.table === other);
-      const fqOther = formatQualifiedTable(connection.engine, otherSt?.schema, other);
-      return `LEFT JOIN ${fqOther}\n  ON ${quoteSqlIdent(connection.engine, r.sourceTable)}.${quoteSqlIdent(connection.engine, r.sourceColumn)} = ${quoteSqlIdent(connection.engine, r.targetTable)}.${quoteSqlIdent(connection.engine, r.targetColumn)}`;
+  const alignSelected = (mode: "left" | "top") => {
+    if (selectedKeys.size < 2) return;
+    const keys = Array.from(selectedKeys);
+    setPositions((prev) => {
+      const next = { ...prev };
+      if (mode === "left") {
+        const minX = Math.min(...keys.map((k) => prev[k]?.x ?? 40));
+        for (const k of keys) {
+          if (next[k]) next[k] = { ...next[k], x: snapCoord(minX, snapToGrid) };
+        }
+      } else {
+        const minY = Math.min(...keys.map((k) => prev[k]?.y ?? 40));
+        for (const k of keys) {
+          if (next[k]) next[k] = { ...next[k], y: snapCoord(minY, snapToGrid) };
+        }
+      }
+      savePositions(connection.id, next);
+      return next;
     });
-    onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\n${joins.join("\n")}\nLIMIT 100;`, `JOIN ${selectedTable}`);
   };
 
-  const focusTable = (name: string) => {
-    const pos = positions[name];
+  const focusTable = (key: string) => {
+    const pos = positionsRef.current[key];
     const vp = viewportRef.current;
     if (!pos || !vp) return;
-    setSelectedTable(name);
+    setSelectedKeys(new Set([key]));
+    setSelectedEdgeId(null);
     setPan({
       x: Math.round(vp.clientWidth / 2 - (pos.x + CARD_W / 2) * zoom),
       y: Math.round(vp.clientHeight / 2 - (pos.y + 80) * zoom),
     });
   };
 
-  const exportSvg = () => {
+  // Unified Pointer Handling with Pointer Capture (zero stuck/broken drags!)
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-er-floating]")) return;
+
+    // Middle-click or Space+click ALWAYS pans canvas
+    if (e.button === 1 || spaceDownRef.current) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = {
+        kind: "pan",
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pan.x,
+        origY: pan.y,
+      };
+      setIsDragging(true);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // Click inside a card -> handled by card pointerDown (unless interactive button)
+    const cardEl = target.closest("[data-er-card]") as HTMLElement | null;
+    if (cardEl) {
+      if (target.closest("button")) return;
+      const key = cardEl.dataset.erCard;
+      if (!key) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+
+      let nextSel: Set<string>;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+        nextSel = new Set(selectedKeysRef.current);
+        if (nextSel.has(key)) nextSel.delete(key);
+        else nextSel.add(key);
+      } else if (selectedKeysRef.current.has(key)) {
+        nextSel = new Set(selectedKeysRef.current);
+      } else {
+        nextSel = new Set([key]);
+      }
+      setSelectedKeys(nextSel);
+      setSelectedEdgeId(null);
+
+      const dragSet = nextSel.has(key) ? nextSel : new Set([key]);
+      const origPositions: Record<string, NodePos> = {};
+      for (const k of dragSet) {
+        const p = positionsRef.current[k] ?? { x: 40, y: 40 };
+        origPositions[k] = { x: p.x, y: p.y };
+      }
+
+      dragRef.current = {
+        kind: "node",
+        pointerId: e.pointerId,
+        primaryKey: key,
+        startX: e.clientX,
+        startY: e.clientY,
+        origPositions,
+        moved: false,
+      };
+      setIsDragging(true);
+      return;
+    }
+
+    // Click on edge hit path -> select edge
+    if (target.closest("[data-er-edge]")) {
+      return;
+    }
+
+    // Shift+drag empty canvas -> marquee selection
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (e.shiftKey) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const wx = (e.clientX - rect.left - pan.x) / zoom;
+      const wy = (e.clientY - rect.top - pan.y) / zoom;
+      dragRef.current = {
+        kind: "marquee",
+        pointerId: e.pointerId,
+        startWorldX: wx,
+        startWorldY: wy,
+        curWorldX: wx,
+        curWorldY: wy,
+      };
+      setMarqueeRect({ x: wx, y: wy, w: 0, h: 0 });
+      setIsDragging(true);
+      return;
+    }
+
+    // Left-drag anywhere on empty canvas -> smooth pan!
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelectedKeys(new Set());
+    setSelectedEdgeId(null);
+    dragRef.current = {
+      kind: "pan",
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+    };
+    setIsDragging(true);
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+
+    if (d.kind === "pan") {
+      setPan({
+        x: Math.round(d.origX + (e.clientX - d.startX)),
+        y: Math.round(d.origY + (e.clientY - d.startY)),
+      });
+      return;
+    }
+
+    if (d.kind === "node") {
+      const dx = e.clientX - d.startX;
+      const dy = e.clientY - d.startY;
+      if (!d.moved && Math.hypot(dx, dy) < 3) return;
+      d.moved = true;
+      const worldDx = dx / zoom;
+      const worldDy = dy / zoom;
+      setPositions((prev) => {
+        const next = { ...prev };
+        for (const [k, orig] of Object.entries(d.origPositions)) {
+          next[k] = {
+            x: Math.max(10, snapCoord(orig.x + worldDx, snapToGrid)),
+            y: Math.max(10, snapCoord(orig.y + worldDy, snapToGrid)),
+          };
+        }
+        return next;
+      });
+      return;
+    }
+
+    if (d.kind === "marquee") {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const wx = (e.clientX - rect.left - pan.x) / zoom;
+      const wy = (e.clientY - rect.top - pan.y) / zoom;
+      d.curWorldX = wx;
+      d.curWorldY = wy;
+      setMarqueeRect({
+        x: Math.min(d.startWorldX, wx),
+        y: Math.min(d.startWorldY, wy),
+        w: Math.abs(wx - d.startWorldX),
+        h: Math.abs(wy - d.startWorldY),
+      });
+    }
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    try {
+      e.currentTarget.releasePointerCapture(d.pointerId);
+    } catch {
+      // ignore if already released
+    }
+    if (d.kind === "node" && d.moved) {
+      savePositions(connection.id, positionsRef.current);
+    } else if (d.kind === "marquee") {
+      const x1 = Math.min(d.startWorldX, d.curWorldX);
+      const x2 = Math.max(d.startWorldX, d.curWorldX);
+      const y1 = Math.min(d.startWorldY, d.curWorldY);
+      const y2 = Math.max(d.startWorldY, d.curWorldY);
+      const hits = new Set<string>();
+      for (const st of structures) {
+        const k = nodeKeyOf(st);
+        const p = positionsRef.current[k] ?? { x: 40, y: 40 };
+        const h = calcCardHeight(st, fkColMap.get(k) ?? new Set(), compactMode, Boolean(expandedCards[k]));
+        if (p.x + CARD_W >= x1 && p.x <= x2 && p.y + h >= y1 && p.y <= y2) {
+          hits.add(k);
+        }
+      }
+      setSelectedKeys(hits);
+      setMarqueeRect(null);
+    }
+    dragRef.current = null;
+    setIsDragging(false);
+  };
+
+  const panFromMinimap = (e: React.PointerEvent<SVGSVGElement>) => {
+    const svg = minimapRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const scale = Math.min(MINIMAP_W / canvasBounds.w, MINIMAP_H / canvasBounds.h);
+    const wx = (e.clientX - rect.left) / scale;
+    const wy = (e.clientY - rect.top) / scale;
+    setPan({
+      x: Math.round(vpSize.w / 2 - wx * zoom),
+      y: Math.round(vpSize.h / 2 - wy * zoom),
+    });
+  };
+
+  const generateJoinSql = (targetKey: string) => {
+    const rels = edges.filter((e) => e.sourceKey === targetKey || e.targetKey === targetKey);
+    const st = structByKey.get(targetKey);
+    if (!st) return;
+    const fqMain = formatQualifiedTable(connection.engine, st.schema, st.table);
+    if (rels.length === 0) {
+      onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\nLIMIT 100;`, `查询 ${st.table}`);
+      return;
+    }
+    const joins = rels.map((r) => {
+      const otherKey = r.sourceKey === targetKey ? r.targetKey : r.sourceKey;
+      const otherSt = structByKey.get(otherKey);
+      const fqOther = formatQualifiedTable(connection.engine, otherSt?.schema, otherSt?.table ?? r.targetTable);
+      return `LEFT JOIN ${fqOther}\n  ON ${quoteSqlIdent(connection.engine, r.sourceTable)}.${quoteSqlIdent(connection.engine, r.sourceColumn)} = ${quoteSqlIdent(connection.engine, r.targetTable)}.${quoteSqlIdent(connection.engine, r.targetColumn)}`;
+    });
+    onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\n${joins.join("\n")}\nLIMIT 100;`, `JOIN ${st.table}`);
+  };
+
+  const buildSvgDocument = useCallback(() => {
     const cs = getComputedStyle(document.documentElement);
     const bgCanvas = cs.getPropertyValue("--bg-canvas").trim() || "#111215";
     const bgCard = cs.getPropertyValue("--bg-elevated").trim() || "#17191e";
+    const bgHead = cs.getPropertyValue("--bg-panel").trim() || "#13151a";
     const border = cs.getPropertyValue("--border-default").trim() || "#2c313b";
     const fgPrimary = cs.getPropertyValue("--text-primary").trim() || "#f1f2f4";
     const fgSecondary = cs.getPropertyValue("--text-secondary").trim() || "#a8aeb8";
+    const fgMuted = cs.getPropertyValue("--text-muted").trim() || "#727885";
     const accent = cs.getPropertyValue("--accent-primary").trim() || "#e56b24";
     const cyan = cs.getPropertyValue("--accent-cyan").trim() || "#58a6ff";
 
-    const svgLines = [
+    const lines = [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasBounds.w}" height="${canvasBounds.h}" viewBox="0 0 ${canvasBounds.w} ${canvasBounds.h}">`,
       `<rect width="100%" height="100%" fill="${bgCanvas}"/>`,
     ];
     for (const e of edges) {
-      const src = positions[e.sourceTable];
-      const dst = positions[e.targetTable];
-      if (!src || !dst) continue;
-      const x1 = src.x + CARD_W;
-      const y1 = src.y + HEADER_H + 14;
-      const x2 = dst.x;
-      const y2 = dst.y + HEADER_H + 14;
-      const cx = (x1 + x2) / 2;
-      svgLines.push(
-        `<path d="M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}" fill="none" stroke="${e.inferred ? cyan : accent}" stroke-width="1.6" ${e.inferred ? 'stroke-dasharray="5 4"' : ""}/>`
+      const srcSt = structByKey.get(e.sourceKey);
+      const dstSt = structByKey.get(e.targetKey);
+      const srcPos = positionsRef.current[e.sourceKey];
+      const dstPos = positionsRef.current[e.targetKey];
+      if (!srcSt || !dstSt || !srcPos || !dstPos) continue;
+      const g = computeEdgeGeometry(e, srcSt, dstSt, srcPos, dstPos, fkColMap, compactMode, expandedCards);
+      const stroke = e.inferred ? cyan : accent;
+      lines.push(
+        `<path d="${g.path}" fill="none" stroke="${stroke}" stroke-width="1.6"${e.inferred ? ' stroke-dasharray="5 4"' : ""}/>`
       );
+      lines.push(`<path d="${g.crowPath}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`);
+      lines.push(`<path d="${g.onePath}" fill="none" stroke="${stroke}" stroke-width="1.5"/>`);
     }
     for (const st of structures) {
-      const p = positions[st.table] ?? { x: 40, y: 40 };
-      const h = cardHeight(st);
-      svgLines.push(`<rect x="${p.x}" y="${p.y}" width="${CARD_W}" height="${h}" rx="8" fill="${bgCard}" stroke="${border}"/>`);
-      svgLines.push(`<text x="${p.x + 12}" y="${p.y + 22}" fill="${fgPrimary}" font-family="monospace" font-size="12" font-weight="600">${st.table}</text>`);
-      st.columns.slice(0, MAX_VISIBLE_COLS).forEach((c, idx) => {
-        svgLines.push(
-          `<text x="${p.x + 12}" y="${p.y + HEADER_H + 15 + idx * ROW_H}" fill="${fgSecondary}" font-family="monospace" font-size="11">${c.isPrimaryKey ? "PK " : ""}${c.name}: ${c.dataType}</text>`
+      const k = nodeKeyOf(st);
+      const p = positionsRef.current[k] ?? { x: 40, y: 40 };
+      const fks = fkColMap.get(k) ?? new Set();
+      const vis = getVisibleColumns(st, fks, compactMode, Boolean(expandedCards[k])).list;
+      const h = calcCardHeight(st, fks, compactMode, Boolean(expandedCards[k]));
+      lines.push(`<rect x="${p.x}" y="${p.y}" width="${CARD_W}" height="${h}" rx="8" fill="${bgCard}" stroke="${border}"/>`);
+      lines.push(`<rect x="${p.x}" y="${p.y}" width="${CARD_W}" height="${HEADER_H}" rx="8" fill="${bgHead}"/>`);
+      lines.push(`<text x="${p.x + 12}" y="${p.y + 22}" fill="${fgPrimary}" font-family="monospace" font-size="12" font-weight="600">${escapeXml(st.table)}</text>`);
+      vis.forEach((c, idx) => {
+        const mark = c.isPrimaryKey ? "PK " : fks.has(c.name) ? "FK " : "";
+        const ty = showTypes ? `  ${c.dataType}` : "";
+        lines.push(
+          `<text x="${p.x + 12}" y="${p.y + HEADER_H + 15 + idx * ROW_H}" fill="${c.isPrimaryKey ? fgPrimary : fgSecondary}" font-family="monospace" font-size="10.5">${escapeXml(mark + c.name)}</text>`
         );
+        if (ty) {
+          lines.push(
+            `<text x="${p.x + CARD_W - 10}" y="${p.y + HEADER_H + 15 + idx * ROW_H}" text-anchor="end" fill="${fgMuted}" font-family="monospace" font-size="10">${escapeXml(c.dataType)}</text>`
+          );
+        }
       });
     }
-    svgLines.push("</svg>");
-    downloadTextFile(`${connection.name}-er.svg`, svgLines.join("\n"), "image/svg+xml;charset=utf-8");
+    lines.push("</svg>");
+    return lines.join("\n");
+  }, [canvasBounds.h, canvasBounds.w, compactMode, edges, expandedCards, fkColMap, showTypes, structByKey, structures]);
+
+  const exportSvg = () => {
+    downloadTextFile(`${connection.name}-er.svg`, buildSvgDocument(), "image/svg+xml;charset=utf-8");
+    setShowExportMenu(false);
     onNotify("success", "已下载 ER 关系图 SVG");
   };
 
-  const selectedStruct = structures.find((s) => s.table === selectedTable) ?? null;
+  const exportPng = () => {
+    const svgText = buildSvgDocument();
+    const img = new Image();
+    const svgBlob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvasBounds.w * scale;
+      canvas.height = canvasBounds.h * scale;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.scale(scale, scale);
+        ctx.drawImage(img, 0, 0);
+        canvas.toBlob((blob) => {
+          if (blob) {
+            const pngUrl = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = pngUrl;
+            a.download = `${connection.name}-er.png`;
+            a.click();
+            window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+            onNotify("success", "已导出 2x 高清 PNG");
+          }
+          URL.revokeObjectURL(url);
+        }, "image/png");
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      onNotify("error", "PNG 导出失败，请改用 SVG 导出");
+    };
+    img.src = url;
+    setShowExportMenu(false);
+  };
+
+  const handleCreateForeignKey = async () => {
+    const src = structByKey.get(fkDraft.sourceKey);
+    const dst = structByKey.get(fkDraft.targetKey);
+    if (!src || !dst || !fkDraft.sourceCol || !fkDraft.targetCol) {
+      onNotify("warn", "请选择完整的源表字段与目标表字段");
+      return;
+    }
+    const sql = buildAddForeignKeySql(connection.engine, src.schema, src.table, {
+      name: fkDraft.name.trim() || `fk_${src.table}_${fkDraft.sourceCol}`,
+      columns: [fkDraft.sourceCol],
+      referencedTable: dst.table,
+      referencedColumns: [fkDraft.targetCol],
+      onDelete: fkDraft.onDelete,
+      onUpdate: fkDraft.onUpdate,
+    });
+    setFkBusy(true);
+    try {
+      await riffwaveApi.dbExecuteQuery(connection.id, sql, {
+        database: src.database ?? connection.database ?? null,
+        maxRows: 1,
+      });
+      onNotify("success", "外键约束已创建", `${src.table}.${fkDraft.sourceCol} → ${dst.table}.${fkDraft.targetCol}`);
+      setShowCreateFk(false);
+      void loadAll();
+    } catch (err) {
+      onNotify("error", "创建外键失败", err instanceof Error ? err.message : String(err));
+    } finally {
+      setFkBusy(false);
+    }
+  };
+
+  const handleDropEdgeFk = async (edge: ErEdge) => {
+    if (edge.inferred || connection.readOnly) return;
+    const sql = buildDropForeignKeySql(connection.engine, edge.sourceSchema, edge.sourceTable, edge.name);
+    try {
+      await riffwaveApi.dbExecuteQuery(connection.id, sql, {
+        database: structByKey.get(edge.sourceKey)?.database ?? connection.database ?? null,
+        maxRows: 1,
+      });
+      onNotify("success", `已删除外键 ${edge.name}`);
+      setSelectedEdgeId(null);
+      void loadAll();
+    } catch (err) {
+      onNotify("error", "删除外键失败", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const singleSelectedKey = selectedKeys.size === 1 ? Array.from(selectedKeys)[0] : null;
+  const selectedStruct = singleSelectedKey ? structByKey.get(singleSelectedKey) ?? null : null;
+  const selectedEdge = selectedEdgeId ? edges.find((e) => e.id === selectedEdgeId) ?? null : null;
+
+  const miniScale = Math.min(MINIMAP_W / canvasBounds.w, MINIMAP_H / canvasBounds.h);
+  const miniVpX = (-pan.x / zoom) * miniScale;
+  const miniVpY = (-pan.y / zoom) * miniScale;
+  const miniVpW = (vpSize.w / zoom) * miniScale;
+  const miniVpH = (vpSize.h / zoom) * miniScale;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Toolbar */}
+      {/* Navicat Modeler Toolbar */}
       <div
-        className="px-3.5 py-2 border-b flex items-center justify-between gap-2 flex-wrap shrink-0"
+        className="px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-wrap shrink-0"
         style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void loadAll()}
-            className="rw-btn py-1 px-2.5 text-caption"
-          >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button type="button" disabled={loading} onClick={() => void loadAll()} className="rw-btn py-1 px-2 text-caption">
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            {loading ? `读取结构 ${progress.done}/${progress.total}` : "刷新 ER"}
+            {loading ? `${progress.done}/${progress.total}` : "刷新"}
           </button>
 
-          <label className="inline-flex items-center gap-1.5 text-caption cursor-pointer px-1.5">
-            <input
-              type="checkbox"
-              checked={inferFk}
-              onChange={(e) => setInferFk(e.target.checked)}
-            />
-            <Link2 className="w-3 h-3 text-[var(--accent-cyan)]" />
-            推断隐式外键
-          </label>
+          {!connection.readOnly && structures.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => {
+                const first = structures[0];
+                const second = structures[1];
+                setFkDraft({
+                  name: "",
+                  sourceKey: nodeKeyOf(first),
+                  sourceCol: first.columns[0]?.name ?? "",
+                  targetKey: nodeKeyOf(second),
+                  targetCol: second.columns.find((c) => c.isPrimaryKey)?.name ?? second.columns[0]?.name ?? "",
+                  onDelete: "NO ACTION",
+                  onUpdate: "NO ACTION",
+                });
+                setShowCreateFk(true);
+              }}
+              className="rw-btn py-1 px-2 text-caption"
+            >
+              <Link2 className="w-3 h-3 text-[var(--accent-primary)]" />
+              新建外键
+            </button>
+          )}
 
-          <button type="button" onClick={handleAutoLayout} className="rw-btn py-1 px-2.5 text-caption">
+          <button type="button" onClick={() => handleLayout("hierarchical")} className="rw-btn py-1 px-2 text-caption" title="按主外键依赖分层排版">
             <LayoutGrid className="w-3 h-3" />
-            自动排版
+            层级排版
           </button>
 
-          <button type="button" onClick={fitView} className="rw-btn py-1 px-2 text-caption">
+          <button type="button" onClick={() => handleLayout("grid")} className="rw-btn py-1 px-2 text-caption" title="紧凑网格排版">
+            网格
+          </button>
+
+          {selectedKeys.size >= 2 && (
+            <>
+              <button type="button" onClick={() => alignSelected("left")} className="rw-btn p-1" title="左对齐选中表">
+                <AlignHorizontalJustifyStart className="w-3.5 h-3.5" />
+              </button>
+              <button type="button" onClick={() => alignSelected("top")} className="rw-btn p-1" title="顶对齐选中表">
+                <AlignVerticalJustifyStart className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+
+          <button type="button" onClick={fitView} className="rw-btn py-1 px-2 text-caption" title="适配全图">
             <Maximize2 className="w-3 h-3" />
             适配
+          </button>
+
+          <div className="inline-flex items-center gap-0.5 text-micro font-mono-code tabular-nums">
+            <button type="button" onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.1).toFixed(2))))} className="rw-btn p-1" aria-label="缩小">
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="w-10 text-center">{Math.round(zoom * 100)}%</span>
+            <button type="button" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))} className="rw-btn p-1" aria-label="放大">
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setCompactMode((v) => !v)}
+            className="rw-btn py-1 px-2 text-caption"
+            style={compactMode ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
+            title="切换紧凑模式（仅显示主键和外键）"
+          >
+            {compactMode ? "仅键" : "全列"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInferFk((v) => !v)}
+            className="rw-btn py-1 px-2 text-caption"
+            style={inferFk ? { backgroundColor: "var(--accent-cyan-soft)", borderColor: "var(--accent-cyan)", color: "var(--accent-cyan)" } : undefined}
+            title="基于 *_id 命名自动推断虚线隐式外键"
+          >
+            隐式 FK
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSnapToGrid((v) => !v)}
+            className="rw-btn p-1"
+            style={snapToGrid ? { color: "var(--accent-primary)" } : { color: "var(--text-muted)" }}
+            title={snapToGrid ? "已开启吸附网格 (20px)" : "已关闭吸附网格"}
+          >
+            <Magnet className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGrid((v) => !v)}
+            className="rw-btn p-1"
+            style={showGrid ? { color: "var(--text-primary)" } : { color: "var(--text-muted)" }}
+            title="显示/隐藏背景网格点"
+          >
+            <Grid className="w-3.5 h-3.5" />
           </button>
 
           {schemaNames.length > 1 && (
             <select
               value={schemaFilter}
               onChange={(e) => setSchemaFilter(e.target.value)}
-              className="rw-input py-1 px-2 text-caption font-mono-code"
+              className="rw-input py-1 px-1.5 text-caption font-mono-code"
               aria-label="按 Schema 筛选"
             >
               <option value="">全部 Schema</option>
               {schemaNames.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
+                <option key={s} value={s}>{s}</option>
               ))}
             </select>
           )}
+        </div>
 
+        <div className="flex items-center gap-1.5 flex-wrap">
           <div className="relative">
             <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -566,61 +1234,64 @@ export function ErDiagramView({
                 if (e.key === "Enter" && !isImeComposing(e) && tableSearch.trim()) {
                   const q = tableSearch.trim().toLowerCase();
                   const hit = structures.find((s) => s.table.toLowerCase().includes(q));
-                  if (hit) focusTable(hit.table);
+                  if (hit) focusTable(nodeKeyOf(hit));
                 }
               }}
               placeholder="定位表..."
-              className="rw-input py-1 pl-6 pr-2 text-caption w-[116px]"
+              className="rw-input py-1 pl-6 pr-2 text-caption w-[108px]"
             />
           </div>
 
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowTablePicker((v) => !v)}
-              className="rw-btn py-1 px-2 text-caption"
-            >
+            <button type="button" onClick={() => setShowTablePicker((v) => !v)} className="rw-btn py-1 px-2 text-caption">
               <ListFilter className="w-3 h-3" />
-              选表 ({structures.length}/{allTableObjects.length})
+              {structures.length}/{allTableObjects.length} 表
             </button>
             {showTablePicker && (
               <div
-                className="absolute left-0 top-8 w-[240px] max-h-[280px] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-2 z-30 space-y-1"
+                className="absolute right-0 top-8 w-[248px] max-h-[300px] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-2 z-40 space-y-1"
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
               >
                 <div className="flex items-center justify-between pb-1 border-b text-micro" style={{ borderColor: "var(--border-subtle)" }}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTableNames(null)}
-                    className="text-[var(--accent-primary)] cursor-pointer"
-                  >
-                    默认前 {MAX_INITIAL_TABLES} 张
+                  <button type="button" onClick={() => setSelectedTableKeysFilter(null)} className="text-[var(--accent-primary)] cursor-pointer">
+                    默认前 {MAX_INITIAL_TABLES}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowTablePicker(false)}
-                    className="text-[var(--text-muted)] cursor-pointer"
+                    onClick={() => setShowTypes((v) => !v)}
+                    className="text-[var(--text-secondary)] cursor-pointer"
                   >
-                    完成
+                    类型:{showTypes ? "显" : "隐"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNullability((v) => !v)}
+                    className="text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    可空:{showNullability ? "显" : "隐"}
+                  </button>
+                  <button type="button" onClick={() => setShowTablePicker(false)} className="text-[var(--text-muted)] cursor-pointer">
+                    关
                   </button>
                 </div>
                 {allTableObjects.map((t) => {
-                  const checked = selectedTableNames ? selectedTableNames.has(t.name) : structures.some((s) => s.table === t.name);
+                  const key = `${t.schema?.trim() || ""}.${t.name}`;
+                  const checked = selectedTableKeysFilter ? selectedTableKeysFilter.has(key) : structByKey.has(key);
                   return (
-                    <label key={`${t.schema}:${t.name}`} className="flex items-center gap-2 px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer">
+                    <label key={key} className="flex items-center gap-2 px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer">
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={(e) => {
-                          setSelectedTableNames((prev) => {
-                            const base = prev ? new Set(prev) : new Set(structures.map((s) => s.table));
-                            if (e.target.checked) base.add(t.name);
-                            else base.delete(t.name);
+                          setSelectedTableKeysFilter((prev) => {
+                            const base = prev ? new Set(prev) : new Set(structures.map(nodeKeyOf));
+                            if (e.target.checked) base.add(key);
+                            else base.delete(key);
                             return base;
                           });
                         }}
                       />
-                      <span className="truncate">{t.name}</span>
+                      <span className="truncate">{t.schema ? `${t.schema}.${t.name}` : t.name}</span>
                     </label>
                   );
                 })}
@@ -628,105 +1299,195 @@ export function ErDiagramView({
             )}
           </div>
 
-          <div className="inline-flex items-center gap-1 text-micro font-mono-code tabular-nums">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.1).toFixed(2))))}
-              className="rw-btn p-1"
-              aria-label="缩小"
-            >
-              <Minus className="w-3 h-3" />
+          <div className="relative">
+            <button type="button" disabled={structures.length === 0} onClick={() => setShowExportMenu((v) => !v)} className="rw-btn py-1 px-2 text-caption">
+              <Download className="w-3 h-3" />
+              导出
             </button>
-            <span className="w-10 text-center">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}
-              className="rw-btn p-1"
-              aria-label="放大"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
+            {showExportMenu && (
+              <div
+                className="absolute right-0 top-8 w-[164px] rounded-[var(--radius-md)] border p-1 z-40 space-y-0.5 text-caption"
+                style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
+              >
+                <button type="button" onClick={exportPng} className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer">
+                  导出 PNG (2x 高清)
+                </button>
+                <button type="button" onClick={exportSvg} className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer">
+                  导出 SVG 矢量图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(buildMermaid(structures, edges));
+                    setShowExportMenu(false);
+                    onNotify("success", "已复制 Mermaid erDiagram");
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  复制 Mermaid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(buildDbml(structures, edges));
+                    setShowExportMenu(false);
+                    onNotify("success", "已复制 DBML");
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  复制 DBML
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allDdl = structures.map((s) => s.ddl).filter(Boolean).join("\n\n");
+                    if (!allDdl) {
+                      onNotify("info", "当前表暂未返回 DDL 文本");
+                    } else {
+                      void navigator.clipboard.writeText(allDdl);
+                      setCopiedDdl(true);
+                      window.setTimeout(() => setCopiedDdl(false), 1400);
+                      onNotify("success", `已复制 ${structures.length} 张表 DDL`);
+                    }
+                    setShowExportMenu(false);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedDdl ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
+                  复制全部 DDL
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)] mr-1">
-            {structures.length} 表 · {edges.length} 关系
-          </span>
-          <button
-            type="button"
-            disabled={structures.length === 0}
-            onClick={() => {
-              void navigator.clipboard.writeText(buildMermaid(structures, edges));
-              onNotify("success", "已复制 Mermaid erDiagram 到剪贴板");
-            }}
-            className="rw-btn py-1 px-2 text-caption"
-          >
-            Mermaid
-          </button>
-          <button
-            type="button"
-            disabled={structures.length === 0}
-            onClick={() => {
-              void navigator.clipboard.writeText(buildDbml(structures, edges));
-              onNotify("success", "已复制 DBML 到剪贴板");
-            }}
-            className="rw-btn py-1 px-2 text-caption"
-          >
-            DBML
-          </button>
-          <button
-            type="button"
-            disabled={structures.length === 0}
-            onClick={() => {
-              const allDdl = structures.map((s) => s.ddl).filter(Boolean).join("\n\n");
-              if (!allDdl) {
-                onNotify("info", "当前表暂未返回 DDL 文本");
-                return;
-              }
-              void navigator.clipboard.writeText(allDdl);
-              setCopiedDdl(true);
-              window.setTimeout(() => setCopiedDdl(false), 1400);
-              onNotify("success", `已复制 ${structures.length} 张表的 DDL`);
-            }}
-            className="rw-btn py-1 px-2 text-caption"
-          >
-            {copiedDdl ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-            DDL
-          </button>
-          <button
-            type="button"
-            disabled={structures.length === 0}
-            onClick={exportSvg}
-            className="rw-btn py-1 px-2 text-caption"
-          >
-            <Download className="w-3 h-3" />
-            SVG
-          </button>
         </div>
       </div>
 
-      {/* Interactive Pan/Zoom Canvas */}
+      {/* Create Foreign Key Inline Panel */}
+      {showCreateFk && (
+        <div
+          className="px-3.5 py-2.5 border-b flex items-end gap-2 flex-wrap shrink-0 text-caption"
+          style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--accent-primary)" }}
+        >
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">外键约束名</span>
+            <input
+              type="text"
+              value={fkDraft.name}
+              onChange={(e) => setFkDraft((d) => ({ ...d, name: e.target.value }))}
+              placeholder="可选自动生成"
+              className="rw-input py-1 px-2 text-caption font-mono-code w-[140px]"
+            />
+          </label>
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">源表 (子表)</span>
+            <select
+              value={fkDraft.sourceKey}
+              onChange={(e) => {
+                const k = e.target.value;
+                const st = structByKey.get(k);
+                setFkDraft((d) => ({ ...d, sourceKey: k, sourceCol: st?.columns[0]?.name ?? "" }));
+              }}
+              className="rw-input py-1 px-2 text-caption font-mono-code"
+            >
+              {structures.map((s) => (
+                <option key={nodeKeyOf(s)} value={nodeKeyOf(s)}>{s.table}</option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">源字段</span>
+            <select
+              value={fkDraft.sourceCol}
+              onChange={(e) => setFkDraft((d) => ({ ...d, sourceCol: e.target.value }))}
+              className="rw-input py-1 px-2 text-caption font-mono-code"
+            >
+              {(structByKey.get(fkDraft.sourceKey)?.columns ?? []).map((c) => (
+                <option key={c.name} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <span className="pb-1.5 font-mono-code text-[var(--accent-primary)]">→</span>
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">目标表 (父表)</span>
+            <select
+              value={fkDraft.targetKey}
+              onChange={(e) => {
+                const k = e.target.value;
+                const st = structByKey.get(k);
+                setFkDraft((d) => ({
+                  ...d,
+                  targetKey: k,
+                  targetCol: st?.columns.find((c) => c.isPrimaryKey)?.name ?? st?.columns[0]?.name ?? "",
+                }));
+              }}
+              className="rw-input py-1 px-2 text-caption font-mono-code"
+            >
+              {structures.map((s) => (
+                <option key={nodeKeyOf(s)} value={nodeKeyOf(s)}>{s.table}</option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">引用字段</span>
+            <select
+              value={fkDraft.targetCol}
+              onChange={(e) => setFkDraft((d) => ({ ...d, targetCol: e.target.value }))}
+              className="rw-input py-1 px-2 text-caption font-mono-code"
+            >
+              {(structByKey.get(fkDraft.targetKey)?.columns ?? []).map((c) => (
+                <option key={c.name} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-0.5">
+            <span className="text-micro text-[var(--text-muted)] block">ON DELETE</span>
+            <select
+              value={fkDraft.onDelete}
+              onChange={(e) => setFkDraft((d) => ({ ...d, onDelete: e.target.value }))}
+              className="rw-input py-1 px-1.5 text-caption font-mono-code"
+            >
+              <option value="NO ACTION">NO ACTION</option>
+              <option value="CASCADE">CASCADE</option>
+              <option value="SET NULL">SET NULL</option>
+              <option value="RESTRICT">RESTRICT</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={fkBusy}
+            onClick={() => void handleCreateForeignKey()}
+            className="rw-btn rw-btn-primary py-1 px-3 text-caption"
+          >
+            {fkBusy && <Loader2 className="w-3 h-3 animate-spin" />}
+            创建外键
+          </button>
+          <button type="button" onClick={() => setShowCreateFk(false)} className="rw-btn rw-btn-ghost p-1" aria-label="关闭">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Interactive Pan/Zoom/Drag/Marquee Canvas */}
       <div
         ref={viewportRef}
         className="flex-1 min-h-0 overflow-hidden relative select-none"
         style={{
           backgroundColor: "var(--bg-canvas)",
-          backgroundImage: "radial-gradient(var(--border-default) 1px, transparent 1px)",
-          backgroundSize: "20px 20px",
-          cursor: dragState ? "grabbing" : "grab",
+          backgroundImage: showGrid
+            ? "radial-gradient(var(--border-default) 1px, transparent 1px)"
+            : undefined,
+          backgroundSize: `${Math.max(10, GRID_STEP * zoom)}px ${Math.max(10, GRID_STEP * zoom)}px`,
+          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          cursor: isDragging ? "grabbing" : "grab",
+          touchAction: "none",
         }}
-        onPointerDown={(e) => {
-          if (e.target === viewportRef.current || e.target === svgRef.current) {
-            setSelectedTable(null);
-            setDragState({ kind: "pan", startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y });
-          }
-        }}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
         onDoubleClick={(e) => {
-          if (e.target === viewportRef.current || e.target === svgRef.current) {
+          const target = e.target as HTMLElement;
+          if (!target.closest("[data-er-card]") && !target.closest("[data-er-floating]")) {
             fitView();
           }
         }}
@@ -735,7 +1496,7 @@ export function ErDiagramView({
             e.preventDefault();
             const vp = viewportRef.current;
             const delta = e.deltaY > 0 ? -0.08 : 0.08;
-            const nextZoom = Math.min(1.8, Math.max(0.35, Number((zoom + delta).toFixed(2))));
+            const nextZoom = Math.min(1.8, Math.max(0.28, Number((zoom + delta).toFixed(2))));
             if (vp) {
               const rect = vp.getBoundingClientRect();
               const cx = e.clientX - rect.left;
@@ -748,7 +1509,7 @@ export function ErDiagramView({
             }
             setZoom(nextZoom);
           } else {
-            setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+            setPan((p) => ({ x: Math.round(p.x - e.deltaX), y: Math.round(p.y - e.deltaY) }));
           }
         }}
       >
@@ -765,64 +1526,89 @@ export function ErDiagramView({
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: "0 0",
               position: "relative",
+              pointerEvents: "none",
             }}
           >
-            {/* Relationship Edge Layer */}
+            {/* Relationship Edge Layer (Crow's Foot Notation + Clickable Hit Paths) */}
             <svg
-              ref={svgRef}
               width={canvasBounds.w}
               height={canvasBounds.h}
-              className="absolute inset-0 pointer-events-none"
+              className="absolute inset-0 overflow-visible"
+              style={{ pointerEvents: "none" }}
             >
               {edges.map((e) => {
-                const srcSt = structures.find((s) => s.table === e.sourceTable);
-                const dstSt = structures.find((s) => s.table === e.targetTable);
-                const srcPos = positions[e.sourceTable];
-                const dstPos = positions[e.targetTable];
+                const srcSt = structByKey.get(e.sourceKey);
+                const dstSt = structByKey.get(e.targetKey);
+                const srcPos = positions[e.sourceKey];
+                const dstPos = positions[e.targetKey];
                 if (!srcSt || !dstSt || !srcPos || !dstPos) return null;
-
-                const srcColIdx = Math.max(0, srcSt.columns.findIndex((c) => c.name === e.sourceColumn));
-                const dstColIdx = Math.max(0, dstSt.columns.findIndex((c) => c.name === e.targetColumn));
-                const y1 = srcPos.y + HEADER_H + Math.min(srcColIdx, MAX_VISIBLE_COLS - 1) * ROW_H + ROW_H / 2;
-                const y2 = dstPos.y + HEADER_H + Math.min(dstColIdx, MAX_VISIBLE_COLS - 1) * ROW_H + ROW_H / 2;
-
-                const srcRight = srcPos.x + CARD_W;
-                const dstRight = dstPos.x + CARD_W;
-                const x1 = srcPos.x < dstPos.x ? srcRight : srcPos.x;
-                const x2 = srcPos.x < dstPos.x ? dstPos.x : dstRight;
-                const ctrlOffset = Math.max(48, Math.abs(x2 - x1) * 0.45);
-                const cx1 = x1 + (srcPos.x < dstPos.x ? ctrlOffset : -ctrlOffset);
-                const cx2 = x2 + (srcPos.x < dstPos.x ? -ctrlOffset : ctrlOffset);
-
+                const g = computeEdgeGeometry(e, srcSt, dstSt, srcPos, dstPos, fkColMap, compactMode, expandedCards);
+                const isSelected = selectedEdgeId === e.id;
                 const isHighlighted =
-                  !selectedTable || e.sourceTable === selectedTable || e.targetTable === selectedTable;
+                  isSelected ||
+                  selectedKeys.size === 0 ||
+                  selectedKeys.has(e.sourceKey) ||
+                  selectedKeys.has(e.targetKey);
                 const stroke = e.inferred ? "var(--accent-cyan)" : "var(--accent-primary)";
 
                 return (
-                  <g key={e.id} opacity={isHighlighted ? 0.92 : 0.18}>
+                  <g key={e.id} opacity={isHighlighted ? 0.96 : 0.16}>
+                    {/* Invisible wide click hit area */}
                     <path
-                      d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
+                      data-er-edge={e.id}
+                      d={g.path}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      style={{ pointerEvents: "stroke", cursor: "pointer" }}
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation();
+                        setSelectedEdgeId(e.id);
+                        setSelectedKeys(new Set([e.sourceKey, e.targetKey]));
+                      }}
+                    />
+                    <path
+                      d={g.path}
                       fill="none"
                       stroke={stroke}
-                      strokeWidth={isHighlighted && selectedTable ? 2.2 : 1.5}
+                      strokeWidth={isSelected ? 2.8 : isHighlighted && selectedKeys.size > 0 ? 2.2 : 1.5}
                       strokeDasharray={e.inferred ? "5 4" : undefined}
+                      style={{ pointerEvents: "none" }}
                     />
-                    <circle cx={x1} cy={y1} r={3} fill={stroke} />
-                    <circle cx={x2} cy={y2} r={3.5} fill="var(--bg-canvas)" stroke={stroke} strokeWidth={1.6} />
+                    <path d={g.crowPath} fill="none" stroke={stroke} strokeWidth={1.6} style={{ pointerEvents: "none" }} />
+                    <path d={g.onePath} fill="none" stroke={stroke} strokeWidth={1.6} style={{ pointerEvents: "none" }} />
                   </g>
                 );
               })}
+
+              {marqueeRect && (
+                <rect
+                  x={marqueeRect.x}
+                  y={marqueeRect.y}
+                  width={marqueeRect.w}
+                  height={marqueeRect.h}
+                  fill="var(--accent-primary-soft)"
+                  stroke="var(--accent-primary)"
+                  strokeWidth={1.2}
+                  strokeDasharray="4 3"
+                />
+              )}
             </svg>
 
-            {/* Table Cards */}
+            {/* Draggable Table Cards */}
             {structures.map((st) => {
-              const p = positions[st.table] ?? { x: 40, y: 40 };
-              const active = selectedTable === st.table;
-              const dimmed = connectedTables !== null && !connectedTables.has(st.table);
-              const extraCount = Math.max(0, st.columns.length - MAX_VISIBLE_COLS);
+              const key = nodeKeyOf(st);
+              const p = positions[key] ?? { x: 40, y: 40 };
+              const fks = fkColMap.get(key) ?? new Set();
+              const isCardExpanded = Boolean(expandedCards[key]);
+              const { list: visCols, hiddenCount } = getVisibleColumns(st, fks, compactMode, isCardExpanded);
+              const active = selectedKeys.has(key);
+              const dimmed = connectedKeys !== null && !connectedKeys.has(key);
+
               return (
                 <div
-                  key={st.table}
+                  key={key}
+                  data-er-card={key}
                   style={{
                     position: "absolute",
                     left: `${p.x}px`,
@@ -830,34 +1616,38 @@ export function ErDiagramView({
                     width: `${CARD_W}px`,
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: active ? "var(--accent-primary)" : "var(--border-default)",
-                    opacity: dimmed ? 0.35 : 1,
-                    boxShadow: "var(--shadow-card)",
+                    opacity: dimmed ? 0.34 : 1,
+                    boxShadow: active ? "0 0 0 2px var(--accent-primary-soft), var(--shadow-card)" : "var(--shadow-card)",
+                    pointerEvents: "auto",
+                    cursor: isDragging ? "grabbing" : "move",
                   }}
                   className="rounded-[var(--radius-md)] border overflow-hidden transition-opacity"
-                  onPointerDown={(e) => {
+                  onDoubleClick={(e) => {
                     e.stopPropagation();
-                    setSelectedTable(st.table);
+                    onOpenTable(
+                      {
+                        database: st.database ?? connection.database ?? null,
+                        schema: st.schema ?? null,
+                        name: st.table,
+                        objectType: "table",
+                        rowEstimate: st.rowEstimate ?? null,
+                      },
+                      "data"
+                    );
                   }}
                 >
                   <div
-                    className="h-[34px] px-2.5 border-b flex items-center justify-between gap-2 cursor-move"
-                    style={{ backgroundColor: active ? "var(--accent-primary-soft)" : "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      setSelectedTable(st.table);
-                      setDragState({
-                        kind: "node",
-                        table: st.table,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        origX: p.x,
-                        origY: p.y,
-                      });
+                    className="h-[34px] px-2.5 border-b flex items-center justify-between gap-2"
+                    style={{
+                      backgroundColor: active ? "var(--accent-primary-soft)" : "var(--bg-panel)",
+                      borderColor: "var(--border-subtle)",
                     }}
                   >
                     <span className="flex items-center gap-1.5 min-w-0 font-mono-code text-caption font-semibold text-[var(--text-primary)]">
                       <Table2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-                      <span className="truncate">{st.table}</span>
+                      <span className="truncate" title={st.schema ? `${st.schema}.${st.table}` : st.table}>
+                        {st.table}
+                      </span>
                     </span>
                     <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)] shrink-0">
                       {st.columns.length}
@@ -865,11 +1655,12 @@ export function ErDiagramView({
                   </div>
 
                   <div className="py-1">
-                    {st.columns.slice(0, MAX_VISIBLE_COLS).map((col) => {
-                      const isFk = edges.some((e) => e.sourceTable === st.table && e.sourceColumn === col.name);
+                    {visCols.map((col) => {
+                      const isFk = fks.has(col.name);
                       return (
                         <div
                           key={col.name}
+                          title={col.comment ? `${col.name} (${col.dataType}) — ${col.comment}` : `${col.name} (${col.dataType})`}
                           className="h-[22px] px-2.5 flex items-center justify-between gap-2 text-micro font-mono-code"
                         >
                           <span className="flex items-center gap-1 min-w-0 truncate text-[var(--text-primary)]">
@@ -881,17 +1672,37 @@ export function ErDiagramView({
                               <span className="w-2.5 shrink-0" />
                             )}
                             <span className="truncate">{col.name}</span>
+                            {showNullability && !col.nullable && (
+                              <span className="text-[var(--status-warn)] shrink-0">*</span>
+                            )}
                           </span>
-                          <span className="text-[var(--text-muted)] truncate max-w-[82px] shrink-0">
-                            {col.dataType}
-                          </span>
+                          {showTypes && (
+                            <span className="text-[var(--text-muted)] truncate max-w-[84px] shrink-0">
+                              {col.dataType}
+                            </span>
+                          )}
                         </div>
                       );
                     })}
-                    {extraCount > 0 && (
-                      <div className="px-2.5 pt-0.5 text-micro text-[var(--text-muted)] font-mono-code">
-                        +{extraCount} 更多字段
-                      </div>
+                    {(hiddenCount > 0 || (isCardExpanded && st.columns.length > COLLAPSED_MAX_COLS)) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpandedCards((prev) => ({ ...prev, [key]: !prev[key] }));
+                        }}
+                        className="w-full h-[22px] px-2.5 flex items-center justify-center gap-1 text-micro font-mono-code text-[var(--accent-cyan)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        {isCardExpanded ? (
+                          <>
+                            <ChevronUp className="w-3 h-3" /> 收起字段
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3 h-3" /> 展开 +{hiddenCount} 字段
+                          </>
+                        )}
+                      </button>
                     )}
                   </div>
                 </div>
@@ -900,10 +1711,67 @@ export function ErDiagramView({
           </div>
         )}
 
-        {/* Selected Table Floating Action Strip */}
-        {selectedStruct && (
+        {/* Hint Pill Top-Left */}
+        <div
+          data-er-floating="1"
+          className="absolute top-2.5 left-2.5 px-2 py-1 rounded-[var(--radius-sm)] border text-micro text-[var(--text-muted)] font-mono-code pointer-events-none"
+          style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)", opacity: 0.88 }}
+        >
+          拖拽卡片移动 · 拖拽空白平移 · Shift+框选 · Ctrl+滚轮缩放 · 双击打开表
+        </div>
+
+        {/* Selected Relationship Edge Popover */}
+        {selectedEdge && (
           <div
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-[var(--radius-md)] border px-3 py-2 flex items-center gap-2 z-20"
+            data-er-floating="1"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-[var(--radius-md)] border px-3 py-2 flex items-center gap-2.5 z-30 flex-wrap max-w-[92%]"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: selectedEdge.inferred ? "var(--accent-cyan)" : "var(--accent-primary)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div className="text-caption font-mono-code flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 shrink-0" style={{ color: selectedEdge.inferred ? "var(--accent-cyan)" : "var(--accent-primary)" }} />
+              <span className="font-semibold text-[var(--text-primary)]">{selectedEdge.sourceTable}.{selectedEdge.sourceColumn}</span>
+              <span className="text-[var(--text-muted)]">→</span>
+              <span className="font-semibold text-[var(--text-primary)]">{selectedEdge.targetTable}.{selectedEdge.targetColumn}</span>
+              <span className="rw-badge text-micro" style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}>
+                {selectedEdge.inferred ? "隐式推断" : selectedEdge.name}
+              </span>
+              {selectedEdge.onDelete && (
+                <span className="text-micro text-[var(--text-muted)]">ON DELETE {selectedEdge.onDelete}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => generateJoinSql(selectedEdge.sourceKey)}
+              className="rw-btn rw-btn-primary py-1 px-2 text-caption"
+            >
+              <TerminalSquare className="w-3 h-3" />
+              JOIN SQL
+            </button>
+            {!selectedEdge.inferred && !connection.readOnly && (
+              <button
+                type="button"
+                onClick={() => void handleDropEdgeFk(selectedEdge)}
+                className="rw-btn rw-btn-danger py-1 px-2 text-caption"
+              >
+                <Trash2 className="w-3 h-3" />
+                删除外键
+              </button>
+            )}
+            <button type="button" onClick={() => setSelectedEdgeId(null)} className="rw-btn rw-btn-ghost p-1">
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {/* Selected Table Floating Action Strip */}
+        {!selectedEdge && selectedStruct && singleSelectedKey && (
+          <div
+            data-er-floating="1"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-[var(--radius-md)] border px-3 py-2 flex items-center gap-2 z-30"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-default)",
@@ -932,32 +1800,116 @@ export function ErDiagramView({
               <Table2 className="w-3 h-3" />
               数据
             </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenTable(
-                  {
+            {onOpenDesignTable ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenDesignTable({
                     database: selectedStruct.database ?? connection.database ?? null,
                     schema: selectedStruct.schema ?? null,
                     name: selectedStruct.table,
                     objectType: "table",
                     rowEstimate: selectedStruct.rowEstimate ?? null,
-                  },
-                  "structure"
-                )
-              }
-              className="rw-btn py-1 px-2 text-caption"
-            >
-              结构
-            </button>
+                  })
+                }
+                className="rw-btn py-1 px-2 text-caption"
+              >
+                <Wrench className="w-3 h-3" />
+                设计表
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenTable(
+                    {
+                      database: selectedStruct.database ?? connection.database ?? null,
+                      schema: selectedStruct.schema ?? null,
+                      name: selectedStruct.table,
+                      objectType: "table",
+                      rowEstimate: selectedStruct.rowEstimate ?? null,
+                    },
+                    "structure"
+                  )
+                }
+                className="rw-btn py-1 px-2 text-caption"
+              >
+                结构
+              </button>
+            )}
             <button
               type="button"
-              onClick={generateJoinSql}
+              onClick={() => generateJoinSql(singleSelectedKey)}
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
             >
               <TerminalSquare className="w-3 h-3" />
-              生成 JOIN 查询
+              生成 JOIN
             </button>
+          </div>
+        )}
+
+        {/* Interactive Minimap */}
+        {structures.length > 0 && (
+          <div
+            data-er-floating="1"
+            className="absolute right-3 bottom-3 rounded-[var(--radius-sm)] border overflow-hidden z-20"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              borderColor: "var(--border-default)",
+              boxShadow: "var(--shadow-card)",
+              width: `${MINIMAP_W}px`,
+              height: `${MINIMAP_H}px`,
+              opacity: 0.92,
+            }}
+          >
+            <svg
+              ref={minimapRef}
+              width={MINIMAP_W}
+              height={MINIMAP_H}
+              className="cursor-crosshair block"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                dragRef.current = { kind: "minimap", pointerId: e.pointerId };
+                panFromMinimap(e);
+              }}
+              onPointerMove={(e) => {
+                if (dragRef.current?.kind === "minimap") panFromMinimap(e);
+              }}
+              onPointerUp={(e) => {
+                if (dragRef.current?.kind === "minimap") {
+                  try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+                  dragRef.current = null;
+                }
+              }}
+            >
+              {structures.map((st) => {
+                const k = nodeKeyOf(st);
+                const p = positions[k] ?? { x: 40, y: 40 };
+                const h = calcCardHeight(st, fkColMap.get(k) ?? new Set(), compactMode, Boolean(expandedCards[k]));
+                return (
+                  <rect
+                    key={`mm-${k}`}
+                    x={p.x * miniScale}
+                    y={p.y * miniScale}
+                    width={Math.max(4, CARD_W * miniScale)}
+                    height={Math.max(3, h * miniScale)}
+                    rx={1}
+                    fill={selectedKeys.has(k) ? "var(--accent-primary)" : "var(--text-muted)"}
+                    opacity={selectedKeys.has(k) ? 0.9 : 0.45}
+                  />
+                );
+              })}
+              <rect
+                x={miniVpX}
+                y={miniVpY}
+                width={Math.max(8, miniVpW)}
+                height={Math.max(8, miniVpH)}
+                fill="var(--accent-primary-soft)"
+                stroke="var(--accent-primary)"
+                strokeWidth={1}
+              />
+            </svg>
           </div>
         )}
       </div>

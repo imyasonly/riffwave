@@ -23,12 +23,14 @@ pub use format::{
     detect_formatters, format_code, format_code_with_options, FormatOptions, FormatResult,
     FormatterProbeEntry, DEFAULT_FORMAT_TIMEOUT,
 };
-pub use fs_ops::{create_dir, create_file, delete_path, rename_path, FsOpResult, FsRenameResult};
+pub use fs_ops::{
+    copy_path, create_dir, create_file, delete_path, rename_path, FsOpResult, FsRenameResult,
+};
 pub use inspect::{
-    inspect_binary_file, inspect_document, read_hex_window, ArchiveEntryDto, BinaryInspection,
-    DiagnosticIssue, DocumentInspection, DocxBlockDto, HexWindow, InspectionPayload,
-    SqlColumnSchema, SqlForeignKeyRef, SqlObjectRef, SqlStatementSummary, SqlTableSchema,
-    XlsxSheetDto, DEFAULT_HEX_WINDOW_BYTES, MAX_HEX_WINDOW_BYTES,
+    inspect_binary_bytes, inspect_binary_file, inspect_document, read_hex_window, ArchiveEntryDto,
+    BinaryInspection, DiagnosticIssue, DocumentInspection, DocxBlockDto, HexWindow,
+    InspectionPayload, SqlColumnSchema, SqlForeignKeyRef, SqlObjectRef, SqlStatementSummary,
+    SqlTableSchema, XlsxSheetDto, DEFAULT_HEX_WINDOW_BYTES, MAX_HEX_WINDOW_BYTES,
 };
 pub use path::{
     detect_language, resolve_safe_path, resolve_safe_write_path, resolve_workspace_root,

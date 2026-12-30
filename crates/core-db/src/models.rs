@@ -529,6 +529,8 @@ pub struct DbObjectSummary {
     pub row_estimate: Option<i64>,
     #[serde(default)]
     pub size_bytes: Option<i64>,
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

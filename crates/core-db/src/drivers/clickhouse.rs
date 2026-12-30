@@ -13,7 +13,7 @@ use crate::drivers::{
     effective_host_port, quote_ident, sql_literal, validate_ident, DbDriver, EndpointOverride,
 };
 use crate::error::DbError;
-use crate::guardrail::{classify_sql, StatementKind};
+use crate::guardrail::{classify_sql, validate_explain_sql, StatementKind};
 use crate::models::{
     DbActiveSession, DbColumnInfo, DbConnectionProfile, DbConnectionTestResult, DbDatabaseNode,
     DbEngine, DbExplainResult, DbObjectSummary, DbQueryResult, DbResultColumn, DbRowMutation,
@@ -24,11 +24,8 @@ pub struct ClickHouseDriver;
 
 fn build_client(profile: &DbConnectionProfile) -> Result<Client, DbError> {
     let timeout = Duration::from_secs(profile.connect_timeout_secs.max(5));
-    let mut builder = Client::builder().timeout(timeout);
-    if matches!(profile.tls_mode, DbTlsMode::Require) {
-        builder = builder.danger_accept_invalid_certs(true);
-    }
-    builder
+    Client::builder()
+        .timeout(timeout)
         .build()
         .map_err(|e| DbError::ConnectionFailed(format!("ClickHouse HTTP client error: {e}")))
 }
@@ -183,7 +180,7 @@ impl DbDriver for ClickHouseDriver {
             profile,
             ep,
             None,
-            "SELECT database, name, engine, total_rows, total_bytes \
+            "SELECT database, name, engine, total_rows, total_bytes, comment \
              FROM system.tables WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA') \
              ORDER BY database, name",
             2000,
@@ -198,6 +195,11 @@ impl DbDriver for ClickHouseDriver {
             let eng = r.get(2).and_then(Value::as_str).unwrap_or("");
             let est = r.get(3).and_then(Value::as_i64);
             let sz = r.get(4).and_then(Value::as_i64);
+            let comment = r
+                .get(5)
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let is_view = eng.to_ascii_lowercase().contains("view");
             let entry = map.entry(db.clone()).or_default();
             let obj = DbObjectSummary {
@@ -207,6 +209,7 @@ impl DbDriver for ClickHouseDriver {
                 database: Some(db),
                 row_estimate: est,
                 size_bytes: sz,
+                comment,
             };
             if is_view {
                 entry.1.push(obj);
@@ -254,11 +257,11 @@ impl DbDriver for ClickHouseDriver {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("default");
         let tbl = validate_ident(table, "table")?;
-        let escaped_db = db.replace('\'', "''");
-        let escaped_tbl = tbl.replace('\'', "''");
+        let db_lit = sql_literal(db);
+        let tbl_lit = sql_literal(&tbl);
         let sql = format!(
             "SELECT name, type, default_expression, comment, is_in_primary_key \
-             FROM system.columns WHERE database = '{escaped_db}' AND table = '{escaped_tbl}' \
+             FROM system.columns WHERE database = {db_lit} AND table = {tbl_lit} \
              ORDER BY position"
         );
         let (_, rows, _) = run_json_compact(profile, ep, Some(db), &sql, 1000).await?;
@@ -445,7 +448,7 @@ impl DbDriver for ClickHouseDriver {
         database: Option<&str>,
         query: &str,
     ) -> Result<DbExplainResult, DbError> {
-        let trimmed = query.trim().trim_end_matches(';');
+        let trimmed = validate_explain_sql(DbEngine::Clickhouse, query)?;
         let started = Instant::now();
         let text = run_raw(profile, ep, database, &format!("EXPLAIN {trimmed}")).await?;
         Ok(DbExplainResult {

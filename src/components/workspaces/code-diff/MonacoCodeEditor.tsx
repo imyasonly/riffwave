@@ -7,18 +7,22 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type * as Monaco from "monaco-editor";
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   Code2,
   Columns2,
   Eye,
   GitCompareArrows,
   History,
   Loader2,
+  MoreHorizontal,
   RotateCcw,
   Save,
+  Search,
   Sparkles,
   Wand2,
   WrapText,
@@ -94,6 +98,15 @@ export interface MonacoCodeEditorProps {
   onBlurEditor?: () => void;
   onHandoffToAi: () => void;
   onAskAiSelection?: (payload: AskAiSelectionPayload) => void;
+  toolbarSlotEl?: HTMLDivElement | null;
+  extraMenuActions?: {
+    onQuickOpen?: () => void;
+    onNewDiffTab?: () => void;
+    canReopenClosed?: boolean;
+    onReopenClosedTab?: () => void;
+    canCloseOthers?: boolean;
+    onCloseOtherTabs?: () => void;
+  };
   onNotify: (
     tone: "info" | "success" | "warn" | "error",
     title: string,
@@ -273,6 +286,8 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       onBlurEditor,
       onHandoffToAi,
       onAskAiSelection,
+      toolbarSlotEl = null,
+      extraMenuActions,
       onNotify,
     },
     ref
@@ -294,6 +309,8 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
 
     const [wordWrap, setWordWrap] = useState(false);
     const [formatting, setFormatting] = useState(false);
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const moreMenuRef = useRef<HTMLDivElement>(null);
     const [symbolResults, setSymbolResults] = useState<{ title: string; items: SymbolLocation[] } | null>(null);
     const [activeSymbolIdx, setActiveSymbolIdx] = useState(0);
     const [inspection, setInspection] = useState<DocumentInspection | null>(null);
@@ -374,7 +391,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         smoothScrolling: true,
         cursorSmoothCaretAnimation: "on",
         bracketPairColorization: { enabled: true },
-        automaticLayout: true,
+        automaticLayout: false,
         tabSize: preferences.tabSize,
         insertSpaces: preferences.insertSpaces,
         multiCursorModifier: "alt",
@@ -1046,10 +1063,25 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         })
       );
 
-      const ro = new ResizeObserver(() => editor.layout());
+      let lastW = el.clientWidth;
+      let lastH = el.clientHeight;
+      let layoutRaf = 0;
+      const ro = new ResizeObserver(() => {
+        const w = el.clientWidth;
+        const h = el.clientHeight;
+        if (w <= 0 || h <= 0 || (w === lastW && h === lastH)) return;
+        lastW = w;
+        lastH = h;
+        if (layoutRaf) cancelAnimationFrame(layoutRaf);
+        layoutRaf = requestAnimationFrame(() => {
+          layoutRaf = 0;
+          editor.layout();
+        });
+      });
       ro.observe(el);
 
       return () => {
+        if (layoutRaf) cancelAnimationFrame(layoutRaf);
         ro.disconnect();
         for (const d of disposables) d.dispose();
         const currentModel = editor.getModel();
@@ -1322,193 +1354,340 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       ]);
     }, [draftText, highlightLine, isBufferLoaded, uriString]);
 
+    useEffect(() => {
+      if (!moreMenuOpen) return;
+      const onDown = (e: MouseEvent) => {
+        if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+          setMoreMenuOpen(false);
+        }
+      };
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setMoreMenuOpen(false);
+      };
+      window.addEventListener("mousedown", onDown, true);
+      window.addEventListener("keydown", onKey, true);
+      return () => {
+        window.removeEventListener("mousedown", onDown, true);
+        window.removeEventListener("keydown", onKey, true);
+      };
+    }, [moreMenuOpen]);
+
+    const mergedTabBarActions = (
+      <div className="flex items-center gap-1 shrink-0 select-none">
+        {reviewActions && (
+          <div className="flex shrink-0 items-center gap-1">
+            {reviewActions.staged && (
+              <button
+                type="button"
+                className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-ok)]"
+                onClick={() => reviewActions.open(true)}
+                title="查看 HEAD 与暂存区的差异"
+              >
+                已暂存
+              </button>
+            )}
+            {reviewActions.working && (
+              <button
+                type="button"
+                className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-warn)]"
+                onClick={() => reviewActions.open(false)}
+                title="查看暂存区与工作区的差异"
+              >
+                工作区
+              </button>
+            )}
+          </div>
+        )}
+        {isReadOnly && (
+          <span className="text-caption font-mono-code text-[var(--text-muted)] px-1">只读</span>
+        )}
+        {isDirty && !isReadOnly && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onSave}
+            className="rw-btn py-0.5 px-2 text-caption"
+            style={{
+              backgroundColor: "var(--accent-primary-soft)",
+              borderColor: "var(--accent-primary)",
+              color: "var(--accent-primary)",
+            }}
+            title="保存未保存的修改 (Ctrl+S)"
+          >
+            <Save className="w-3 h-3" />
+            <span>{saving ? "保存中" : "保存"}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={triggerAskAi}
+          className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
+          title="将选中代码发送到 AI Studio (Ctrl+L)"
+        >
+          <Sparkles className="w-3 h-3" />
+          <span className="hidden lg:inline">问 AI</span>
+        </button>
+
+        {/* Secondary Editor & Tab Actions Overflow Menu */}
+        <div ref={moreMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            className="rw-btn rw-btn-ghost p-1"
+            style={
+              moreMenuOpen
+                ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)" }
+                : undefined
+            }
+            title="更多操作（AI 编辑、格式化、自动换行、差异对比、标签管理）"
+            aria-label="更多编辑器操作"
+            aria-expanded={moreMenuOpen}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          {moreMenuOpen && (
+            <div
+              role="menu"
+              aria-label="编辑器操作菜单"
+              className="absolute right-0 top-full mt-1 w-[224px] rounded-[var(--radius-md)] border py-1 z-50 rw-popover"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-default)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    openInlineEdit();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-footnote text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>内联 AI 编辑</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+I</span>
+                </button>
+              )}
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={formatting}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void runFormat();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer text-left"
+                >
+                  <span className="flex items-center gap-2">
+                    <Wand2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>格式化文档</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Shift+Alt+F</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setWordWrap((v) => !v);
+                  setMoreMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              >
+                <span className="flex items-center gap-2">
+                  <WrapText className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>自动换行</span>
+                </span>
+                {wordWrap && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)]" />}
+              </button>
+              <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onCompareWithSaved();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              >
+                <GitCompareArrows className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>与已保存版本对比</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onCompareWithGitHead();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              >
+                <History className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                <span>与 Git HEAD 对比</span>
+              </button>
+              {extraMenuActions?.onNewDiffTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    extraMenuActions.onNewDiffTab?.();
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                >
+                  <GitCompareArrows className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>新建差异比对标签</span>
+                </button>
+              )}
+              {!isReadOnly && (
+                <>
+                  <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={saving || !isDirty}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onSave();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Save className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                      <span>{saving ? "保存中…" : "保存文件"}</span>
+                    </span>
+                    <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+S</span>
+                  </button>
+                  {isDirty && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onRevert();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--status-warn)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>还原为磁盘内容</span>
+                    </button>
+                  )}
+                </>
+              )}
+              {(extraMenuActions?.onQuickOpen ||
+                (extraMenuActions?.canReopenClosed && extraMenuActions.onReopenClosedTab) ||
+                (extraMenuActions?.canCloseOthers && extraMenuActions.onCloseOtherTabs)) && (
+                <>
+                  <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                  {extraMenuActions?.onQuickOpen && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        extraMenuActions.onQuickOpen?.();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                        <span>快速打开文件</span>
+                      </span>
+                      <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+P</span>
+                    </button>
+                  )}
+                  {extraMenuActions?.canReopenClosed && extraMenuActions.onReopenClosedTab && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        extraMenuActions.onReopenClosedTab?.();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                      <span>重新打开已关闭标签</span>
+                    </button>
+                  )}
+                  {extraMenuActions?.canCloseOthers && extraMenuActions.onCloseOtherTabs && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        extraMenuActions.onCloseOtherTabs?.();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+                    >
+                      <X className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                      <span>关闭其他标签</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+
     return (
       <div
         className="relative flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden"
         style={{ backgroundColor: "var(--bg-canvas)" }}
         onMouseDown={onFocusPane}
       >
-        {/* Slim Editor Action Toolbar */}
-        <div
-          className="min-h-9 py-1 px-2 border-b flex flex-wrap items-center justify-between gap-1 shrink-0 select-none"
-          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex flex-[1_1_260px] overflow-x-auto rw-scroll items-center gap-1.5 min-w-0 text-caption font-mono-code text-[var(--text-muted)]">
-            <div className="flex items-center gap-0.5 mr-1 shrink-0">
-              <button
-                type="button"
-                disabled={!canGoBack}
-                onClick={onGoBack}
-                className="rw-btn rw-btn-ghost p-1"
-                title="后退到上一个位置 (Alt+← 或鼠标侧键)"
-                aria-label="后退"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={!canGoForward}
-                onClick={onGoForward}
-                className="rw-btn rw-btn-ghost p-1"
-                title="前进到下一个位置 (Alt+→ 或鼠标侧键)"
-                aria-label="前进"
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <span className="truncate text-[var(--text-secondary)]" title={filePath} dir="rtl">
-              <bdi dir="ltr">{filePath}</bdi>
-            </span>
-            {reviewActions && (
-              <div className="flex shrink-0 items-center gap-1">
-                {reviewActions.staged && (
-                  <button type="button" className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-ok)]"
-                    onClick={() => reviewActions.open(true)} title="查看 HEAD 与暂存区的差异">已暂存</button>
-                )}
-                {reviewActions.working && (
-                  <button type="button" className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-warn)]"
-                    onClick={() => reviewActions.open(false)} title="查看暂存区与工作区的差异">工作区</button>
-                )}
+        {toolbarSlotEl ? (
+          createPortal(mergedTabBarActions, toolbarSlotEl)
+        ) : (
+          /* Fallback Toolbar when rendered standalone outside OpenTabsStrip */
+          <div
+            className="min-h-9 py-1 px-2 border-b flex flex-wrap items-center justify-between gap-1 shrink-0 select-none"
+            style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+          >
+            <div className="flex flex-[1_1_220px] overflow-x-auto rw-scroll items-center gap-1.5 min-w-0 text-caption font-mono-code text-[var(--text-muted)]">
+              <div className="flex items-center gap-0.5 mr-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={!canGoBack}
+                  onClick={onGoBack}
+                  className="rw-btn rw-btn-ghost p-1"
+                  title="后退到上一个位置 (Alt+← 或鼠标侧键)"
+                  aria-label="后退"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canGoForward}
+                  onClick={onGoForward}
+                  className="rw-btn rw-btn-ghost p-1"
+                  title="前进到下一个位置 (Alt+→ 或鼠标侧键)"
+                  aria-label="前进"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            )}
-            {isDirty && (
-              <span className="inline-flex items-center gap-1 text-[var(--accent-primary)]">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />
-                未保存
+              <span className="truncate text-[var(--text-secondary)]" title={filePath} dir="rtl">
+                <bdi dir="ltr">{filePath}</bdi>
               </span>
-            )}
-            {isReadOnly && <span>只读</span>}
+            </div>
+            {mergedTabBarActions}
           </div>
-
-          <div className="flex items-center gap-1 max-w-full overflow-x-auto rw-scroll [&>*]:shrink-0">
-            {previewSpec && (
-              <div
-                className="flex items-center p-0.5 rounded-[var(--radius-sm)] border mr-1"
-                style={{
-                  backgroundColor: "var(--bg-inset)",
-                  borderColor: "var(--border-subtle)",
-                }}
-                role="tablist"
-                aria-label="文档预览模式"
-              >
-                {(
-                  [
-                    { id: "code", label: "源码", Icon: Code2 },
-                    { id: "split", label: "分栏", Icon: Columns2 },
-                    { id: "preview", label: previewSpec.label, Icon: Eye },
-                  ] as const
-                ).map(({ id, label, Icon }) => {
-                  const active = previewLayout === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => applyPreviewLayout(id)}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors whitespace-nowrap"
-                      style={{
-                        backgroundColor: active ? "var(--bg-elevated)" : "transparent",
-                        color: active ? "var(--text-primary)" : "var(--text-muted)",
-                        fontWeight: active ? 600 : 500,
-                      }}
-                      title={`${label} (Ctrl+Shift+V 切换)`}
-                    >
-                      <Icon className="w-3 h-3 shrink-0" />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() => setWordWrap((v) => !v)}
-              className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
-              style={wordWrap ? { color: "var(--accent-primary)" } : undefined}
-              title="切换自动换行"
-            >
-              <WrapText className="w-3.5 h-3.5" />
-            </button>
-            {!isReadOnly && (
-              <button
-                type="button"
-                disabled={formatting}
-                onClick={() => void runFormat()}
-                className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
-                title="格式化文档 (Shift+Alt+F)"
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">格式化</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onCompareWithSaved}
-              className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
-              title="与磁盘已保存版本对比"
-            >
-              <GitCompareArrows className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">对比保存</span>
-            </button>
-            <button
-              type="button"
-              onClick={onCompareWithGitHead}
-              className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
-              title="与 Git HEAD 对比"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">HEAD</span>
-            </button>
-            {isDirty && !isReadOnly && (
-              <button
-                type="button"
-                onClick={onRevert}
-                className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption text-[var(--status-warn)]"
-                title="还原为磁盘内容"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {!isReadOnly && (
-              <button
-                type="button"
-                disabled={saving || !isDirty}
-                onClick={onSave}
-                className="rw-btn py-0.5 px-2 text-caption"
-                title="保存文件 (Ctrl+S)"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{saving ? "保存中" : "保存"}</span>
-              </button>
-            )}
-            {!isReadOnly && (
-              <button
-                type="button"
-                onClick={openInlineEdit}
-                className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption text-[var(--accent-primary)]"
-                title="内联 AI 编辑 (Ctrl+I)"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">AI 编辑</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={triggerAskAi}
-              className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
-              title="将选中代码发送到 AI Studio (Ctrl+L)"
-            >
-              <Sparkles className="w-3 h-3" />
-              <span className="hidden lg:inline">问 AI</span>
-            </button>
-          </div>
-        </div>
+        )}
 
         {/* Inline AI Edit Floating Bar (Ctrl+I) */}
         {inlineOpen && (
           <div
-            className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[520px] max-w-[92%] rounded-[var(--radius-md)] border p-2 flex items-center gap-2 rw-popover"
+            className={`absolute ${toolbarSlotEl ? "top-3" : "top-12"} left-1/2 -translate-x-1/2 z-30 w-[520px] max-w-[92%] rounded-[var(--radius-md)] border p-2 flex items-center gap-2 rw-popover`}
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--accent-primary)",
@@ -1649,6 +1828,47 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
 
         {/* Standalone Monaco Editor + Optional Rich Preview Split Surface */}
         <div className="relative flex-1 min-h-0 min-w-0 flex overflow-hidden">
+          {previewSpec && previewLayout === "preview" && (
+            <div
+              className="absolute bottom-3 right-4 z-20 flex items-center p-0.5 rounded-[var(--radius-sm)] border backdrop-blur-md transition-opacity opacity-85 hover:opacity-100 select-none"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                borderColor: "var(--border-default)",
+                boxShadow: "var(--shadow-sm, 0 2px 8px rgba(0,0,0,0.08))",
+              }}
+              role="tablist"
+              aria-label="文档预览模式"
+            >
+              {(
+                [
+                  { id: "code", label: "源码", Icon: Code2 },
+                  { id: "split", label: "分栏", Icon: Columns2 },
+                  { id: "preview", label: previewSpec.label, Icon: Eye },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = previewLayout === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => applyPreviewLayout(id)}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                      color: active ? "var(--text-primary)" : "var(--text-muted)",
+                      fontWeight: active ? 600 : 500,
+                    }}
+                    title={`${label} (Ctrl+Shift+V 切换)`}
+                  >
+                    <Icon className="w-3 h-3 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div
             className={
               previewSpec && previewLayout === "preview"
@@ -1659,6 +1879,48 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             }
             style={previewSpec && previewLayout === "split" ? { borderColor: "var(--border-subtle)" } : undefined}
           >
+            {/* Floating Preview Mode Pill pinned to top-right of Monaco pane (never overlaps preview pane toolbar) */}
+            {previewSpec && previewLayout !== "preview" && (
+              <div
+                className="absolute top-2.5 right-[96px] z-20 flex items-center p-0.5 rounded-[var(--radius-sm)] border backdrop-blur-md transition-opacity opacity-80 hover:opacity-100 select-none"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--bg-elevated) 86%, transparent)",
+                  borderColor: "var(--border-default)",
+                  boxShadow: "var(--shadow-sm, 0 2px 8px rgba(0,0,0,0.08))",
+                }}
+                role="tablist"
+                aria-label="文档预览模式"
+              >
+                {(
+                  [
+                    { id: "code", label: "源码", Icon: Code2 },
+                    { id: "split", label: "分栏", Icon: Columns2 },
+                    { id: "preview", label: previewSpec.label, Icon: Eye },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = previewLayout === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => applyPreviewLayout(id)}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors whitespace-nowrap"
+                      style={{
+                        backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                        color: active ? "var(--text-primary)" : "var(--text-muted)",
+                        fontWeight: active ? 600 : 500,
+                      }}
+                      title={`${label} (Ctrl+Shift+V 切换)`}
+                    >
+                      <Icon className="w-3 h-3 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div ref={containerRef} className="w-full h-full" />
             {!isBufferLoaded && !buffer?.blockedReason && (
               <div

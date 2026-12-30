@@ -132,7 +132,8 @@ pub enum PermissionAction {
     Deny(String),
 }
 
-/// Returns `true` if a shell command is strictly safe & read-only (no redirections, pipes to shell, etc.).
+/// Returns `true` if a shell command is strictly safe & read-only (no redirections, pipes to shell,
+/// arbitrary code execution, or mutating git flags).
 pub fn is_safe_readonly_shell_command(command: &str) -> bool {
     let trimmed = command.trim();
     if trimmed.is_empty() {
@@ -142,32 +143,64 @@ pub fn is_safe_readonly_shell_command(command: &str) -> bool {
     if trimmed.contains([';', '|', '&', '>', '<', '`', '\n', '\r']) || trimmed.contains("$(") {
         return false;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let safe_prefixes = [
-        "git status",
-        "git diff",
-        "git log",
-        "git branch",
-        "git show",
-        "git rev-parse",
-        "ls",
-        "dir",
-        "pwd",
-        "whoami",
-        "cargo check",
-        "cargo test",
-        "cargo --version",
-        "rustc --version",
-        "node --version",
-        "pnpm --version",
-        "tsc --noemit",
-        "pnpm typecheck",
-        "pnpm test",
-        "python --version",
-    ];
-    safe_prefixes
-        .iter()
-        .any(|prefix| lower == *prefix || lower.starts_with(&format!("{prefix} ")))
+    let tokens: Vec<String> = trimmed
+        .split_whitespace()
+        .map(|t| t.to_ascii_lowercase())
+        .collect();
+    let Some(first) = tokens.first().map(String::as_str) else {
+        return false;
+    };
+
+    // Simple version / identity queries (exact 1-2 tokens, no arbitrary args)
+    if tokens.len() == 1 && matches!(first, "pwd" | "whoami") {
+        return true;
+    }
+    if tokens.len() == 2
+        && tokens[1] == "--version"
+        && matches!(first, "cargo" | "rustc" | "node" | "pnpm" | "python" | "git")
+    {
+        return true;
+    }
+
+    // Read-only git inspection with strict flag validation
+    if first == "git" {
+        let Some(sub) = tokens.get(1).map(String::as_str) else {
+            return false;
+        };
+        // Reject git config overrides or exec hooks anywhere in args
+        let rest = &tokens[2..];
+        if rest.iter().any(|a| {
+            a == "-c"
+                || a.starts_with("-c=")
+                || a == "--config-env"
+                || a == "--exec-path"
+                || a == "--upload-pack"
+                || a == "--ext-diff"
+                || a.starts_with("--output")
+                || a == "--no-index"
+        }) {
+            return false;
+        }
+        return match sub {
+            "status" | "log" | "show" | "rev-parse" => true,
+            "diff" => true,
+            "branch" => {
+                // Only allow listing flags; reject branch creation, deletion, rename, or upstream mutation
+                let mutating = rest.iter().any(|a| {
+                    matches!(
+                        a.as_str(),
+                        "-d" | "-m" | "-c" | "-f" | "--delete" | "--move" | "--copy" | "--force"
+                            | "--set-upstream-to" | "--unset-upstream" | "--edit-description"
+                    ) || a.starts_with("--set-upstream-to=")
+                        || (!a.starts_with('-') && !rest.iter().any(|f| f == "--contains" || f == "--merged" || f == "--no-merged" || f == "--list" || f == "-l"))
+                });
+                !mutating
+            }
+            _ => false,
+        };
+    }
+
+    false
 }
 
 /// Evaluates whether a tool call should proceed, ask for human approval, or be denied.

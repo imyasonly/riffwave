@@ -21,7 +21,8 @@ import type {
   DbServerMetricsDto,
 } from "@/types/riffwave";
 import { formatDbBytes, formatUptime, getEngineMeta } from "./engineMeta";
-import { formatCompactCount } from "./sqlUtils";
+import { buildKillSessionSql, formatCompactCount } from "./sqlUtils";
+import { riffwaveApi } from "@/lib/riffwave-api";
 
 interface DbOverviewViewProps {
   connection: DbConnectionProfileDto;
@@ -65,6 +66,21 @@ export function DbOverviewView({
   const [autoRefreshSec, setAutoRefreshSec] = useState(0);
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmKillId, setConfirmKillId] = useState<string | null>(null);
+  const [killingId, setKillingId] = useState<string | null>(null);
+
+  const handleKillSession = async (sessionId: string) => {
+    const sql = buildKillSessionSql(connection.engine, sessionId);
+    if (!sql || connection.readOnly) return;
+    setKillingId(sessionId);
+    try {
+      await riffwaveApi.dbExecuteQuery(connection.id, sql, { maxRows: 1 });
+      setConfirmKillId(null);
+      onRefresh();
+    } finally {
+      setKillingId(null);
+    }
+  };
 
   useEffect(() => {
     if (!isVisible || autoRefreshSec <= 0 || !isTauri) return;
@@ -497,6 +513,44 @@ export function DbOverviewView({
                                   <TerminalSquare className="w-3 h-3" />
                                   在查询台打开
                                 </button>
+                              )}
+                              {!connection.readOnly && buildKillSessionSql(connection.engine, s.id) && (
+                                confirmKillId === s.id ? (
+                                  <span className="inline-flex items-center gap-1 ml-auto">
+                                    <button
+                                      type="button"
+                                      disabled={killingId === s.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void handleKillSession(s.id);
+                                      }}
+                                      className="rw-btn rw-btn-danger py-0.5 px-2 text-micro"
+                                    >
+                                      {killingId === s.id ? "终止中..." : "确认终止会话"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConfirmKillId(null);
+                                      }}
+                                      className="rw-btn py-0.5 px-2 text-micro"
+                                    >
+                                      取消
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmKillId(s.id);
+                                    }}
+                                    className="rw-btn rw-btn-danger py-0.5 px-2 text-micro ml-auto"
+                                  >
+                                    终止会话 (KILL)
+                                  </button>
+                                )
                               )}
                             </div>
                           </td>

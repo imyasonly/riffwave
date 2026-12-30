@@ -210,7 +210,14 @@ impl DbDriver for MssqlDriver {
 
         let table_rows = client
             .query(
-                "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME",
+                "SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, \
+                        CAST(ep.value AS NVARCHAR(4000)) AS table_comment \
+                 FROM INFORMATION_SCHEMA.TABLES t \
+                 LEFT JOIN sys.extended_properties ep \
+                   ON ep.major_id = OBJECT_ID(QUOTENAME(t.TABLE_SCHEMA) + '.' + QUOTENAME(t.TABLE_NAME)) \
+                  AND ep.minor_id = 0 \
+                  AND ep.name = 'MS_Description' \
+                 ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME",
                 &[],
             )
             .await
@@ -224,6 +231,10 @@ impl DbDriver for MssqlDriver {
             let schema = r.get::<&str, _>(0).unwrap_or("dbo").to_string();
             let name = r.get::<&str, _>(1).unwrap_or("").to_string();
             let ttype = r.get::<&str, _>(2).unwrap_or("");
+            let comment = r
+                .get::<&str, _>(3)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
             let node = schema_map.entry(schema.clone()).or_insert_with(|| DbSchemaNode {
                 name: schema.clone(),
                 tables: Vec::new(),
@@ -236,6 +247,7 @@ impl DbDriver for MssqlDriver {
                 database: Some(current_db.clone()),
                 row_estimate: None,
                 size_bytes: None,
+                comment,
             };
             if ttype.contains("VIEW") {
                 node.views.push(obj);
@@ -694,18 +706,25 @@ impl DbDriver for MssqlDriver {
         database: Option<&str>,
         query: &str,
     ) -> Result<DbExplainResult, DbError> {
-        let trimmed = query.trim().trim_end_matches(';');
+        let trimmed = crate::guardrail::validate_explain_sql(DbEngine::Mssql, query)?;
         let started = Instant::now();
         let mut client = connect_mssql(profile, ep, database).await?;
-        let _ = client.execute("SET SHOWPLAN_TEXT ON", &[]).await;
-        let rows = client
-            .query(trimmed, &[])
+        client
+            .execute("SET SHOWPLAN_TEXT ON", &[])
             .await
-            .map_err(|e| DbError::QueryFailed(e.to_string()))?
-            .into_first_result()
-            .await
-            .map_err(|e| DbError::QueryFailed(e.to_string()))?;
+            .map_err(|e| DbError::QueryFailed(format!("Failed to enable SHOWPLAN_TEXT: {e}")))?;
+        let query_res = async {
+            client
+                .query(trimmed.as_str(), &[])
+                .await
+                .map_err(|e| DbError::QueryFailed(e.to_string()))?
+                .into_first_result()
+                .await
+                .map_err(|e| DbError::QueryFailed(e.to_string()))
+        }
+        .await;
         let _ = client.execute("SET SHOWPLAN_TEXT OFF", &[]).await;
+        let rows = query_res?;
 
         let lines: Vec<String> = rows
             .iter()

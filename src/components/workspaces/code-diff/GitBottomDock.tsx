@@ -1,6 +1,8 @@
 import { GitFileList, GitTreeToggle } from "../git-pro/GitFileList";
 import { GitRepoPicker } from "../git-pro/GitRepoPicker";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useStatusBarGitSlot } from "@/lib/editor-status-store";
 import {
   AlertTriangle,
   Archive,
@@ -29,7 +31,6 @@ import {
   RotateCcw,
   Search,
   Tag,
-  Terminal,
   Trash2,
   Undo2,
   X,
@@ -114,8 +115,8 @@ export function GitBottomDock({
   onNotify,
 }: GitBottomDockProps) {
   const {
-    toggleBottomPanel,
     openBottomPanel,
+    preferences,
     notify: workbenchNotify,
     gitRepositories,
     gitReposScanning,
@@ -127,6 +128,8 @@ export function GitBottomDock({
     restoreHiddenGitRepositories,
     refreshGitRepositories,
   } = useWorkbench();
+  const statusBarGitSlot = useStatusBarGitSlot();
+  const renderInStatusBar = Boolean(isWorkspaceVisible && preferences.showStatusBar && statusBarGitSlot);
   const [drawerHeight, setDrawerHeight] = useState(276);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ y: number; h: number } | null>(null);
@@ -134,6 +137,8 @@ export function GitBottomDock({
   // Menus anchored to bottom strip
   const [moreOpen, setMoreOpen] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [branchPopoverTab, setBranchPopoverTab] = useState<"branches" | "repos">("branches");
+  const [repoSearch, setRepoSearch] = useState("");
   const [rangeStart, setRangeStart] = useState<string | null>(null);
   const [branchSearch, setBranchSearch] = useState("");
   const [selectedBranchRow, setSelectedBranchRow] = useState<string | null>(null);
@@ -1388,399 +1393,661 @@ export function GitBottomDock({
         </div>
       )}
 
-      {/* ==================== BOTTOM MENU BAR ==================== */}
-      <div
-        className="h-[30px] px-2.5 border-t flex items-center justify-between gap-2 select-none shrink-0"
-        style={{
-          backgroundColor: "var(--bg-panel)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        {/* Left: Core Bottom Drawer Toggles */}
-        <div className="flex items-center gap-1 min-w-0">
-          <button
-            type="button"
-            onClick={() => onChangePanel(activePanel === "history" ? null : "history")}
-            className="flex items-center gap-1.5 h-[22px] px-2 rounded-[var(--radius-xs)] text-footnote font-medium transition-colors cursor-pointer"
-            style={
-              activePanel === "history"
-                ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
-                : { color: "var(--text-secondary)" }
-            }
-            title="打开/收起底部提交历史（Git Log），在上方主区随时对比 Diff 并跳转源码"
-          >
-            <GitCommitHorizontal className="w-3.5 h-3.5 shrink-0" />
-            <span>提交历史</span>
-            {activePanel === "history" ? (
-              <ChevronDown className="w-3 h-3" />
-            ) : (
-              <ChevronUp className="w-3 h-3 opacity-60" />
-            )}
-          </button>
-
-          {conflictCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onChangePanel(activePanel === "conflicts" ? null : "conflicts")}
-              className="flex items-center gap-1 h-[22px] px-2 rounded-[var(--radius-xs)] text-footnote font-semibold cursor-pointer"
-              style={{
-                backgroundColor: "var(--status-err-soft)",
-                color: "var(--status-err)",
-              }}
-              title="解决当前合并冲突"
-            >
-              <AlertTriangle className="w-3 h-3 shrink-0" />
-              <span>解决冲突 ({conflictCount})</span>
-            </button>
-          )}
-
-          {/* Upward Popover for Power Git Tools */}
-          <div ref={moreWrapRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setMoreOpen((v) => !v);
-                setBranchMenuOpen(false);
-              }}
-              className="flex items-center gap-1 h-[22px] px-2 rounded-[var(--radius-xs)] text-footnote font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-              style={
-                activePanel && activePanel !== "history" && activePanel !== "conflicts"
-                  ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
-                  : { color: "var(--text-muted)" }
-              }
-              title="更多版本管理工具（贮藏、安全存档、整理提交、多工作树、全屏工作台）"
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-              <span>
-                {activePanel && activePanel !== "history" && activePanel !== "conflicts"
-                  ? panelMeta[activePanel].title.split(" ")[0]
-                  : "更多 Git 工具"}
-              </span>
-            </button>
-
-            {moreOpen && (
-              <div
-                className="absolute left-0 bottom-8 w-[276px] rounded-[var(--radius-md)] border p-1.5 z-50 rw-popover space-y-0.5"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-default)",
-                  boxShadow: "var(--shadow-popover)",
-                }}
+      {/* ==================== BOTTOM MENU BAR (portaled into StatusBar when visible) ==================== */}
+      {(() => {
+        const dockControls = (
+          <>
+            {/* Core Bottom Drawer Toggles */}
+            <div className="flex items-center gap-0.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => onChangePanel(activePanel === "history" ? null : "history")}
+                className="flex items-center gap-1 h-[22px] px-1.5 rounded-[var(--radius-xs)] text-caption font-sans font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                style={
+                  activePanel === "history"
+                    ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
+                    : { color: "var(--text-secondary)" }
+                }
+                title="打开/收起底部提交历史（Git Log），在上方主区随时对比 Diff 并跳转源码"
               >
-                <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
-                  进阶版本管理工具
-                </div>
-                {[
-                  {
-                    id: "stash" as const,
-                    label: "临时贮藏 (Stash)",
-                    desc: "暂存手头改动，方便切分支或拉代码",
-                    icon: Archive,
-                    badge: stashCount,
-                  },
-                  {
-                    id: "checkpoints" as const,
-                    label: "安全存档 / Reflog",
-                    desc: "历史操作快照，随时回溯防误操作",
-                    icon: History,
-                    badge: checkpointsCount,
-                  },
-                  {
-                    id: "rebase" as const,
-                    label: "整理提交 (Rebase)",
-                    desc: "合并、改写或重排最近几次提交",
-                    icon: ListOrdered,
-                    badge: 0,
-                  },
-                  {
-                    id: "worktrees" as const,
-                    label: "多工作树 (Worktrees)",
-                    desc: "同仓库多目录并行开发不同分支",
-                    icon: FolderGit2,
-                    badge: 0,
-                  },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        onChangePanel(item.id);
-                        setMoreOpen(false);
-                      }}
-                      className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-start gap-2 cursor-pointer"
-                    >
-                      <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2 text-footnote font-medium text-[var(--text-primary)]">
-                          <span>{item.label}</span>
-                          {item.badge > 0 && (
-                            <span
-                              className="px-1.5 rounded-full text-micro font-mono-code tabular-nums"
-                              style={{ backgroundColor: "var(--bg-hover)", color: "var(--text-secondary)" }}
-                            >
-                              {item.badge}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-micro text-[var(--text-muted)]">{item.desc}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-                <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                <GitCommitHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">提交历史</span>
+                {activePanel === "history" ? (
+                  <ChevronDown className="w-3 h-3" />
+                ) : (
+                  <ChevronUp className="w-3 h-3 opacity-60" />
+                )}
+              </button>
+
+              {conflictCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChangePanel(activePanel === "conflicts" ? null : "conflicts")}
+                  className="flex items-center gap-1 h-[22px] px-1.5 rounded-[var(--radius-xs)] text-caption font-sans font-semibold cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: "var(--status-err-soft)",
+                    color: "var(--status-err)",
+                  }}
+                  title="解决当前合并冲突"
+                >
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>冲突 ({conflictCount})</span>
+                </button>
+              )}
+
+              {/* Upward Popover for Power Git Tools */}
+              <div ref={moreWrapRef} className="relative">
                 <button
                   type="button"
                   onClick={() => {
-                    setMoreOpen(false);
-                    onMaximizeGitView("graph");
+                    setMoreOpen((v) => !v);
+                    setBranchMenuOpen(false);
                   }}
-                  className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-center gap-2 text-footnote font-medium text-[var(--accent-primary)] cursor-pointer"
+                  className="flex items-center gap-1 h-[22px] px-1.5 rounded-[var(--radius-xs)] text-caption font-sans font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                  style={
+                    activePanel && activePanel !== "history" && activePanel !== "conflicts"
+                      ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
+                      : { color: "var(--text-muted)" }
+                  }
+                  title="更多版本管理工具（贮藏、安全存档、整理提交、多工作树、全屏工作台）"
                 >
-                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>打开全屏 Git 工作台</span>
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <span className={renderInStatusBar ? "hidden xl:inline" : ""}>
+                    {activePanel && activePanel !== "history" && activePanel !== "conflicts"
+                      ? panelMeta[activePanel].title.split(" ")[0]
+                      : "Git 工具"}
+                  </span>
                 </button>
-              </div>
-            )}
-          </div>
-        </div>
 
-        {/* Right: IDEA-Grade Branch Operations Popover + Fetch / Pull / Push */}
-        {gitStatus && (
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div ref={branchWrapRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setBranchSearch("");
-                  setSelectedBranchRow(null);
-                  setSelectedTagRow(null);
-                  setBranchMenuOpen((v) => !v);
-                  setMoreOpen(false);
-                }}
-                className="flex items-center gap-1 h-[22px] px-2 rounded-[var(--radius-xs)] border text-caption font-mono-code transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-                style={{
-                  backgroundColor: branchMenuOpen ? "var(--bg-selected)" : "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-                title={`当前分支：${gitStatus.branch}（点击管理分支：检出 / 新建 / 合并 / 变基 / 重命名 / 删除 / 标签）`}
-              >
-                <GitBranch className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
-                <span className="max-w-[130px] truncate">{gitStatus.branch}</span>
-              </button>
-
-              {branchMenuOpen && (
-                <div
-                  className="absolute right-0 bottom-8 w-[348px] max-w-[92vw] rounded-[var(--radius-md)] border p-2.5 z-50 rw-popover space-y-2"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-default)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-caption font-semibold text-[var(--text-secondary)]">
-                      分支与标签管理（单击展开操作 · 双击检出）
-                    </span>
-                  </div>
-
-                  <div className="relative">
-                    <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      autoFocus
-                      type="text"
-                      value={branchSearch}
-                      onChange={(e) => setBranchSearch(e.target.value)}
-                      placeholder="搜索本地分支、远程分支或标签..."
-                      className="rw-input w-full pl-6 pr-6 py-1 text-footnote"
-                    />
-                    {branchSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setBranchSearch("")}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-[300px] overflow-y-auto rw-scroll space-y-2 pr-0.5">
-                    <div className="space-y-0.5">
-                      <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                        <span>本地分支 Local</span>
-                        <span className="font-mono-code tabular-nums">{localBranches.length}</span>
-                      </div>
-                      <BranchTree branches={localBranches} search={branchSearch} render={renderBranchRow} />
+                {moreOpen && (
+                  <div
+                    className={`absolute ${renderInStatusBar ? "right-0" : "left-0"} bottom-8 w-[276px] rounded-[var(--radius-md)] border p-1.5 z-50 rw-popover space-y-0.5 font-sans`}
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-default)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
+                      进阶版本管理工具
                     </div>
+                    {[
+                      {
+                        id: "stash" as const,
+                        label: "临时贮藏 (Stash)",
+                        desc: "暂存手头改动，方便切分支或拉代码",
+                        icon: Archive,
+                        badge: stashCount,
+                      },
+                      {
+                        id: "checkpoints" as const,
+                        label: "安全存档 / Reflog",
+                        desc: "历史操作快照，随时回溯防误操作",
+                        icon: History,
+                        badge: checkpointsCount,
+                      },
+                      {
+                        id: "rebase" as const,
+                        label: "整理提交 (Rebase)",
+                        desc: "合并、改写或重排最近几次提交",
+                        icon: ListOrdered,
+                        badge: 0,
+                      },
+                      {
+                        id: "worktrees" as const,
+                        label: "多工作树 (Worktrees)",
+                        desc: "同仓库多目录并行开发不同分支",
+                        icon: FolderGit2,
+                        badge: 0,
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onChangePanel(item.id);
+                            setMoreOpen(false);
+                          }}
+                          className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-start gap-2 cursor-pointer"
+                        >
+                          <Icon className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0 mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2 text-footnote font-medium text-[var(--text-primary)]">
+                              <span>{item.label}</span>
+                              {item.badge > 0 && (
+                                <span
+                                  className="px-1.5 rounded-full text-micro font-mono-code tabular-nums"
+                                  style={{ backgroundColor: "var(--bg-hover)", color: "var(--text-secondary)" }}
+                                >
+                                  {item.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-micro text-[var(--text-muted)]">{item.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                    <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onMaximizeGitView("graph");
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-center gap-2 text-footnote font-medium text-[var(--accent-primary)] cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>打开全屏 Git 工作台</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
 
-                    {remoteBranches.length > 0 && (
-                      <div
-                        className="pt-1.5 border-t space-y-0.5"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                          <span>远程分支 Remote</span>
-                          <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
-                        </div>
-                        {remoteBranches.length > 0 && <BranchTree branches={remoteBranches} search={branchSearch} render={renderBranchRow} />}
-                      </div>
+            {/* Right: Unified Repo + Branch/Tag Popover + Fetch / Pull / Push */}
+            {gitStatus && (() => {
+              const hasMultiRepo = gitRepositories.length >= 2;
+              const normTarget = (activeGitRepoPath || gitStatus.repoRoot || "").replace(/\\/g, "/").toLowerCase();
+              const activeRepo = hasMultiRepo
+                ? gitRepositories.find((r) => r.repoRoot.replace(/\\/g, "/").toLowerCase() === normTarget) ?? gitRepositories[0]
+                : null;
+              const filteredRepos = repoSearch.trim()
+                ? gitRepositories.filter((r) => {
+                    const q = repoSearch.trim().toLowerCase();
+                    return (
+                      r.name.toLowerCase().includes(q) ||
+                      r.branch.toLowerCase().includes(q) ||
+                      (r.relPath ?? "").toLowerCase().includes(q)
+                    );
+                  })
+                : gitRepositories;
+
+              return (
+              <div className="flex items-center gap-1 shrink-0">
+                <div ref={branchWrapRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBranchSearch("");
+                      setRepoSearch("");
+                      setSelectedBranchRow(null);
+                      setSelectedTagRow(null);
+                      setBranchMenuOpen((v) => !v);
+                      setMoreOpen(false);
+                    }}
+                    className="flex items-center gap-1 h-[22px] px-1.5 rounded-[var(--radius-xs)] border text-caption font-mono-code transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: branchMenuOpen ? "var(--bg-selected)" : "var(--bg-elevated)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                    title={
+                      activeRepo
+                        ? `${activeRepo.name} · ${gitStatus.branch}（点击切换仓库或管理分支/标签）`
+                        : `当前分支：${gitStatus.branch}（点击管理分支：检出 / 新建 / 合并 / 变基 / 重命名 / 删除 / 标签）`
+                    }
+                  >
+                    {activeRepo ? (
+                      <FolderGit2 className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
+                    ) : (
+                      <GitBranch className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
                     )}
-
-                    {filteredTags.length > 0 && (
-                      <div
-                        className="pt-1.5 border-t space-y-0.5"
-                        style={{ borderColor: "var(--border-subtle)" }}
+                    {activeRepo && (
+                      <>
+                        <span className="max-w-[84px] truncate font-medium">{activeRepo.name}</span>
+                        <span className="text-[var(--text-muted)]">·</span>
+                      </>
+                    )}
+                    <span className="max-w-[96px] truncate">{gitStatus.branch}</span>
+                    {activeRepo && activeRepo.changeCount > 0 && (
+                      <span
+                        className="px-1 rounded-full text-micro tabular-nums leading-[14px]"
+                        style={{
+                          backgroundColor:
+                            activeRepo.conflictCount > 0
+                              ? "var(--status-err-soft)"
+                              : "var(--accent-primary-soft)",
+                          color:
+                            activeRepo.conflictCount > 0
+                              ? "var(--status-err)"
+                              : "var(--accent-primary)",
+                        }}
                       >
-                        <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                          <span>标签 Tags</span>
-                          <span className="font-mono-code tabular-nums">{filteredTags.length}</span>
-                        </div>
-                        {filteredTags.map((t) => {
-                          const expanded = selectedTagRow === t.name;
-                          return (
-                            <div
-                              key={t.name}
-                              className="rounded-[var(--radius-sm)] border overflow-hidden"
+                        {activeRepo.changeCount}
+                      </span>
+                    )}
+                    <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                  </button>
+
+                  {branchMenuOpen && (
+                    <div
+                      className="absolute right-0 bottom-8 w-[356px] max-w-[92vw] rounded-[var(--radius-md)] border p-2.5 z-50 rw-popover space-y-2 font-sans"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-default)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      {hasMultiRepo ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <div
+                            className="flex items-center p-0.5 rounded-[var(--radius-sm)] border flex-1"
+                            style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
+                            role="tablist"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={branchPopoverTab === "branches"}
+                              onClick={() => setBranchPopoverTab("branches")}
+                              className="flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors"
                               style={{
-                                backgroundColor: expanded ? "var(--bg-selected)" : "transparent",
-                                borderColor: expanded ? "var(--border-default)" : "transparent",
+                                backgroundColor: branchPopoverTab === "branches" ? "var(--bg-elevated)" : "transparent",
+                                color: branchPopoverTab === "branches" ? "var(--text-primary)" : "var(--text-muted)",
+                                fontWeight: branchPopoverTab === "branches" ? 600 : 500,
                               }}
                             >
+                              <GitBranch className="w-3 h-3" />
+                              <span>分支与标签</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={branchPopoverTab === "repos"}
+                              onClick={() => setBranchPopoverTab("repos")}
+                              className="flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-[var(--radius-xs)] text-caption cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: branchPopoverTab === "repos" ? "var(--bg-elevated)" : "transparent",
+                                color: branchPopoverTab === "repos" ? "var(--text-primary)" : "var(--text-muted)",
+                                fontWeight: branchPopoverTab === "repos" ? 600 : 500,
+                              }}
+                            >
+                              <FolderGit2 className="w-3 h-3" />
+                              <span>仓库 ({gitRepositories.length})</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-caption font-semibold text-[var(--text-secondary)]">
+                            分支与标签管理（单击展开操作 · 双击检出）
+                          </span>
+                        </div>
+                      )}
+
+                      {hasMultiRepo && branchPopoverTab === "repos" ? (
+                        <div className="space-y-2">
+                          <div className="relative">
+                            <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              autoFocus
+                              type="text"
+                              value={repoSearch}
+                              onChange={(e) => setRepoSearch(e.target.value)}
+                              placeholder="搜索仓库名、路径或分支..."
+                              className="rw-input w-full pl-6 pr-6 py-1 text-footnote"
+                            />
+                            {repoSearch && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setSelectedTagRow((prev) => (prev === t.name ? null : t.name))
-                                }
-                                className="w-full flex items-center justify-between gap-2 px-2 py-1 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                                onClick={() => setRepoSearch("")}
+                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
                               >
-                                <span className="flex items-center gap-1.5 min-w-0">
-                                  <Tag className="w-3 h-3 text-[var(--status-warn)] shrink-0" />
-                                  <span className="font-mono-code text-caption truncate">{t.name}</span>
-                                </span>
-                                <span className="font-mono-code text-micro text-[var(--text-muted)]">
-                                  {t.shortOid}
-                                </span>
+                                <X className="w-3 h-3" />
                               </button>
-                              {expanded && (
+                            )}
+                          </div>
+
+                          <div className="max-h-[280px] overflow-y-auto rw-scroll space-y-0.5 pr-0.5">
+                            {filteredRepos.length === 0 ? (
+                              <div className="py-6 text-center text-caption text-[var(--text-muted)]">
+                                无匹配仓库
+                              </div>
+                            ) : (
+                              filteredRepos.map((repo) => {
+                                const isActive =
+                                  repo.repoRoot.replace(/\\/g, "/").toLowerCase() === normTarget;
+                                return (
+                                  <div
+                                    key={repo.repoRoot}
+                                    className="group flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] transition-colors hover:bg-[var(--bg-hover)]"
+                                    style={
+                                      isActive
+                                        ? { backgroundColor: "var(--bg-selected)" }
+                                        : undefined
+                                    }
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        selectGitRepo(repo.repoRoot);
+                                        setBranchPopoverTab("branches");
+                                      }}
+                                      className="flex-1 min-w-0 text-left cursor-pointer space-y-0.5"
+                                    >
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <FolderGit2
+                                          className="w-3.5 h-3.5 shrink-0"
+                                          style={{
+                                            color: isActive
+                                              ? "var(--accent-primary)"
+                                              : "var(--text-muted)",
+                                          }}
+                                        />
+                                        <span
+                                          className="font-mono-code text-footnote truncate text-[var(--text-primary)]"
+                                          style={{ fontWeight: isActive ? 600 : 500 }}
+                                        >
+                                          {repo.name}
+                                        </span>
+                                        {isActive && (
+                                          <Check className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
+                                        )}
+                                      </div>
+                                      <div className="pl-5 flex items-center gap-2 text-micro font-mono-code text-[var(--text-muted)] truncate">
+                                        <span className="truncate">{repo.branch}</span>
+                                        {(repo.ahead > 0 || repo.behind > 0) && (
+                                          <span className="tabular-nums shrink-0">
+                                            ↑{repo.ahead} ↓{repo.behind}
+                                          </span>
+                                        )}
+                                        {repo.relPath && (
+                                          <span className="truncate opacity-75">{repo.relPath}</span>
+                                        )}
+                                      </div>
+                                    </button>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {repo.conflictCount > 0 && (
+                                        <span
+                                          className="px-1.5 rounded-full text-micro font-mono-code tabular-nums"
+                                          style={{
+                                            backgroundColor: "var(--status-err-soft)",
+                                            color: "var(--status-err)",
+                                          }}
+                                        >
+                                          {repo.conflictCount}
+                                        </span>
+                                      )}
+                                      {repo.changeCount > 0 && (
+                                        <span
+                                          className="px-1.5 rounded-full text-micro font-mono-code tabular-nums"
+                                          style={{
+                                            backgroundColor: "var(--accent-primary-soft)",
+                                            color: "var(--accent-primary)",
+                                          }}
+                                        >
+                                          {repo.changeCount}
+                                        </span>
+                                      )}
+                                      {!isActive && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            hideGitRepository(repo.repoRoot);
+                                          }}
+                                          className="p-0.5 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-active)] cursor-pointer"
+                                          title="隐藏此仓库"
+                                        >
+                                          <X className="w-3 h-3" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          <div
+                            className="pt-2 border-t flex items-center justify-between gap-2 text-caption"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void addGitRepository()}
+                              className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>添加仓库</span>
+                            </button>
+                            <div className="flex items-center gap-1">
+                              {hiddenGitRepoCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={restoreHiddenGitRepositories}
+                                  className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
+                                >
+                                  恢复 ({hiddenGitRepoCount})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={gitReposScanning}
+                                onClick={() => void refreshGitRepositories()}
+                                className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
+                              >
+                                <RefreshCw className={`w-3 h-3 ${gitReposScanning ? "animate-spin" : ""}`} />
+                                <span>重新扫描</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                      <div className="relative">
+                        <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          autoFocus
+                          type="text"
+                          value={branchSearch}
+                          onChange={(e) => setBranchSearch(e.target.value)}
+                          placeholder="搜索本地分支、远程分支或标签..."
+                          className="rw-input w-full pl-6 pr-6 py-1 text-footnote"
+                        />
+                        {branchSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setBranchSearch("")}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="max-h-[300px] overflow-y-auto rw-scroll space-y-2 pr-0.5">
+                        <div className="space-y-0.5">
+                          <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
+                            <span>本地分支 Local</span>
+                            <span className="font-mono-code tabular-nums">{localBranches.length}</span>
+                          </div>
+                          <BranchTree branches={localBranches} search={branchSearch} render={renderBranchRow} />
+                        </div>
+
+                        {remoteBranches.length > 0 && (
+                          <div
+                            className="pt-1.5 border-t space-y-0.5"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
+                              <span>远程分支 Remote</span>
+                              <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
+                            </div>
+                            {remoteBranches.length > 0 && <BranchTree branches={remoteBranches} search={branchSearch} render={renderBranchRow} />}
+                          </div>
+                        )}
+
+                        {filteredTags.length > 0 && (
+                          <div
+                            className="pt-1.5 border-t space-y-0.5"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
+                              <span>标签 Tags</span>
+                              <span className="font-mono-code tabular-nums">{filteredTags.length}</span>
+                            </div>
+                            {filteredTags.map((t) => {
+                              const expanded = selectedTagRow === t.name;
+                              return (
                                 <div
-                                  className="px-2 py-1 border-t flex items-center gap-1.5 text-caption"
+                                  key={t.name}
+                                  className="rounded-[var(--radius-sm)] border overflow-hidden"
                                   style={{
-                                    backgroundColor: "var(--bg-panel)",
-                                    borderColor: "var(--border-subtle)",
+                                    backgroundColor: expanded ? "var(--bg-selected)" : "transparent",
+                                    borderColor: expanded ? "var(--border-default)" : "transparent",
                                   }}
                                 >
                                   <button
                                     type="button"
-                                    onClick={() => void handleTagAction("checkout", t)}
-                                    className="rw-btn py-0.5 px-2 text-caption"
+                                    onClick={() =>
+                                      setSelectedTagRow((prev) => (prev === t.name ? null : t.name))
+                                    }
+                                    className="w-full flex items-center justify-between gap-2 px-2 py-1 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                                   >
-                                    检出
+                                    <span className="flex items-center gap-1.5 min-w-0">
+                                      <Tag className="w-3 h-3 text-[var(--status-warn)] shrink-0" />
+                                      <span className="font-mono-code text-caption truncate">{t.name}</span>
+                                    </span>
+                                    <span className="font-mono-code text-micro text-[var(--text-muted)]">
+                                      {t.shortOid}
+                                    </span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleTagAction("push", t)}
-                                    className="rw-btn py-0.5 px-2 text-caption"
-                                  >
-                                    推送远端
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleTagAction("delete", t)}
-                                    className="rw-btn rw-btn-danger py-0.5 px-2 text-caption ml-auto"
-                                  >
-                                    删除
-                                  </button>
+                                  {expanded && (
+                                    <div
+                                      className="px-2 py-1 border-t flex items-center gap-1.5 text-caption"
+                                      style={{
+                                        backgroundColor: "var(--bg-panel)",
+                                        borderColor: "var(--border-subtle)",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleTagAction("checkout", t)}
+                                        className="rw-btn py-0.5 px-2 text-caption"
+                                      >
+                                        检出
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleTagAction("push", t)}
+                                        className="rw-btn py-0.5 px-2 text-caption"
+                                      >
+                                        推送远端
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleTagAction("delete", t)}
+                                        className="rw-btn rw-btn-danger py-0.5 px-2 text-caption ml-auto"
+                                      >
+                                        删除
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
 
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (newBranchName.trim()) {
-                        void handleCheckout(newBranchName.trim(), false, true);
-                      }
-                    }}
-                    className="pt-2 border-t flex items-center gap-1.5"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    <input
-                      type="text"
-                      value={newBranchName}
-                      onChange={(e) => setNewBranchName(e.target.value)}
-                      placeholder="基于当前 HEAD 新建分支..."
-                      className="rw-input flex-1 py-1 text-caption font-mono-code"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!newBranchName.trim() || branchBusy}
-                      className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>新建</span>
-                    </button>
-                  </form>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (newBranchName.trim()) {
+                            void handleCheckout(newBranchName.trim(), false, true);
+                          }
+                        }}
+                        className="pt-2 border-t flex items-center gap-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <input
+                          type="text"
+                          value={newBranchName}
+                          onChange={(e) => setNewBranchName(e.target.value)}
+                          placeholder="基于当前 HEAD 新建分支..."
+                          className="rw-input flex-1 py-1 text-caption font-mono-code"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!newBranchName.trim() || branchBusy}
+                          className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>新建</span>
+                        </button>
+                      </form>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            <div
-              className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden text-caption"
-              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
-            >
-              <button
-                type="button"
-                disabled={remoteBusy !== null}
-                onClick={() => void handleRemoteSync("fetch")}
-                className="flex items-center gap-1 h-[22px] px-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                title="拉取远端更新信息 (Fetch)"
-              >
-                <RefreshCw className={`w-3 h-3 ${remoteBusy === "fetch" ? "animate-spin" : ""}`} />
-              </button>
-              <button
-                type="button"
-                disabled={remoteBusy !== null}
-                onClick={() => void handleRemoteSync("pull")}
-                className="flex items-center gap-1 h-[22px] px-2 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ borderColor: "var(--border-subtle)" }}
-                title={`拉取远端代码 (Pull，落后 ${behind})`}
-              >
-                <CloudDownload className="w-3 h-3 text-[var(--accent-cyan)]" />
-                <span className="font-mono-code tabular-nums text-caption">↓{behind}</span>
-              </button>
-              <button
-                type="button"
-                disabled={remoteBusy !== null}
-                onClick={() => void handleRemoteSync("push")}
-                className="flex items-center gap-1 h-[22px] px-2 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ borderColor: "var(--border-subtle)" }}
-                title={`推送本地提交 (Push，领先 ${ahead})`}
-              >
-                <CloudUpload className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span className="font-mono-code tabular-nums text-caption">↑{ahead}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => toggleBottomPanel("terminal")}
-                className="flex items-center gap-1 h-[22px] px-2 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ borderColor: "var(--border-subtle)" }}
-                title="打开/折叠集成终端 (Ctrl+` / Alt+F12)"
-              >
-                <Terminal className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span className="text-caption">终端</span>
-              </button>
-            </div>
+                <div
+                  className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden text-caption"
+                  style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+                >
+                  <button
+                    type="button"
+                    disabled={remoteBusy !== null}
+                    onClick={() => void handleRemoteSync("fetch")}
+                    className="flex items-center gap-1 h-[22px] px-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    title="拉取远端更新信息 (Fetch)"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${remoteBusy === "fetch" ? "animate-spin" : ""}`} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={remoteBusy !== null}
+                    onClick={() => void handleRemoteSync("pull")}
+                    className="flex items-center gap-1 h-[22px] px-1.5 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                    title={`拉取远端代码 (Pull，落后 ${behind})`}
+                  >
+                    <CloudDownload className="w-3 h-3 text-[var(--accent-cyan)]" />
+                    <span className="font-mono-code tabular-nums text-caption">↓{behind}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={remoteBusy !== null}
+                    onClick={() => void handleRemoteSync("push")}
+                    className="flex items-center gap-1 h-[22px] px-1.5 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                    title={`推送本地提交 (Push，领先 ${ahead})`}
+                  >
+                    <CloudUpload className="w-3 h-3 text-[var(--accent-primary)]" />
+                    <span className="font-mono-code tabular-nums text-caption">↑{ahead}</span>
+                  </button>
+                </div>
+              </div>
+              );
+            })()}
+          </>
+        );
+
+        if (renderInStatusBar && statusBarGitSlot) {
+          return createPortal(dockControls, statusBarGitSlot);
+        }
+
+        if (preferences.showStatusBar) {
+          return null;
+        }
+
+        return (
+          <div
+            className="h-[28px] px-2.5 border-t flex items-center justify-between gap-2 select-none shrink-0"
+            style={{
+              backgroundColor: "var(--bg-panel)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {dockControls}
           </div>
-        )}
-      </div>
+        );
+      })()}
 
       {/* ==================== COMMIT RIGHT-CLICK CONTEXT MENU ==================== */}
       {commitMenu && (
