@@ -10,6 +10,7 @@ import {
   Variable,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import type { EnvironmentProfile } from "@/types/riffwave";
 
@@ -61,6 +62,7 @@ export function EnvironmentModal({
   onClose,
   onSave,
 }: EnvironmentModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [drafts, setDrafts] = useState<EditableEnv[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -105,11 +107,11 @@ export function EnvironmentModal({
   const handleAddEnv = () => {
     const trimmed = newEnvName.trim();
     if (!trimmed) {
-      setErrorText("请输入环境名称（例如 staging 或 prod）");
+      setErrorText(tr("请输入环境名称（例如 staging 或 prod）", "Enter an environment name (e.g., staging or prod)"));
       return;
     }
     if (drafts.some((d) => d.name.toLowerCase() === trimmed.toLowerCase())) {
-      setErrorText(`环境「${trimmed}」已存在`);
+      setErrorText(tr(`环境「${trimmed}」已存在`, `Environment "${trimmed}" already exists`));
       return;
     }
     const created: EditableEnv = {
@@ -126,7 +128,7 @@ export function EnvironmentModal({
 
   const handleDeleteEnv = (id: string) => {
     if (drafts.length <= 1) {
-      setErrorText("至少保留 1 个环境配置");
+      setErrorText(tr("至少保留 1 个环境配置", "At least 1 environment profile is required"));
       setConfirmDeleteId(null);
       return;
     }
@@ -146,12 +148,12 @@ export function EnvironmentModal({
     for (const d of drafts) {
       const cleanName = d.name.trim();
       if (!cleanName) {
-        setErrorText("环境名称不能为空");
+        setErrorText(tr("环境名称不能为空", "Environment name cannot be empty"));
         return;
       }
       const lower = cleanName.toLowerCase();
       if (names.has(lower)) {
-        setErrorText(`存在重复的环境名称：${cleanName}`);
+        setErrorText(tr(`存在重复的环境名称：${cleanName}`, `Duplicate environment name: ${cleanName}`));
         return;
       }
       names.add(lower);
@@ -218,10 +220,10 @@ export function EnvironmentModal({
               id="api-env-modal-title"
               className="text-body font-semibold text-[var(--text-primary)] m-0"
             >
-              管理环境变量
+              {tr("管理环境变量", "Manage Environments")}
             </h2>
             <p className="text-footnote text-[var(--text-muted)] m-0">
-              在 URL、请求头或请求体中使用{" "}
+              {tr("在 URL、请求头或请求体中使用", "Use")}{" "}
               <code
                 className="font-mono-code px-1 py-0.5 rounded text-caption"
                 style={{
@@ -231,7 +233,7 @@ export function EnvironmentModal({
               >
                 {"{{VAR}}"}
               </code>{" "}
-              动态替换当前环境变量
+              {tr("动态替换当前环境变量", "in URLs, headers, or body to interpolate active environment variables")}
             </p>
           </div>
         </div>
@@ -240,7 +242,7 @@ export function EnvironmentModal({
           type="button"
           onClick={onClose}
           className="rw-btn rw-btn-ghost p-1.5"
-          aria-label="关闭环境变量窗口"
+          aria-label={tr("关闭环境变量窗口", "Close environments dialog")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -262,7 +264,7 @@ export function EnvironmentModal({
           >
             <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              环境列表 ({drafts.length})
+              {tr("环境列表", "Environments")} ({drafts.length})
             </span>
             <button
               type="button"
@@ -271,8 +273,8 @@ export function EnvironmentModal({
                 setErrorText(null);
               }}
               className="rw-btn rw-btn-ghost p-1 text-[var(--accent-primary)]"
-              title="新建环境"
-              aria-label="新建环境"
+              title={tr("新建环境", "New environment")}
+              aria-label={tr("新建环境", "New environment")}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -300,7 +302,7 @@ export function EnvironmentModal({
                       setNewEnvName("");
                     }
                   }}
-                  placeholder="例如 staging / prod"
+                  placeholder={tr("例如 staging / prod", "e.g., staging / prod")}
                   className="rw-input w-full py-1 text-footnote font-mono-code"
                 />
                 <div className="flex items-center justify-end gap-1">
@@ -312,7 +314,7 @@ export function EnvironmentModal({
                     }}
                     className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                   <button
                     type="button"
@@ -320,7 +322,7 @@ export function EnvironmentModal({
                     className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
                   >
                     <Check className="w-3 h-3" />
-                    创建
+                    {tr("创建", "Create")}
                   </button>
                 </div>
               </div>
@@ -362,10 +364,10 @@ export function EnvironmentModal({
                           fontWeight: selected ? 600 : 400,
                         }}
                       >
-                        {env.name || "未命名环境"}
+                        {env.name || tr("未命名环境", "Untitled environment")}
                       </div>
                       <div className="text-caption font-mono-code text-[var(--text-muted)]">
-                        {varCount} 项变量
+                        {tr(`${varCount} 项变量`, `${varCount} ${varCount === 1 ? "variable" : "variables"}`)}
                       </div>
                     </button>
 
@@ -381,14 +383,14 @@ export function EnvironmentModal({
                               color: "var(--status-err)",
                             }}
                           >
-                            删
+                            {tr("删", "Delete")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="px-1 py-0.5 rounded text-caption text-[var(--text-muted)] cursor-pointer"
                           >
-                            取消
+                            {tr("取消", "Cancel")}
                           </button>
                         </div>
                       ) : (
@@ -396,8 +398,8 @@ export function EnvironmentModal({
                           type="button"
                           onClick={() => setConfirmDeleteId(env.id)}
                           className="p-1 rounded text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] transition-opacity cursor-pointer"
-                          title="删除环境"
-                          aria-label={`删除环境 ${env.name}`}
+                          title={tr("删除环境", "Delete environment")}
+                          aria-label={tr(`删除环境 ${env.name}`, `Delete environment ${env.name}`)}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -425,7 +427,7 @@ export function EnvironmentModal({
                     htmlFor="env-profile-name-input"
                     className="text-footnote text-[var(--text-muted)] shrink-0"
                   >
-                    环境名称
+                    {tr("环境名称", "Environment Name")}
                   </label>
                   <input
                     id="env-profile-name-input"
@@ -456,7 +458,7 @@ export function EnvironmentModal({
                   className="rw-btn text-footnote py-1 px-2.5"
                 >
                   <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  添加变量
+                  {tr("添加变量", "Add Variable")}
                 </button>
               </div>
 
@@ -470,12 +472,12 @@ export function EnvironmentModal({
                     }}
                   >
                     <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                      当前环境尚未定义变量
+                      {tr("当前环境尚未定义变量", "No variables defined in this environment")}
                     </div>
                     <div className="text-footnote text-[var(--text-muted)]">
-                      常见变量如 <code className="font-mono-code">BASE_URL</code> 或{" "}
-                      <code className="font-mono-code">TOKEN</code>，可在 URL 与请求头中用{" "}
-                      <code className="font-mono-code">{"{{BASE_URL}}"}</code> 引用
+                      {tr("常见变量如", "Common variables like")} <code className="font-mono-code">BASE_URL</code> {tr("或", "or")}{" "}
+                      <code className="font-mono-code">TOKEN</code>{tr("，可在 URL 与请求头中用", " can be referenced in URLs and headers via")}{" "}
+                      <code className="font-mono-code">{"{{BASE_URL}}"}</code>{tr(" 引用", "")}
                     </div>
                     <div className="pt-1 flex items-center justify-center gap-2">
                       <button
@@ -495,7 +497,7 @@ export function EnvironmentModal({
                         className="rw-btn text-footnote"
                       >
                         <Plus className="w-3 h-3" />
-                        添加 BASE_URL
+                        {tr("添加 BASE_URL", "Add BASE_URL")}
                       </button>
                       <button
                         type="button"
@@ -514,16 +516,16 @@ export function EnvironmentModal({
                         className="rw-btn text-footnote"
                       >
                         <Plus className="w-3 h-3" />
-                        添加 TOKEN
+                        {tr("添加 TOKEN", "Add TOKEN")}
                       </button>
                     </div>
                   </div>
                 ) : (
                   <>
                     <div className="grid grid-cols-[1fr_1.4fr_auto] gap-2 px-1 text-caption font-medium text-[var(--text-muted)]">
-                      <span>变量名 (Key)</span>
-                      <span>变量值 (Value)</span>
-                      <span className="w-14 text-right">操作</span>
+                      <span>{tr("变量名 (Key)", "Variable (Key)")}</span>
+                      <span>{tr("变量值 (Value)", "Value")}</span>
+                      <span className="w-14 text-right">{tr("操作", "Actions")}</span>
                     </div>
 
                     {activeDraft.rows.map((row) => {
@@ -577,8 +579,8 @@ export function EnvironmentModal({
                                   }))
                                 }
                                 className="rw-btn rw-btn-ghost p-1"
-                                title={revealed ? "隐藏值" : "显示值"}
-                                aria-label={revealed ? "隐藏敏感值" : "显示敏感值"}
+                                title={revealed ? tr("隐藏值", "Hide value") : tr("显示值", "Show value")}
+                                aria-label={revealed ? tr("隐藏敏感值", "Hide sensitive value") : tr("显示敏感值", "Show sensitive value")}
                               >
                                 {revealed ? (
                                   <EyeOff className="w-3.5 h-3.5" />
@@ -596,8 +598,8 @@ export function EnvironmentModal({
                                 }))
                               }
                               className="rw-btn rw-btn-ghost p-1 hover:text-[var(--status-err)]"
-                              title="移除变量"
-                              aria-label="移除变量"
+                              title={tr("移除变量", "Remove variable")}
+                              aria-label={tr("移除变量", "Remove variable")}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -628,14 +630,14 @@ export function EnvironmentModal({
             </span>
           ) : (
             <span className="text-[var(--text-muted)]">
-              环境变量仅保存在本地，零云端同步
+              {tr("环境变量仅保存在本地，零云端同步", "Stored locally only — never synced to the cloud")}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           <button type="button" onClick={onClose} className="rw-btn">
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <button
             type="button"
@@ -644,7 +646,7 @@ export function EnvironmentModal({
             className="rw-btn rw-btn-primary px-4"
           >
             <Save className="w-3.5 h-3.5" />
-            {saving ? "保存中..." : "保存环境变量"}
+            {saving ? tr("保存中...", "Saving...") : tr("保存环境变量", "Save Environments")}
           </button>
         </div>
       </div>

@@ -10,6 +10,7 @@ import {
   Trash2,
   Unlock,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { GitRepoStatus, GitWorktreeEntry } from "@/types/riffwave";
 
 interface WorktreesViewProps {
@@ -40,6 +41,7 @@ export function WorktreesView({
   onPruneWorktrees,
   onOpenWorktree,
 }: WorktreesViewProps) {
+  const { tr } = useI18n();
   const [newPath, setNewPath] = useState("");
   const [newBranch, setNewBranch] = useState("");
   const [baseRef, setBaseRef] = useState(gitStatus.branch || "HEAD");
@@ -97,13 +99,16 @@ export function WorktreesView({
             <div className="flex items-center gap-2">
               <FolderGit2 className="w-4 h-4 text-[var(--accent-primary)]" />
               <h3 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                Git Worktrees 并行工作树管理
+                {tr("Git Worktrees 并行工作树管理", "Git Worktrees")}
               </h3>
               <span
                 className="rw-badge font-mono-code text-caption tabular-nums"
                 style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }}
               >
-                {worktrees.length} 个工作树
+                {tr(
+                  `${worktrees.length} 个工作树`,
+                  `${worktrees.length} ${worktrees.length === 1 ? "worktree" : "worktrees"}`
+                )}
               </span>
             </div>
 
@@ -112,10 +117,10 @@ export function WorktreesView({
                 type="button"
                 onClick={() => void onPruneWorktrees()}
                 className="rw-btn py-1 px-2.5 text-footnote"
-                title="清理已删除目录遗留的无效 worktree 元数据"
+                title={tr("清理已删除目录遗留的无效 worktree 元数据", "Prune stale metadata for deleted worktree directories")}
               >
                 <Scissors className="w-3 h-3" />
-                <span>清理失效 Prune</span>
+                <span>{tr("清理失效 Prune", "Prune Stale")}</span>
               </button>
               <button
                 type="button"
@@ -124,13 +129,16 @@ export function WorktreesView({
                 className="rw-btn py-1 px-2.5 text-footnote"
               >
                 <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
-                <span>刷新</span>
+                <span>{tr("刷新", "Refresh")}</span>
               </button>
             </div>
           </div>
 
           <p className="text-footnote text-[var(--text-muted)] m-0 leading-relaxed">
-            无需反复 stash 或切换分支，同一仓库可同时检出多个独立分支目录并行开发、评审 PR 或运行 AI Agent 任务，支持一键切换工作区直达。
+            {tr(
+              "无需反复 stash 或切换分支，同一仓库可同时检出多个独立分支目录并行开发、评审 PR 或运行 AI Agent 任务，支持一键切换工作区直达。",
+              "Check out multiple branches into separate directories simultaneously for parallel development, PR reviews, or AI agent tasks without stashing."
+            )}
           </p>
 
           <form onSubmit={(e) => void handleCreate(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2">
@@ -138,18 +146,18 @@ export function WorktreesView({
               type="text"
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
-              placeholder="目标路径（如 ../my-repo-hotfix 或绝对路径）"
+              placeholder={tr("目标路径（如 ../my-repo-hotfix 或绝对路径）", "Target path (e.g. ../my-repo-hotfix or absolute path)")}
               className="rw-input md:col-span-5 font-mono-code text-footnote"
-              aria-label="Worktree 目录路径"
+              aria-label={tr("Worktree 目录路径", "Worktree path")}
             />
             <input
               type="text"
               value={newBranch}
               disabled={detach}
               onChange={(e) => setNewBranch(e.target.value)}
-              placeholder="新建分支名（留空则直接检出基线）"
+              placeholder={tr("新建分支名（留空则直接检出基线）", "New branch name (blank to checkout base)")}
               className="rw-input md:col-span-3 font-mono-code text-footnote"
-              aria-label="新分支名"
+              aria-label={tr("新分支名", "New branch name")}
             />
             <input
               type="text"
@@ -158,9 +166,9 @@ export function WorktreesView({
                 baseRefTouchedRef.current = true;
                 setBaseRef(e.target.value);
               }}
-              placeholder="基线分支/SHA (HEAD)"
+              placeholder={tr("基线分支/SHA (HEAD)", "Base ref / SHA (HEAD)")}
               className="rw-input md:col-span-2 font-mono-code text-footnote"
-              aria-label="基线分支或提交"
+              aria-label={tr("基线分支或提交", "Base ref or commit")}
             />
             <button
               type="submit"
@@ -168,7 +176,7 @@ export function WorktreesView({
               className="rw-btn rw-btn-primary md:col-span-2 justify-center"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{creating ? "创建中..." : "创建工作树"}</span>
+              <span>{creating ? tr("创建中...", "Creating...") : tr("创建工作树", "Add Worktree")}</span>
             </button>
           </form>
 
@@ -179,7 +187,12 @@ export function WorktreesView({
               onChange={(e) => setDetach(e.target.checked)}
               className="rounded cursor-pointer"
             />
-            <span>以游离 HEAD (--detach) 模式创建（不新建本地分支）</span>
+            <span>
+              {tr(
+                "以游离 HEAD (--detach) 模式创建（不新建本地分支）",
+                "Create with detached HEAD (--detach, no new local branch)"
+              )}
+            </span>
           </label>
         </div>
 
@@ -187,7 +200,7 @@ export function WorktreesView({
         <div className="space-y-2">
           {loading && worktrees.length === 0 ? (
             <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-              正在读取 Git Worktrees 列表...
+              {tr("正在读取 Git Worktrees 列表...", "Loading Git worktrees...")}
             </div>
           ) : (
             worktrees.map((wt) => {
@@ -218,7 +231,7 @@ export function WorktreesView({
                             color: "var(--accent-primary)",
                           }}
                         >
-                          主工作树
+                          {tr("主工作树", "Main")}
                         </span>
                       )}
                       {isCurrentOpen && (
@@ -229,7 +242,7 @@ export function WorktreesView({
                             color: "var(--status-ok)",
                           }}
                         >
-                          当前打开
+                          {tr("当前打开", "Active")}
                         </span>
                       )}
                       {wt.isLocked && (
@@ -239,10 +252,10 @@ export function WorktreesView({
                             backgroundColor: "var(--status-warn-soft)",
                             color: "var(--status-warn)",
                           }}
-                          title={wt.lockReason || "已锁定防止误清理"}
+                          title={wt.lockReason || tr("已锁定防止误清理", "Locked to prevent accidental pruning")}
                         >
                           <Lock className="w-2.5 h-2.5" />
-                          已锁定{wt.lockReason ? `: ${wt.lockReason}` : ""}
+                          {tr("已锁定", "Locked")}{wt.lockReason ? `: ${wt.lockReason}` : ""}
                         </span>
                       )}
                       {wt.isPrunable && (
@@ -253,7 +266,7 @@ export function WorktreesView({
                             color: "var(--status-err)",
                           }}
                         >
-                          目录已失效（可清理）
+                          {tr("目录已失效（可清理）", "Missing (prunable)")}
                         </span>
                       )}
                     </div>
@@ -279,7 +292,7 @@ export function WorktreesView({
                         className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
                       >
                         <FolderOpen className="w-3.5 h-3.5" />
-                        <span>切换打开</span>
+                        <span>{tr("切换打开", "Open")}</span>
                       </button>
                     )}
 
@@ -295,17 +308,17 @@ export function WorktreesView({
                             );
                           }}
                           className="rw-btn py-1 px-2 text-footnote"
-                          title={wt.isLocked ? "解锁此工作树" : "锁定工作树以防止误清理"}
+                          title={wt.isLocked ? tr("解锁此工作树", "Unlock worktree") : tr("锁定工作树以防止误清理", "Lock worktree to prevent pruning")}
                         >
                           {wt.isLocked ? (
                             <>
                               <Unlock className="w-3 h-3" />
-                              <span>解锁</span>
+                              <span>{tr("解锁", "Unlock")}</span>
                             </>
                           ) : (
                             <>
                               <Lock className="w-3 h-3" />
-                              <span>锁定</span>
+                              <span>{tr("锁定", "Lock")}</span>
                             </>
                           )}
                         </button>
@@ -332,14 +345,14 @@ export function WorktreesView({
                               }}
                               className="rw-btn rw-btn-danger py-1 px-2 text-caption"
                             >
-                              确认移除
+                              {tr("确认移除", "Remove")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmRemovePath(null)}
                               className="rw-btn rw-btn-ghost py-1 px-1.5 text-caption"
                             >
-                              取消
+                              {tr("取消", "Cancel")}
                             </button>
                           </div>
                         ) : (
@@ -353,7 +366,7 @@ export function WorktreesView({
                             className="rw-btn rw-btn-ghost py-1 px-2 text-footnote hover:text-[var(--status-err)]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>移除</span>
+                            <span>{tr("移除", "Remove")}</span>
                           </button>
                         )}
                       </>

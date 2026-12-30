@@ -11,6 +11,7 @@ import {
   WrapText,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { formatBytes, tokenizeCodeLine } from "@/lib/syntax";
 import type { HttpResponseSnapshot } from "@/types/riffwave";
 import { isJsonResponse, statusStyle } from "./utils";
@@ -34,6 +35,7 @@ export function ResponseInspector({
   onHandoffToAi,
   onCopyFeedback,
 }: ResponseInspectorProps) {
+  const { tr } = useI18n();
   const [resTab, setResTab] = useState<ResponseTabId>("pretty");
   const [wrapLines, setWrapLines] = useState(true);
   const [copiedBody, setCopiedBody] = useState(false);
@@ -114,7 +116,7 @@ export function ResponseInspector({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    onCopyFeedback("已下载响应文件");
+    onCopyFeedback(tr("已下载响应文件", "Response saved to file"));
   };
 
   const handleCopyResponse = async () => {
@@ -128,10 +130,10 @@ export function ResponseInspector({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedBody(true);
-      onCopyFeedback("已复制响应内容到剪贴板");
+      onCopyFeedback(tr("已复制响应内容到剪贴板", "Response copied to clipboard"));
       window.setTimeout(() => setCopiedBody(false), 1600);
     } catch {
-      onCopyFeedback("无法访问系统剪贴板");
+      onCopyFeedback(tr("无法访问系统剪贴板", "Unable to access system clipboard"));
     }
   };
 
@@ -152,17 +154,20 @@ export function ResponseInspector({
   const sStyle = response ? statusStyle(response.status) : null;
 
   const tabs: Array<{ id: ResponseTabId; label: string }> = [
-    { id: "pretty", label: "格式化 JSON" },
-    { id: "raw", label: "原始响应 Raw" },
+    { id: "pretty", label: tr("格式化 JSON", "Pretty") },
+    { id: "raw", label: tr("原始响应 Raw", "Raw") },
     {
       id: "headers",
-      label: `响应头 Headers (${response?.headers.length ?? 0})`,
+      label: tr(
+        `响应头 Headers (${response?.headers.length ?? 0})`,
+        `Headers (${response?.headers.length ?? 0})`
+      ),
     },
   ];
 
   return (
     <div
-      className="flex flex-col min-w-0 min-h-0 relative"
+      className="flex-1 flex flex-col min-w-0 min-h-0 relative"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       {/* Shimmer Indicator while Request In Flight */}
@@ -183,7 +188,7 @@ export function ResponseInspector({
       >
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-footnote font-semibold text-[var(--text-primary)] shrink-0">
-            响应检视
+            {tr("响应检视", "Response")}
           </span>
 
           {response && sStyle && (
@@ -194,7 +199,7 @@ export function ResponseInspector({
               >
                 {response.status > 0
                   ? `${response.status} ${response.statusText}`
-                  : response.statusText || "网络 / CORS 错误"}
+                  : response.statusText || tr("网络 / CORS 错误", "Network / CORS Error")}
               </span>
 
               <span className="text-caption font-mono-code text-[var(--text-muted)] shrink-0">
@@ -261,8 +266,8 @@ export function ResponseInspector({
                           }
                         : undefined
                     }
-                    title="搜索响应内容"
-                    aria-label="搜索响应内容"
+                    title={tr("搜索响应内容", "Search response")}
+                    aria-label={tr("搜索响应内容", "Search response")}
                   >
                     <Search className="w-3.5 h-3.5" />
                   </button>
@@ -278,8 +283,8 @@ export function ResponseInspector({
                           }
                         : undefined
                     }
-                    title={wrapLines ? "关闭自动换行" : "开启自动换行"}
-                    aria-label="切换自动换行"
+                    title={wrapLines ? tr("关闭自动换行", "Disable word wrap") : tr("开启自动换行", "Enable word wrap")}
+                    aria-label={tr("切换自动换行", "Toggle word wrap")}
                   >
                     <WrapText className="w-3.5 h-3.5" />
                   </button>
@@ -290,8 +295,8 @@ export function ResponseInspector({
                 type="button"
                 onClick={handleDownloadResponse}
                 className="rw-btn rw-btn-ghost p-1"
-                title="下载响应文件"
-                aria-label="下载响应文件"
+                title={tr("下载响应文件", "Download response")}
+                aria-label={tr("下载响应文件", "Download response")}
               >
                 <Download className="w-3.5 h-3.5" />
               </button>
@@ -300,17 +305,17 @@ export function ResponseInspector({
                 type="button"
                 onClick={() => void handleCopyResponse()}
                 className="rw-btn py-1 px-2 text-caption"
-                title="复制响应内容"
+                title={tr("复制响应内容", "Copy response")}
               >
                 {copiedBody ? (
                   <>
                     <Check className="w-3 h-3 text-[var(--status-ok)]" />
-                    <span className="text-[var(--status-ok)]">已复制</span>
+                    <span className="text-[var(--status-ok)]">{tr("已复制", "Copied")}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="w-3 h-3" />
-                    <span className="hidden sm:inline">复制</span>
+                    <span className="hidden sm:inline">{tr("复制", "Copy")}</span>
                   </>
                 )}
               </button>
@@ -340,12 +345,15 @@ export function ResponseInspector({
                 setSearchQuery("");
               }
             }}
-            placeholder="过滤响应行（支持 JSON 字段名或值）..."
+            placeholder={tr("过滤响应行（支持 JSON 字段名或值）...", "Filter response lines (JSON keys or values)...")}
             className="rw-input flex-1 max-w-[360px] py-0.5 px-2 text-caption font-mono-code"
           />
           {matchingLineEntries !== null && (
             <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)] shrink-0">
-              匹配 {matchingLineEntries.length} / 共 {activeSearchSource.length} 行
+              {tr(
+                `匹配 ${matchingLineEntries.length} / 共 ${activeSearchSource.length} 行`,
+                `${matchingLineEntries.length} / ${activeSearchSource.length} lines`
+              )}
             </span>
           )}
           {searchQuery && (
@@ -353,7 +361,7 @@ export function ResponseInspector({
               type="button"
               onClick={() => setSearchQuery("")}
               className="rw-btn rw-btn-ghost p-0.5"
-              aria-label="清空搜索"
+              aria-label={tr("清空搜索", "Clear search")}
             >
               <X className="w-3 h-3" />
             </button>
@@ -392,13 +400,16 @@ export function ResponseInspector({
               >
                 {response.diagnostic?.title ||
                   (response.status > 0
-                    ? `请求返回异常状态码 HTTP ${response.status}`
-                    : "请求未能正常完成")}
+                    ? tr(`请求返回异常状态码 HTTP ${response.status}`, `Request returned HTTP ${response.status}`)
+                    : tr("请求未能正常完成", "Request failed to complete"))}
               </div>
               <div className="text-footnote text-[var(--text-secondary)] leading-relaxed break-words">
                 {response.errorMessage ||
                   response.diagnostic?.summary ||
-                  "已自动捕获请求与响应详情，可一键移交 AI Studio 结合后端代码定位根因。"}
+                  tr(
+                    "已自动捕获请求与响应详情，可一键移交 AI Studio 结合后端代码定位根因。",
+                    "Request and response details captured. Hand off to AI Studio to trace the root cause in backend code."
+                  )}
               </div>
             </div>
           </div>
@@ -409,7 +420,7 @@ export function ResponseInspector({
             className="rw-btn rw-btn-primary text-footnote py-1.5 px-3 shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            交给 AI 排查后端代码
+            {tr("交给 AI 排查后端代码", "Ask AI to Debug Backend")}
           </button>
         </div>
       )}
@@ -428,17 +439,17 @@ export function ResponseInspector({
               <>
                 <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
                 <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                  正在发起真实 HTTP 请求...
+                  {tr("正在发起真实 HTTP 请求...", "Sending HTTP request...")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)]">
-                  等待目标服务器响应
+                  {tr("等待目标服务器响应", "Waiting for server response")}
                 </div>
               </>
             ) : (
               <>
                 <Send className="w-5 h-5 text-[var(--text-muted)]" />
                 <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                  输入 URL 并按{" "}
+                  {tr("输入 URL 并按", "Enter a URL and press")}{" "}
                   <kbd
                     className="px-1.5 py-0.5 rounded font-mono-code text-caption border"
                     style={{
@@ -449,12 +460,18 @@ export function ResponseInspector({
                   >
                     Ctrl + Enter
                   </kbd>{" "}
-                  发起调试请求
+                  {tr("发起调试请求", "to send request")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)] max-w-[420px] leading-relaxed">
                   {isTauri
-                    ? "Tauri 原生 Rust HTTP 客户端将直接发送请求，不受浏览器跨域 (CORS) 限制。"
-                    : "Web 预览模式使用浏览器原生 fetch 发送真实请求；若目标接口未允许 CORS，建议在 Tauri 桌面端调试。"}
+                    ? tr(
+                        "Tauri 原生 Rust HTTP 客户端将直接发送请求，不受浏览器跨域 (CORS) 限制。",
+                        "Requests are sent via the native Tauri Rust HTTP client with no browser CORS restrictions."
+                      )
+                    : tr(
+                        "Web 预览模式使用浏览器原生 fetch 发送真实请求；若目标接口未允许 CORS，建议在 Tauri 桌面端调试。",
+                        "Web preview uses browser fetch (subject to CORS); use the Tauri desktop app for endpoints without CORS headers."
+                      )}
                 </div>
               </>
             )}
@@ -469,7 +486,10 @@ export function ResponseInspector({
           >
             {response.headers.length === 0 ? (
               <div className="p-6 text-center text-footnote text-[var(--text-muted)]">
-                本次响应未返回可读的响应头（跨域请求下浏览器可能隐藏非 CORS 安全列表 Header）
+                {tr(
+                  "本次响应未返回可读的响应头（跨域请求下浏览器可能隐藏非 CORS 安全列表 Header）",
+                  "No readable response headers returned (browsers may hide non-CORS-safelisted headers)."
+                )}
               </div>
             ) : (
               <div>
@@ -493,8 +513,8 @@ export function ResponseInspector({
                         void handleCopySingleHeader(idx, h.key, h.value)
                       }
                       className="p-1 rounded text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--text-primary)] cursor-pointer shrink-0 transition-opacity"
-                      title="复制此 Header"
-                      aria-label={`复制响应头 ${h.key}`}
+                      title={tr("复制此 Header", "Copy header")}
+                      aria-label={tr(`复制响应头 ${h.key}`, `Copy header ${h.key}`)}
                     >
                       {copiedHeaderIdx === idx ? (
                         <Check className="w-3 h-3 text-[var(--status-ok)]" />
@@ -519,7 +539,7 @@ export function ResponseInspector({
           >
             {matchingLineEntries !== null ? (
               matchingLineEntries.length === 0 ? (
-                <div className="text-[var(--text-muted)]">无匹配行</div>
+                <div className="text-[var(--code-muted)]">{tr("无匹配行", "No matching lines")}</div>
               ) : (
                 <div>
                   {matchingLineEntries.map(({ index, line }) => (
@@ -546,20 +566,23 @@ export function ResponseInspector({
                   wrapLines ? "whitespace-pre-wrap break-all" : "whitespace-pre"
                 }`}
               >
-                {response.bodyRaw || response.errorMessage || "（空响应体）"}
+                {response.bodyRaw || response.errorMessage || tr("（空响应体）", "(Empty body)")}
               </pre>
             ) : !prettyText ? (
-              <div className="text-[var(--text-muted)]">（空响应体）</div>
+              <div className="text-[var(--code-muted)]">{tr("（空响应体）", "(Empty body)")}</div>
             ) : prettyLines.length > MAX_HIGHLIGHT_LINES ? (
               <div className="space-y-2">
                 <div
                   className="px-2.5 py-1.5 rounded text-caption"
                   style={{
                     backgroundColor: "var(--code-header-bg)",
-                    color: "var(--text-muted)",
+                    color: "var(--code-muted)",
                   }}
                 >
-                  响应正文共 {prettyLines.length} 行，为保持流畅已自动切换纯文本高速渲染
+                  {tr(
+                    `响应正文共 ${prettyLines.length} 行，为保持流畅已自动切换纯文本高速渲染`,
+                    `Response has ${prettyLines.length} lines; switched to fast plain-text rendering`
+                  )}
                 </div>
                 <pre
                   className={`m-0 ${

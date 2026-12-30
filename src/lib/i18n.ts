@@ -1,25 +1,46 @@
 import { useCallback } from "react";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import type { AppIconId } from "@/lib/app-icons";
+import {
+  DEFAULT_LANGUAGE,
+  DEFAULT_LANGUAGE_PREFERENCE,
+  detectSystemLanguage,
+  getActiveLanguage,
+  isValidAppLanguage,
+  isValidLanguagePreference,
+  resolveAppLanguage,
+  setActiveLanguage,
+  t,
+  trLang,
+  type AppLanguage,
+  type LanguagePreference,
+  type ResolvedAppLanguage,
+} from "@/lib/i18n-core";
 import type { ThemePresetId } from "@/types/riffwave";
 
-export type AppLanguage = "zh-CN" | "en";
-export const DEFAULT_LANGUAGE: AppLanguage = "zh-CN";
-
-export function isValidAppLanguage(value: unknown): value is AppLanguage {
-  return value === "zh-CN" || value === "en";
-}
-
-export function trLang(lang: AppLanguage, zh: string, en: string): string {
-  return lang === "en" ? en : zh;
-}
+export {
+  DEFAULT_LANGUAGE,
+  DEFAULT_LANGUAGE_PREFERENCE,
+  detectSystemLanguage,
+  getActiveLanguage,
+  isValidAppLanguage,
+  isValidLanguagePreference,
+  resolveAppLanguage,
+  setActiveLanguage,
+  t,
+  trLang,
+  type AppLanguage,
+  type LanguagePreference,
+  type ResolvedAppLanguage,
+};
 
 export function useI18n() {
-  const { preferences } = useWorkbench();
-  const lang: AppLanguage = preferences.language ?? DEFAULT_LANGUAGE;
+  const { preferences, resolvedLanguage } = useWorkbench();
+  const preference: LanguagePreference = preferences.language ?? DEFAULT_LANGUAGE_PREFERENCE;
+  const lang: ResolvedAppLanguage = resolvedLanguage ?? resolveAppLanguage(preference);
   const isEn = lang === "en";
   const tr = useCallback((zh: string, en: string) => (isEn ? en : zh), [isEn]);
-  return { lang, isEn, tr };
+  return { lang, preference, isEn, tr };
 }
 
 export function getThemePresetCopy(

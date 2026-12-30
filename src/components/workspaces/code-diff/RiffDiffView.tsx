@@ -2090,6 +2090,14 @@ export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
       [paintFrame],
     );
 
+    const dragCleanupRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+      return () => {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
+      };
+    }, []);
+
     const handleOverviewThumbMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
       e.stopPropagation();
       e.preventDefault();
@@ -2110,7 +2118,10 @@ export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        if (dragCleanupRef.current === onUp) dragCleanupRef.current = null;
       };
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = onUp;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     };
@@ -2135,7 +2146,10 @@ export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        if (dragCleanupRef.current === onUp) dragCleanupRef.current = null;
       };
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = onUp;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     };
@@ -3133,8 +3147,8 @@ export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
                       onClick={() => setAlignedMode((v) => !v)}
                       className={`inline-flex items-center gap-1 px-1.5 py-[1px] rounded-[var(--radius-xs)] cursor-pointer transition-colors ${
                         alignedMode
-                          ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
-                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                          ? "bg-[var(--code-hover)] text-[var(--code-text)]"
+                          : "text-[var(--code-muted)] hover:text-[var(--code-text)] hover:bg-[var(--code-hover)]"
                       }`}
                       title={
                         alignedMode
@@ -3536,7 +3550,7 @@ export const RiffDiffView = forwardRef<RiffDiffViewHandle, RiffDiffViewProps>(
                 <div
                   ref={overviewThumbRef}
                   onMouseDown={handleOverviewThumbMouseDown}
-                  className="absolute left-[2px] right-[2px] top-0 rounded-full opacity-60 hover:opacity-90 transition-opacity"
+                  className="absolute left-[2px] right-[2px] top-0 rounded-full opacity-85 hover:opacity-100 transition-opacity"
                   style={{ backgroundColor: "var(--scrollbar-thumb)" }}
                 />
               </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "checkbox",
@@ -34,6 +35,7 @@ interface CopyMenuState {
 }
 
 export function NativeContextMenuGuard() {
+  const { tr } = useI18n();
   const [copyMenu, setCopyMenu] = useState<CopyMenuState | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -109,7 +111,7 @@ export function NativeContextMenuGuard() {
     <div
       ref={menuRef}
       role="menu"
-      aria-label="文本操作"
+      aria-label={tr("文本操作", "Text actions")}
       className="fixed z-50 min-w-[136px] rounded-[var(--radius-sm)] border p-1 rw-popover"
       style={{
         left: copyMenu.x,
@@ -130,7 +132,7 @@ export function NativeContextMenuGuard() {
       >
         <span className="flex items-center gap-2">
           <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-          <span>复制</span>
+          <span>{tr("复制", "Copy")}</span>
         </span>
         <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+C</span>
       </button>

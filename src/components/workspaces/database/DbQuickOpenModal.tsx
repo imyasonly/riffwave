@@ -7,6 +7,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import type {
   DbConnectionProfileDto,
@@ -42,6 +43,7 @@ export function DbQuickOpenModal({
   onSelectSavedQuery,
   onSelectConnection,
 }: DbQuickOpenModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -70,7 +72,7 @@ export function DbQuickOpenModal({
               kind: "object",
               id: `obj:${db.name}:${sc.name}:${obj.name}`,
               title: obj.name,
-              subtitle: `${db.name}.${sc.name} · ${obj.objectType === "view" ? "视图" : "表"}${typeof obj.rowEstimate === "number" ? ` · ${obj.rowEstimate} 行` : ""}`,
+              subtitle: `${db.name}.${sc.name} · ${obj.objectType === "view" ? tr("视图", "View") : tr("表", "Table")}${typeof obj.rowEstimate === "number" ? ` · ${tr(`${obj.rowEstimate} 行`, `${obj.rowEstimate} rows`)}` : ""}`,
               obj,
             });
           }
@@ -96,7 +98,7 @@ export function DbQuickOpenModal({
       });
     }
     return list;
-  }, [connections, savedQueries, schemaTree]);
+  }, [connections, savedQueries, schemaTree, tr]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -165,14 +167,14 @@ export function DbQuickOpenModal({
                 activate(filtered[selectedIdx], e.shiftKey);
               }
             }}
-            placeholder="快速跳转表、视图、已保存查询或连接..."
+            placeholder={tr("快速跳转表、视图、已保存查询或连接...", "Jump to table, view, saved query, or connection...")}
             className="flex-1 bg-transparent border-0 outline-none text-body-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
           <button
             type="button"
             onClick={onClose}
             className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            aria-label="关闭快速跳转"
+            aria-label={tr("关闭快速跳转", "Close quick open")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -181,7 +183,7 @@ export function DbQuickOpenModal({
         <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-              未找到匹配对象
+              {tr("未找到匹配对象", "No matching items found")}
             </div>
           ) : (
             filtered.map((item, idx) => {
@@ -223,7 +225,7 @@ export function DbQuickOpenModal({
                     className="rw-badge text-micro shrink-0"
                     style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
                   >
-                    {item.kind === "object" ? "对象" : item.kind === "saved" ? "查询" : "连接"}
+                    {item.kind === "object" ? tr("对象", "Object") : item.kind === "saved" ? tr("查询", "Query") : tr("连接", "Conn")}
                   </span>
                 </button>
               );
@@ -235,8 +237,8 @@ export function DbQuickOpenModal({
           className="px-3.5 py-1.5 border-t flex items-center justify-between text-micro text-[var(--text-muted)] shrink-0"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
-          <span>↑/↓ 选择 · Enter 打开数据 / 执行 · Shift+Enter 打开结构与 DDL</span>
-          <span className="font-mono-code">Esc 关闭</span>
+          <span>{tr("↑/↓ 选择 · Enter 打开数据 / 执行 · Shift+Enter 打开结构与 DDL", "↑/↓ Select · Enter Open Data / Run · Shift+Enter Structure & DDL")}</span>
+          <span className="font-mono-code">{tr("Esc 关闭", "Esc Close")}</span>
         </div>
       </div>
     </dialog>

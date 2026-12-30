@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, Loader2, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -10,6 +11,7 @@ import {
   buildBatchInsertSql,
   buildDropTableSql,
   downloadTextFile,
+  escapeSqlString,
   formatQualifiedTable,
 } from "./sqlUtils";
 
@@ -30,6 +32,7 @@ export function SqlDumpModal({
   onClose,
   onNotify,
 }: SqlDumpModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const allTables = useMemo<DbObjectSummaryDto[]>(() => {
@@ -55,10 +58,12 @@ export function SqlDumpModal({
 
   const objKey = (t: DbObjectSummaryDto) => `${t.database ?? ""}:${t.schema ?? ""}:${t.name}`;
 
+  const prevOpenRef = useRef(false);
+
   useEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
-    if (open) {
+    if (open && !prevOpenRef.current) {
       setPreviewSql("");
       setProgressText("");
       if (initialTables && initialTables.length > 0) {
@@ -67,15 +72,16 @@ export function SqlDumpModal({
         setSelectedKeys(new Set(allTables.map(objKey)));
       }
       if (!dlg.open) dlg.showModal();
-    } else if (dlg.open) {
+    } else if (!open && dlg.open) {
       dlg.close();
     }
+    prevOpenRef.current = open;
   }, [allTables, initialTables, open]);
 
   const handleGenerate = async () => {
     const targets = allTables.filter((t) => selectedKeys.has(objKey(t)));
     if (targets.length === 0) {
-      onNotify("warn", "请至少选择一张表");
+      onNotify("warn", tr("请至少选择一张表", "Please select at least one table"));
       return;
     }
     setRunning(true);
@@ -89,7 +95,7 @@ export function SqlDumpModal({
     try {
       for (let i = 0; i < targets.length; i++) {
         const tbl = targets[i];
-        setProgressText(`正在导出 ${i + 1}/${targets.length}: ${tbl.name}`);
+        setProgressText(tr(`正在导出 ${i + 1}/${targets.length}: ${tbl.name}`, `Exporting ${i + 1}/${targets.length}: ${tbl.name}`));
         const st = await riffwaveApi.dbDescribeTable(connection.id, tbl.name, {
           database: tbl.database ?? connection.database ?? null,
           schema: tbl.schema ?? null,
@@ -99,9 +105,13 @@ export function SqlDumpModal({
         chunks.push(`-- ----------------------------`);
         if (includeDrop) {
           const fq = formatQualifiedTable(connection.engine, tbl.schema, tbl.name);
+          const mssqlObj = escapeSqlString(
+            tbl.schema?.trim() ? `${tbl.schema.trim()}.${tbl.name}` : tbl.name,
+            connection.engine
+          );
           chunks.push(
             connection.engine === "mssql"
-              ? `IF OBJECT_ID('${tbl.name}', 'U') IS NOT NULL ${buildDropTableSql(connection.engine, tbl.schema, tbl.name)}`
+              ? `IF OBJECT_ID('${mssqlObj}', 'U') IS NOT NULL ${buildDropTableSql(connection.engine, tbl.schema, tbl.name)}`
               : `DROP TABLE IF EXISTS ${fq};`
           );
         }
@@ -131,10 +141,15 @@ export function SqlDumpModal({
       }
       const sql = chunks.join("\n");
       setPreviewSql(sql);
-      setProgressText(`已完成，共导出 ${targets.length} 张表 (${(sql.length / 1024).toFixed(1)} KB)`);
-      onNotify("success", `转储 SQL 完成（${targets.length} 张表）`);
+      setProgressText(
+        tr(
+          `已完成，共导出 ${targets.length} 张表 (${(sql.length / 1024).toFixed(1)} KB)`,
+          `Completed: exported ${targets.length} tables (${(sql.length / 1024).toFixed(1)} KB)`
+        )
+      );
+      onNotify("success", tr(`转储 SQL 完成（${targets.length} 张表）`, `SQL dump complete (${targets.length} tables)`));
     } catch (err) {
-      onNotify("error", "转储 SQL 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("转储 SQL 失败", "SQL dump failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
@@ -156,10 +171,10 @@ export function SqlDumpModal({
       <div className="px-5 py-3 border-b flex items-center justify-between" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
         <div className="flex items-center gap-2">
           <Download className="w-4 h-4 text-[var(--accent-primary)]" />
-          <span className="text-body-sm font-semibold">转储 SQL 文件 (Dump SQL)</span>
+          <span className="text-body-sm font-semibold">{tr("转储 SQL 文件 (Dump SQL)", "Dump SQL File")}</span>
           <span className="text-caption font-mono-code text-[var(--text-muted)]">{connection.name}</span>
         </div>
-        <button type="button" disabled={running} onClick={onClose} className="rw-btn rw-btn-ghost p-1">
+        <button type="button" disabled={running} onClick={onClose} className="rw-btn rw-btn-ghost p-1" aria-label={tr("关闭", "Close")}>
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -168,14 +183,14 @@ export function SqlDumpModal({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-caption">
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={includeData} onChange={(e) => setIncludeData(e.target.checked)} />
-            包含数据 (INSERT)
+            {tr("包含数据 (INSERT)", "Include Data (INSERT)")}
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={includeDrop} onChange={(e) => setIncludeDrop(e.target.checked)} />
-            添加 DROP IF EXISTS
+            {tr("添加 DROP IF EXISTS", "Include DROP IF EXISTS")}
           </label>
           <label className="flex items-center gap-1.5">
-            <span className="text-[var(--text-muted)]">每批行数</span>
+            <span className="text-[var(--text-muted)]">{tr("每批行数", "Batch Size")}</span>
             <select value={batchSize} onChange={(e) => setBatchSize(Number(e.target.value))} className="rw-input py-0.5 px-1.5 font-mono-code">
               <option value={50}>50</option>
               <option value={100}>100</option>
@@ -183,7 +198,7 @@ export function SqlDumpModal({
             </select>
           </label>
           <label className="flex items-center gap-1.5">
-            <span className="text-[var(--text-muted)]">单表上限</span>
+            <span className="text-[var(--text-muted)]">{tr("单表上限", "Max Rows")}</span>
             <select value={maxRowsPerTable} onChange={(e) => setMaxRowsPerTable(Number(e.target.value))} className="rw-input py-0.5 px-1.5 font-mono-code">
               <option value={500}>500</option>
               <option value={2000}>2000</option>
@@ -195,10 +210,10 @@ export function SqlDumpModal({
 
         <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
           <div className="px-3 py-1.5 border-b flex items-center justify-between text-caption" style={{ borderColor: "var(--border-subtle)" }}>
-            <span>选择导出表 ({selectedKeys.size}/{allTables.length})</span>
+            <span>{tr(`选择导出表 (${selectedKeys.size}/${allTables.length})`, `Select Tables (${selectedKeys.size}/${allTables.length})`)}</span>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setSelectedKeys(new Set(allTables.map(objKey)))} className="text-[var(--accent-primary)] cursor-pointer">全选</button>
-              <button type="button" onClick={() => setSelectedKeys(new Set())} className="text-[var(--text-muted)] cursor-pointer">清空</button>
+              <button type="button" onClick={() => setSelectedKeys(new Set(allTables.map(objKey)))} className="text-[var(--accent-primary)] cursor-pointer">{tr("全选", "Select All")}</button>
+              <button type="button" onClick={() => setSelectedKeys(new Set())} className="text-[var(--text-muted)] cursor-pointer">{tr("清空", "Clear")}</button>
             </div>
           </div>
           <div className="max-h-[160px] overflow-y-auto rw-scroll p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
@@ -234,7 +249,7 @@ export function SqlDumpModal({
             className="m-0 p-3 rounded-[var(--radius-sm)] border font-mono-code text-micro max-h-[220px] overflow-auto rw-scroll selectable"
             style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)", color: "var(--code-text)" }}
           >
-            {previewSql.slice(0, 12000)}{previewSql.length > 12000 ? "\n\n-- ...(预览已截断，下载文件包含完整内容)" : ""}
+            {previewSql.slice(0, 12000)}{previewSql.length > 12000 ? tr("\n\n-- ...(预览已截断，下载文件包含完整内容)", "\n\n-- ...(Preview truncated; download file for full content)") : ""}
           </pre>
         )}
       </div>
@@ -253,7 +268,7 @@ export function SqlDumpModal({
                 className="rw-btn py-1.5 px-2.5 text-caption"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Copy className="w-3.5 h-3.5" />}
-                复制 SQL
+                {tr("复制 SQL", "Copy SQL")}
               </button>
               <button
                 type="button"
@@ -261,16 +276,16 @@ export function SqlDumpModal({
                 className="rw-btn py-1.5 px-2.5 text-caption"
               >
                 <Download className="w-3.5 h-3.5" />
-                下载 .sql
+                {tr("下载 .sql", "Download .sql")}
               </button>
             </>
           )}
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" disabled={running} onClick={onClose} className="rw-btn py-1.5 px-3 text-footnote">关闭</button>
+          <button type="button" disabled={running} onClick={onClose} className="rw-btn py-1.5 px-3 text-footnote">{tr("关闭", "Close")}</button>
           <button type="button" disabled={running || selectedKeys.size === 0} onClick={() => void handleGenerate()} className="rw-btn rw-btn-primary py-1.5 px-4 text-footnote">
             {running && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            生成转储 SQL
+            {tr("生成转储 SQL", "Generate SQL Dump")}
           </button>
         </div>
       </div>

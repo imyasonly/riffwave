@@ -1,9 +1,59 @@
-import type { BundledLanguage, Highlighter } from "shiki";
+import type { HighlighterCore, LanguageRegistration } from "shiki/core";
 
 export interface HighlightedToken {
   content: string;
   color?: string;
 }
+
+type LangLoader = () => Promise<{ default: LanguageRegistration[] | LanguageRegistration }>;
+
+/**
+ * Curated lazy loaders for mainstream engineering languages.
+ * Using `shiki/core` + JS regex engine avoids bundling 200+ obscure grammars
+ * (~10+ MB) and the 211 KB Oniguruma WASM binary into the desktop installer.
+ */
+const LANG_LOADERS: Record<string, LangLoader> = {
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  java: () => import("shiki/langs/java.mjs"),
+  kotlin: () => import("shiki/langs/kotlin.mjs"),
+  c: () => import("shiki/langs/c.mjs"),
+  cpp: () => import("shiki/langs/cpp.mjs"),
+  csharp: () => import("shiki/langs/csharp.mjs"),
+  swift: () => import("shiki/langs/swift.mjs"),
+  php: () => import("shiki/langs/php.mjs"),
+  ruby: () => import("shiki/langs/ruby.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  scss: () => import("shiki/langs/scss.mjs"),
+  vue: () => import("shiki/langs/vue.mjs"),
+  svelte: () => import("shiki/langs/svelte.mjs"),
+  astro: () => import("shiki/langs/astro.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  jsonc: () => import("shiki/langs/jsonc.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  toml: () => import("shiki/langs/toml.mjs"),
+  xml: () => import("shiki/langs/xml.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  graphql: () => import("shiki/langs/graphql.mjs"),
+  bash: () => import("shiki/langs/bash.mjs"),
+  powershell: () => import("shiki/langs/powershell.mjs"),
+  bat: () => import("shiki/langs/bat.mjs"),
+  docker: () => import("shiki/langs/docker.mjs"),
+  nginx: () => import("shiki/langs/nginx.mjs"),
+  ini: () => import("shiki/langs/ini.mjs"),
+  dotenv: () => import("shiki/langs/dotenv.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+  lua: () => import("shiki/langs/lua.mjs"),
+  proto: () => import("shiki/langs/proto.mjs"),
+  prisma: () => import("shiki/langs/prisma.mjs"),
+};
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -21,23 +71,36 @@ const LANG_ALIASES: Record<string, string> = {
   zsh: "bash",
   pwsh: "powershell",
   ps1: "powershell",
+  cmd: "bat",
   yml: "yaml",
   md: "markdown",
   "c++": "cpp",
+  cxx: "cpp",
+  cc: "cpp",
+  h: "c",
+  hpp: "cpp",
   "c#": "csharp",
   cs: "csharp",
   kt: "kotlin",
+  kts: "kotlin",
   rb: "ruby",
   dockerfile: "docker",
-  jsonc: "json",
+  conf: "nginx",
+  env: "dotenv",
+  properties: "ini",
+  cfg: "ini",
+  svg: "xml",
+  plist: "xml",
+  protobuf: "proto",
+  gql: "graphql",
   txt: "plaintext",
   text: "plaintext",
 };
 
 const SKIP_LANGS = new Set(["plaintext", "text", "plain", "none", ""]);
 
-let highlighterPromise: Promise<Highlighter> | null = null;
-let highlighterInstance: Highlighter | null = null;
+let highlighterPromise: Promise<HighlighterCore> | null = null;
+let highlighterInstance: HighlighterCore | null = null;
 const loadingLangs = new Map<string, Promise<boolean>>();
 const loadedLangs = new Set<string>();
 const failedLangs = new Set<string>();
@@ -47,20 +110,22 @@ export function normalizeHighlightLang(raw?: string): string {
   return LANG_ALIASES[cleaned] ?? cleaned;
 }
 
-async function getHighlighter(): Promise<Highlighter> {
+async function getHighlighter(): Promise<HighlighterCore> {
   if (highlighterInstance) return highlighterInstance;
   if (!highlighterPromise) {
     highlighterPromise = (async () => {
-      const { createHighlighter, createCssVariablesTheme } = await import("shiki");
+      const [{ createHighlighterCore, createCssVariablesTheme }, { createJavaScriptRegexEngine }] =
+        await Promise.all([import("shiki/core"), import("shiki/engine/javascript")]);
       const theme = createCssVariablesTheme({
         name: "rw",
         variablePrefix: "--shiki-",
         variableDefaults: {},
         fontStyle: false,
       });
-      const hl = await createHighlighter({
+      const hl = await createHighlighterCore({
         themes: [theme],
         langs: [],
+        engine: createJavaScriptRegexEngine({ forgiving: true }),
       });
       highlighterInstance = hl;
       return hl;
@@ -72,15 +137,21 @@ async function getHighlighter(): Promise<Highlighter> {
   return highlighterPromise;
 }
 
-async function ensureLang(hl: Highlighter, lang: string): Promise<boolean> {
+async function ensureLang(hl: HighlighterCore, lang: string): Promise<boolean> {
   if (loadedLangs.has(lang)) return true;
   if (failedLangs.has(lang)) return false;
+  const loader = LANG_LOADERS[lang];
+  if (!loader) {
+    failedLangs.add(lang);
+    return false;
+  }
   const inflight = loadingLangs.get(lang);
   if (inflight) return inflight;
 
   const task = (async () => {
     try {
-      await hl.loadLanguage(lang as BundledLanguage);
+      const mod = await loader();
+      await hl.loadLanguage(mod.default);
       loadedLangs.add(lang);
       return true;
     } catch {
@@ -96,7 +167,7 @@ async function ensureLang(hl: Highlighter, lang: string): Promise<boolean> {
 }
 
 /**
- * Lazily highlights code with Shiki using the CSS-variables theme `rw`.
+ * Lazily highlights code with Shiki Core using the CSS-variables theme `rw`.
  * Returns null for unknown/plain languages or on error so callers can fall back
  * cleanly to synchronous `tokenizeCodeLine`.
  */
@@ -113,7 +184,7 @@ export async function highlightCodeTokens(
     const ok = await ensureLang(hl, lang);
     if (!ok) return null;
     const result = hl.codeToTokens(code, {
-      lang: lang as BundledLanguage,
+      lang,
       theme: "rw",
     });
     return result.tokens.map((line) =>

@@ -7,6 +7,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -37,6 +38,7 @@ export function TableImportModal({
   onClose,
   onImported,
 }: TableImportModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -203,7 +205,7 @@ export function TableImportModal({
           <div className="flex items-center gap-2 min-w-0">
             <Upload className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
             <span className="text-body-sm font-semibold truncate">
-              导入数据到{" "}
+              {tr("导入数据到", "Import Data into")}{" "}
               <span className="font-mono-code">
                 {targetObject.schema ? `${targetObject.schema}.` : ""}
                 {targetObject.name}
@@ -215,7 +217,7 @@ export function TableImportModal({
             disabled={running}
             onClick={onClose}
             className="rw-btn rw-btn-ghost p-1"
-            aria-label="关闭导入弹窗"
+            aria-label={tr("关闭导入弹窗", "Close import modal")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -252,7 +254,9 @@ export function TableImportModal({
               }}
             />
             <div className="text-footnote font-medium text-[var(--text-primary)]">
-              {fileName ? `已选择：${fileName}` : "拖入 CSV / TSV / JSON 文件，或点击选择本地文件"}
+              {fileName
+                ? tr(`已选择：${fileName}`, `Selected: ${fileName}`)
+                : tr("拖入 CSV / TSV / JSON 文件，或点击选择本地文件", "Drop a CSV / TSV / JSON file here, or click to browse")}
             </div>
             <div className="flex items-center justify-center gap-2 flex-wrap">
               <button
@@ -262,11 +266,11 @@ export function TableImportModal({
                 className="rw-btn py-1 px-3 text-caption"
               >
                 <Upload className="w-3.5 h-3.5" />
-                选择文件
+                {tr("选择文件", "Choose File")}
               </button>
               {parsed && (
                 <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-                  {parsed.format.toUpperCase()} · {parsed.columns.length} 列 · {parsed.rows.length} 行
+                  {parsed.format.toUpperCase()} · {tr(`${parsed.columns.length} 列 · ${parsed.rows.length} 行`, `${parsed.columns.length} cols · ${parsed.rows.length} rows`)}
                 </span>
               )}
             </div>
@@ -278,15 +282,15 @@ export function TableImportModal({
               {parsed?.format !== "json" && (
                 <>
                   <label className="flex items-center gap-1.5">
-                    <span className="text-[var(--text-muted)]">分隔符</span>
+                    <span className="text-[var(--text-muted)]">{tr("分隔符", "Delimiter")}</span>
                     <select
                       value={delimiter}
                       onChange={(e) => setDelimiter(e.target.value as "," | "\t" | ";")}
                       className="rw-input py-0.5 px-2 text-caption"
                     >
-                      <option value=",">逗号 (,)</option>
-                      <option value={"\t"}>制表符 (Tab)</option>
-                      <option value=";">分号 (;)</option>
+                      <option value=",">{tr("逗号 (,)", "Comma (,)")}</option>
+                      <option value={"\t"}>{tr("制表符 (Tab)", "Tab (\\t)")}</option>
+                      <option value=";">{tr("分号 (;)", "Semicolon (;)")}</option>
                     </select>
                   </label>
                   <label className="flex items-center gap-1.5 cursor-pointer">
@@ -295,12 +299,12 @@ export function TableImportModal({
                       checked={hasHeader}
                       onChange={(e) => setHasHeader(e.target.checked)}
                     />
-                    <span>首行为表头</span>
+                    <span>{tr("首行为表头", "First row as header")}</span>
                   </label>
                 </>
               )}
               <label className="flex items-center gap-1.5">
-                <span className="text-[var(--text-muted)]">每批插入</span>
+                <span className="text-[var(--text-muted)]">{tr("每批插入", "Batch Size")}</span>
                 <select
                   value={batchSize}
                   onChange={(e) => setBatchSize(Number(e.target.value))}
@@ -308,7 +312,7 @@ export function TableImportModal({
                 >
                   {[20, 50, 100, 200].map((n) => (
                     <option key={n} value={n}>
-                      {n} 行
+                      {tr(`${n} 行`, `${n} rows`)}
                     </option>
                   ))}
                 </select>
@@ -326,9 +330,9 @@ export function TableImportModal({
                 className="px-3 py-2 border-b flex items-center justify-between text-caption"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                <span className="font-semibold">字段映射与前 8 行预览</span>
+                <span className="font-semibold">{tr("字段映射与前 8 行预览", "Column Mapping & Preview (First 8 Rows)")}</span>
                 <span className="font-mono-code tabular-nums text-[var(--text-muted)]">
-                  已映射 {mappedPairs.length} / {parsed.columns.length} 列
+                  {tr(`已映射 ${mappedPairs.length} / ${parsed.columns.length} 列`, `Mapped ${mappedPairs.length} / ${parsed.columns.length} cols`)}
                 </span>
               </div>
               <div className="overflow-x-auto rw-scroll-x">
@@ -350,7 +354,7 @@ export function TableImportModal({
                             }
                             className="rw-input py-0.5 px-1.5 text-micro font-mono-code min-w-[110px]"
                           >
-                            <option value="">（跳过）</option>
+                            <option value="">{tr("（跳过）", "(Skip)")}</option>
                             {targetCols.map((tc) => (
                               <option key={tc} value={tc}>
                                 → {tc}
@@ -403,7 +407,8 @@ export function TableImportModal({
                   ) : (
                     <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-ok)]" />
                   )}
-                  成功 {doneCount} 行{errorCount > 0 ? ` · 失败 ${errorCount} 行` : ""}
+                  {tr(`成功 ${doneCount} 行`, `Imported ${doneCount} rows`)}
+                  {errorCount > 0 ? tr(` · 失败 ${errorCount} 行`, ` · Failed ${errorCount} rows`) : ""}
                 </span>
                 <span>{progress}%</span>
               </div>
@@ -430,7 +435,7 @@ export function TableImportModal({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <button type="button" disabled={running} onClick={onClose} className="rw-btn py-1.5 px-3 text-footnote">
-            {finished ? "关闭" : "取消"}
+            {finished ? tr("关闭", "Close") : tr("取消", "Cancel")}
           </button>
           <button
             type="button"
@@ -439,7 +444,7 @@ export function TableImportModal({
             className="rw-btn rw-btn-primary py-1.5 px-3.5 text-footnote"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            开始导入{parsed ? ` (${parsed.rows.length} 行)` : ""}
+            {tr("开始导入", "Start Import")}{parsed ? tr(` (${parsed.rows.length} 行)`, ` (${parsed.rows.length} rows)`) : ""}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Loader2, Play, Plus, Table2, Trash2, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -130,6 +131,7 @@ export function CreateTableModal({
   onCreated,
   onNotify,
 }: CreateTableModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
@@ -183,11 +185,11 @@ export function CreateTableModal({
     setErrorMsg("");
     const cleanName = tableName.trim();
     if (!cleanName) {
-      setErrorMsg("请填写表名");
+      setErrorMsg(tr("请填写表名", "Table name is required"));
       return;
     }
     if (!columns.some((c) => c.name.trim())) {
-      setErrorMsg("请至少定义一个有效字段");
+      setErrorMsg(tr("请至少定义一个有效字段", "Define at least one valid column"));
       return;
     }
     setCreating(true);
@@ -196,7 +198,7 @@ export function CreateTableModal({
         database: defaultDatabase ?? connection.database ?? null,
         maxRows: 1,
       });
-      onNotify("success", `已创建表 ${cleanName}`);
+      onNotify("success", tr(`已创建表 ${cleanName}`, `Table created: ${cleanName}`));
       onCreated({
         name: cleanName,
         objectType: "table",
@@ -235,7 +237,7 @@ export function CreateTableModal({
       >
         <div className="flex items-center gap-2">
           <Table2 className="w-4 h-4 text-[var(--accent-primary)]" />
-          <span className="text-body-sm font-semibold">可视化新建数据表</span>
+          <span className="text-body-sm font-semibold">{tr("可视化新建数据表", "Create Table Visually")}</span>
           <span className="text-caption font-mono-code text-[var(--text-muted)]">
             {connection.name}
           </span>
@@ -245,7 +247,7 @@ export function CreateTableModal({
           disabled={creating}
           onClick={onClose}
           className="rw-btn rw-btn-ghost p-1"
-          aria-label="关闭新建表弹窗"
+          aria-label={tr("关闭新建表弹窗", "Close create table dialog")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -269,20 +271,20 @@ export function CreateTableModal({
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-3">
             <label className="space-y-1 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                表名 <span className="text-[var(--status-err)]">*</span>
+                {tr("表名", "Table Name")} <span className="text-[var(--status-err)]">*</span>
               </span>
               <input
                 ref={nameRef}
                 type="text"
                 value={tableName}
                 onChange={(e) => setTableName(e.target.value)}
-                placeholder="例如：orders 或 user_profiles"
+                placeholder={tr("例如：orders 或 user_profiles", "e.g., orders or user_profiles")}
                 className="rw-input w-full font-mono-code"
               />
             </label>
             <label className="space-y-1 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                Schema / 库
+                {tr("Schema / 库", "Schema / Database")}
               </span>
               {schemas.length > 0 ? (
                 <select
@@ -315,7 +317,7 @@ export function CreateTableModal({
               className="px-3.5 py-2 border-b flex items-center justify-between"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              <span className="text-footnote font-semibold">字段定义 ({columns.length})</span>
+              <span className="text-footnote font-semibold">{tr(`字段定义 (${columns.length})`, `Columns (${columns.length})`)}</span>
               <button
                 type="button"
                 onClick={() =>
@@ -336,7 +338,7 @@ export function CreateTableModal({
                 className="rw-btn py-1 px-2 text-caption"
               >
                 <Plus className="w-3 h-3" />
-                添加字段
+                {tr("添加字段", "Add Column")}
               </button>
             </div>
 
@@ -347,14 +349,14 @@ export function CreateTableModal({
                     className="border-b text-[var(--text-muted)]"
                     style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
                   >
-                    <th className="py-1.5 px-2 w-12">排序</th>
-                    <th className="py-1.5 px-2">字段名</th>
-                    <th className="py-1.5 px-2 w-[150px]">数据类型</th>
+                    <th className="py-1.5 px-2 w-12">{tr("排序", "Order")}</th>
+                    <th className="py-1.5 px-2">{tr("字段名", "Column")}</th>
+                    <th className="py-1.5 px-2 w-[150px]">{tr("数据类型", "Data Type")}</th>
                     <th className="py-1.5 px-2 text-center w-12">PK</th>
-                    <th className="py-1.5 px-2 text-center w-12">自增</th>
-                    <th className="py-1.5 px-2 text-center w-12">可空</th>
-                    <th className="py-1.5 px-2 text-center w-12">唯一</th>
-                    <th className="py-1.5 px-2 w-[140px]">默认值</th>
+                    <th className="py-1.5 px-2 text-center w-12">{tr("自增", "Auto")}</th>
+                    <th className="py-1.5 px-2 text-center w-12">{tr("可空", "Null")}</th>
+                    <th className="py-1.5 px-2 text-center w-12">{tr("唯一", "Unique")}</th>
+                    <th className="py-1.5 px-2 w-[140px]">{tr("默认值", "Default")}</th>
                     <th className="py-1.5 px-2 w-10" />
                   </tr>
                 </thead>
@@ -372,7 +374,7 @@ export function CreateTableModal({
                             disabled={idx === 0}
                             onClick={() => moveColumn(idx, -1)}
                             className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-                            aria-label="上移字段"
+                            aria-label={tr("上移字段", "Move column up")}
                           >
                             <ArrowUp className="w-3 h-3" />
                           </button>
@@ -381,7 +383,7 @@ export function CreateTableModal({
                             disabled={idx === columns.length - 1}
                             onClick={() => moveColumn(idx, 1)}
                             className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-30 cursor-pointer"
-                            aria-label="下移字段"
+                            aria-label={tr("下移字段", "Move column down")}
                           >
                             <ArrowDown className="w-3 h-3" />
                           </button>
@@ -476,7 +478,7 @@ export function CreateTableModal({
                               prev.map((c) => (c.id === col.id ? { ...c, defaultValue: e.target.value } : c))
                             )
                           }
-                          placeholder="可选"
+                          placeholder={tr("可选", "Optional")}
                           className="rw-input w-full py-1 px-2 text-caption font-mono-code"
                         />
                       </td>
@@ -486,7 +488,7 @@ export function CreateTableModal({
                           disabled={columns.length <= 1}
                           onClick={() => setColumns((prev) => prev.filter((c) => c.id !== col.id))}
                           className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] disabled:opacity-30 cursor-pointer"
-                          aria-label="删除字段"
+                          aria-label={tr("删除字段", "Remove column")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -505,7 +507,7 @@ export function CreateTableModal({
 
           <section className="space-y-1.5">
             <span className="text-caption font-medium text-[var(--text-secondary)] block">
-              实时 DDL 预览
+              {tr("实时 DDL 预览", "Live DDL Preview")}
             </span>
             <pre
               className="m-0 p-3 rounded-[var(--radius-sm)] border font-mono-code text-caption whitespace-pre-wrap selectable overflow-auto"
@@ -515,7 +517,7 @@ export function CreateTableModal({
                 color: "var(--code-text)",
               }}
             >
-              {ddlPreview || "-- 请填写表名与至少一个字段"}
+              {ddlPreview || tr("-- 请填写表名与至少一个字段", "-- Enter table name and at least one column")}
             </pre>
           </section>
         </div>
@@ -530,7 +532,7 @@ export function CreateTableModal({
             onClick={onClose}
             className="rw-btn py-1.5 px-3 text-footnote"
           >
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <button
             type="submit"
@@ -538,7 +540,7 @@ export function CreateTableModal({
             className="rw-btn rw-btn-primary py-1.5 px-4 text-footnote"
           >
             {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            创建数据表
+            {tr("创建数据表", "Create Table")}
           </button>
         </div>
       </form>

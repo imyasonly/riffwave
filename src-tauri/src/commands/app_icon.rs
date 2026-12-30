@@ -153,10 +153,42 @@ fn build_tray_menu(app: &AppHandle, language: &str) -> tauri::Result<Menu<tauri:
     Menu::with_items(app, &[&show_item, &new_win_item, &update_item, &quit_item])
 }
 
+fn detect_system_language() -> &'static str {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            let norm = val.trim().to_ascii_lowercase();
+            if !norm.is_empty() {
+                return if norm.starts_with("zh") { "zh-CN" } else { "en" };
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("reg")
+            .args(["query", r"HKCU\Control Panel\International", "/v", "LocaleName"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+                if text.contains("zh-") || text.contains("zh_") {
+                    return "zh-CN";
+                }
+                if text.contains("localename") {
+                    return "en";
+                }
+            }
+        }
+    }
+    "en"
+}
+
 pub fn init_system_tray(app: &App) -> tauri::Result<()> {
     let handle = app.handle();
     let icon_id = load_persisted_icon_id(handle);
-    let menu = build_tray_menu(handle, "zh-CN")?;
+    let menu = build_tray_menu(handle, detect_system_language())?;
 
     let mut builder = TrayIconBuilder::with_id(MAIN_TRAY_ID)
         .tooltip("RiffWave")

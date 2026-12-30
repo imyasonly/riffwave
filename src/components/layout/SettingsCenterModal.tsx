@@ -41,8 +41,9 @@ import {
 import {
   getAppIconCopy,
   getThemePresetCopy,
+  resolveAppLanguage,
   useI18n,
-  type AppLanguage,
+  type LanguagePreference,
 } from "@/lib/i18n";
 import {
   CJK_FONT_PRESETS,
@@ -53,7 +54,7 @@ import {
   type CodeFontWeight,
   type UiDensity,
 } from "@/lib/fonts";
-import { KEYMAP_PRESETS } from "@/lib/keymap";
+import { KEYMAP_PRESETS, type KeymapPresetId } from "@/lib/keymap";
 import { ALL_RAIL_MODULES, RAIL_MODULES } from "@/lib/modules";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import {
@@ -151,46 +152,92 @@ const CATEGORIES: NavCategory[] = [
   },
 ];
 
+const FONT_PRESET_LABEL_EN: Record<string, string> = {
+  theme: "Follow Theme Preset",
+  "system-ui": "System Native (SF / Segoe UI Variable)",
+  "system-cjk": "System Default CJK (PingFang / YaHei)",
+  "PingFang SC": "PingFang SC",
+  "HarmonyOS Sans SC": "HarmonyOS Sans SC",
+  "Source Han Sans SC": "Source Han Sans SC",
+  "Microsoft YaHei UI": "Microsoft YaHei UI",
+  custom: "Custom Font...",
+};
+
+function getFontPresetLabel(
+  kind: "ui" | "cjk" | "code",
+  id: string,
+  zhLabel: string,
+  tr: (zh: string, en: string) => string
+): string {
+  if (id === "system") {
+    return tr(
+      zhLabel,
+      kind === "cjk" ? FONT_PRESET_LABEL_EN["system-cjk"] : FONT_PRESET_LABEL_EN["system-ui"]
+    );
+  }
+  const en = FONT_PRESET_LABEL_EN[id];
+  return en ? tr(zhLabel, en) : zhLabel;
+}
+
+const KEYMAP_PRESET_EN: Record<KeymapPresetId, { name: string; description: string }> = {
+  idea: {
+    name: "IntelliJ IDEA",
+    description: "JetBrains defaults (Double Shift Search Everywhere, Ctrl+B Definition, Alt+F7 Usages, Alt+1 Sidebar)",
+  },
+  vscode: {
+    name: "VS Code",
+    description: "VS Code classics (Ctrl+Shift+P Palette, Ctrl+P Quick Open, F12 Definition, Ctrl+K Ctrl+S Keymap)",
+  },
+  riffwave: {
+    name: "RiffWave Classic",
+    description: "RiffWave classic bindings (Ctrl+K Palette, Alt+1..5 Modules, Ctrl+B Sidebar, Ctrl+P Quick Open)",
+  },
+  eclipse: {
+    name: "Eclipse",
+    description: "Eclipse defaults (Ctrl+3 Quick Access, Ctrl+Shift+R Open Resource, F3 Definition, Ctrl+H Search)",
+  },
+};
+
 // Real preview swatch colors for each of RiffWave's 4 theme presets (theme tile preview)
 const THEME_TILE_PALETTE: Record<
   ThemePresetId,
   { bg: string; rail: string; panel: string; text: string; muted: string; accent: string; border: string }
 > = {
   obsidian: {
-    bg: "#111317",
-    rail: "#0c0e11",
-    panel: "#171a20",
-    text: "#e6edf3",
-    muted: "#7d8590",
-    accent: "#d97757",
-    border: "#262b34",
+    bg: "#0b0c0e",
+    rail: "#0e0f12",
+    panel: "#17191e",
+    text: "#f1f2f4",
+    muted: "#858b99",
+    accent: "#e56b24",
+    border: "rgba(255,255,255,0.11)",
   },
   paper: {
-    bg: "#f6f2ea",
-    rail: "#ede7dc",
-    panel: "#fbf8f2",
-    text: "#2c2824",
-    muted: "#7c7267",
+    bg: "#f5f4ee",
+    rail: "#ebe8de",
+    panel: "#faf9f5",
+    text: "#1e1d1a",
+    muted: "#76736a",
     accent: "#c85a32",
-    border: "#dfd6c7",
+    border: "rgba(30,29,26,0.13)",
   },
   porcelain: {
-    bg: "#f7f9fc",
-    rail: "#edf1f7",
+    bg: "#ffffff",
+    rail: "#fafafa",
     panel: "#ffffff",
-    text: "#18202c",
-    muted: "#64748b",
-    accent: "#2563eb",
-    border: "#dce3ee",
+    text: "#171717",
+    muted: "#6e6e77",
+    accent: "#171717",
+    border: "rgba(0,0,0,0.12)",
   },
   terminal: {
-    bg: "#0b110f",
-    rail: "#070c0a",
-    panel: "#111a16",
-    text: "#d6f5e3",
-    muted: "#6d9680",
-    accent: "#2dd4a0",
-    border: "#1c2e26",
+    bg: "#09090b",
+    rail: "#0c0c0f",
+    panel: "#16161b",
+    text: "#f4f4f5",
+    muted: "#767684",
+    accent: "#22c55e",
+    border: "#2b2b33",
   },
 };
 
@@ -288,7 +335,13 @@ export function SettingsCenterModal() {
   const handleToggleOpenWith = async (enabled: boolean) => {
     updatePreferences({ shellOpenWithEnabled: enabled });
     if (!isTauri) {
-      notify("info", enabled ? "已开启右键「打开方式」偏好" : "已关闭右键「打开方式」偏好", "将在桌面端生效");
+      notify(
+        "info",
+        enabled
+          ? tr("已开启右键「打开方式」偏好", "Enabled Open With preference")
+          : tr("已关闭右键「打开方式」偏好", "Disabled Open With preference"),
+        tr("将在桌面端生效", "Takes effect in Desktop app")
+      );
       return;
     }
     setOpenWithBusy(true);
@@ -299,13 +352,25 @@ export function SettingsCenterModal() {
       setOpenWithStatus(next);
       notify(
         enabled ? "success" : "info",
-        enabled ? "已注册系统右键「打开方式」" : "已移除系统右键「打开方式」",
         enabled
-          ? `已加入 ${next.extensionCount} 种常见格式候选列表，未修改任何默认文件关联`
-          : "已清理当前用户下的 RiffWave Open With 注册表项"
+          ? tr("已注册系统右键「打开方式」", "Registered OS Open With integration")
+          : tr("已移除系统右键「打开方式」", "Removed OS Open With integration"),
+        enabled
+          ? tr(
+              `已加入 ${next.extensionCount} 种常见格式候选列表，未修改任何默认文件关联`,
+              `Added to Open With for ${next.extensionCount} file types without changing default file associations`
+            )
+          : tr(
+              "已清理当前用户下的 RiffWave Open With 注册表项",
+              "Removed current-user RiffWave Open With registry entries"
+            )
       );
     } catch (err) {
-      notify("error", "更新系统右键集成失败", err instanceof Error ? err.message : String(err));
+      notify(
+        "error",
+        tr("更新系统右键集成失败", "Failed to update OS Open With integration"),
+        err instanceof Error ? err.message : String(err)
+      );
       refreshOpenWithStatus();
     } finally {
       setOpenWithBusy(false);
@@ -318,9 +383,20 @@ export function SettingsCenterModal() {
     try {
       const next = await riffwaveApi.registerShellOpenWith();
       setOpenWithStatus(next);
-      notify("success", "已刷新系统右键「打开方式」", `覆盖 ${next.extensionCount} 种格式 · 指向当前程序路径`);
+      notify(
+        "success",
+        tr("已刷新系统右键「打开方式」", "Refreshed OS Open With registration"),
+        tr(
+          `覆盖 ${next.extensionCount} 种格式 · 指向当前程序路径`,
+          `${next.extensionCount} file types · Pointing to current executable`
+        )
+      );
     } catch (err) {
-      notify("error", "刷新右键集成失败", err instanceof Error ? err.message : String(err));
+      notify(
+        "error",
+        tr("刷新右键集成失败", "Failed to refresh Open With integration"),
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setOpenWithBusy(false);
     }
@@ -349,12 +425,16 @@ export function SettingsCenterModal() {
       setHighlightModulesCard(true);
       clearSettingsFocusSection();
     }, 60);
-    const clearTimer = window.setTimeout(() => setHighlightModulesCard(false), 1500);
     return () => {
       window.clearTimeout(t);
-      window.clearTimeout(clearTimer);
     };
   }, [settingsOpen, settingsFocusSection, activeTab, clearSettingsFocusSection]);
+
+  useEffect(() => {
+    if (!highlightModulesCard) return;
+    const clearTimer = window.setTimeout(() => setHighlightModulesCard(false), 1500);
+    return () => window.clearTimeout(clearTimer);
+  }, [highlightModulesCard]);
 
   // Load real Git repo config when opening Git tab
   const gitRepoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
@@ -410,9 +490,17 @@ export function SettingsCenterModal() {
     try {
       const updated = await riffwaveApi.gitSetRepoConfig(gitRepoPath, key, value);
       setRepoConfig(updated);
-      notify("success", "已更新 Git 仓库配置", `${key} = ${value || "(已清除)"}`);
+      notify(
+        "success",
+        tr("已更新 Git 仓库配置", "Git repository config updated"),
+        `${key} = ${value || tr("(已清除)", "(cleared)")}`
+      );
     } catch (err) {
-      notify("error", "保存 Git 配置失败", err instanceof Error ? err.message : String(err));
+      notify(
+        "error",
+        tr("保存 Git 配置失败", "Failed to save Git config"),
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setSavingGitKey(null);
     }
@@ -446,10 +534,19 @@ export function SettingsCenterModal() {
   const codePresetKnown = CODE_FONT_PRESETS.some((p) => p.id === preferences.codeFont);
 
   const autoSaveHint: Record<AutoSaveMode, string> = {
-    off: "仅在手动按 Ctrl+S / Cmd+S 时写入磁盘",
-    afterDelay: `停止输入 ${preferences.autoSaveDelay} ms 后自动保存当前修改`,
-    onFocusChange: "编辑器失去焦点或切换标签页时自动保存",
-    onWindowChange: "切换应用窗口或窗口失焦时自动保存全部未保存文件",
+    off: tr("仅在手动按 Ctrl+S / Cmd+S 时写入磁盘", "Write to disk only on manual Ctrl+S / Cmd+S"),
+    afterDelay: tr(
+      `停止输入 ${preferences.autoSaveDelay} ms 后自动保存当前修改`,
+      `Save changes automatically ${preferences.autoSaveDelay} ms after typing stops`
+    ),
+    onFocusChange: tr(
+      "编辑器失去焦点或切换标签页时自动保存",
+      "Save automatically when the editor loses focus or switches tabs"
+    ),
+    onWindowChange: tr(
+      "切换应用窗口或窗口失焦时自动保存全部未保存文件",
+      "Save all unsaved files when the window loses focus"
+    ),
   };
 
   const readyProviders = providers.filter(
@@ -525,7 +622,7 @@ export function SettingsCenterModal() {
           <nav className="flex-1 min-h-0 overflow-y-auto rw-scroll px-2 pb-3 space-y-0.5">
             {filteredCategories.length === 0 ? (
               <div className="px-3 py-6 text-center text-footnote text-[var(--text-muted)]">
-                未找到匹配的设置分类
+                {tr("未找到匹配的设置分类", "No matching settings categories")}
               </div>
             ) : (
               filteredCategories.map((cat) => {
@@ -603,8 +700,8 @@ export function SettingsCenterModal() {
               type="button"
               onClick={closeSettings}
               className="rw-btn rw-btn-ghost p-1.5"
-              title="关闭设置 (Esc)"
-              aria-label="关闭设置"
+              title={tr("关闭设置 (Esc)", "Close Settings (Esc)")}
+              aria-label={tr("关闭设置", "Close Settings")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -626,22 +723,30 @@ export function SettingsCenterModal() {
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
                         {tr(
-                          "切换界面与托盘菜单显示语言（默认简体中文，支持中英双语预览）",
-                          "Switch UI and system tray menu language (Chinese default, English preview)"
+                          `切换界面、编辑器与托盘菜单语言（默认跟随系统，当前：${lang === "en" ? "English" : "简体中文"}）`,
+                          `Switch UI, editor, and tray menu language (follows system by default; active: ${lang === "en" ? "English" : "简体中文"})`
                         )}
                       </div>
                     </div>
-                    <SegmentedControl<AppLanguage>
+                    <SegmentedControl<LanguagePreference>
                       ariaLabel={tr("界面语言", "Interface Language")}
                       value={preferences.language}
                       onChange={(nextLang) => {
                         updatePreferences({ language: nextLang });
+                        const resolved = resolveAppLanguage(nextLang);
                         notify(
                           "success",
-                          nextLang === "en" ? "Language switched to English" : "界面语言已切换为简体中文"
+                          nextLang === "system"
+                            ? resolved === "en"
+                              ? "Language set to follow system (English)"
+                              : "界面语言已设为跟随系统（简体中文）"
+                            : nextLang === "en"
+                              ? "Language switched to English"
+                              : "界面语言已切换为简体中文"
                         );
                       }}
                       options={[
+                        { id: "system", label: tr("跟随系统", "System") },
                         { id: "zh-CN", label: "简体中文" },
                         { id: "en", label: "English" },
                       ]}
@@ -1124,7 +1229,8 @@ export function SettingsCenterModal() {
                           const missing = p.probe ? !isFontInstalled(p.probe) : false;
                           return (
                             <option key={p.id} value={p.id}>
-                              {p.label}{missing ? "（未安装）" : ""}
+                              {getFontPresetLabel("ui", p.id, p.label, tr)}
+                              {missing ? tr("（未安装）", " (Not installed)") : ""}
                             </option>
                           );
                         })}
@@ -1135,7 +1241,7 @@ export function SettingsCenterModal() {
                         type="text"
                         value={preferences.uiFont === "custom" ? "" : preferences.uiFont}
                         onChange={(e) => updatePreferences({ uiFont: e.target.value || "theme" })}
-                        placeholder="输入本机已安装字体名，如 Geist, Inter"
+                        placeholder={tr("输入本机已安装字体名，如 Geist, Inter", "Enter an installed font name, e.g. Geist, Inter")}
                         className="rw-input w-full text-footnote"
                       />
                     )}
@@ -1160,7 +1266,8 @@ export function SettingsCenterModal() {
                           const missing = p.probe ? !isFontInstalled(p.probe) : false;
                           return (
                             <option key={p.id} value={p.id}>
-                              {p.label}{missing ? "（未安装）" : ""}
+                              {getFontPresetLabel("cjk", p.id, p.label, tr)}
+                              {missing ? tr("（未安装）", " (Not installed)") : ""}
                             </option>
                           );
                         })}
@@ -1171,7 +1278,7 @@ export function SettingsCenterModal() {
                         type="text"
                         value={preferences.cjkFont === "custom" ? "" : preferences.cjkFont}
                         onChange={(e) => updatePreferences({ cjkFont: e.target.value || "system" })}
-                        placeholder="输入本机中文字体名，如 HarmonyOS Sans SC"
+                        placeholder={tr("输入本机中文字体名，如 HarmonyOS Sans SC", "Enter a CJK font name, e.g. HarmonyOS Sans SC")}
                         className="rw-input w-full text-footnote"
                       />
                     )}
@@ -1196,7 +1303,8 @@ export function SettingsCenterModal() {
                           const missing = p.probe ? !isFontInstalled(p.probe) : false;
                           return (
                             <option key={p.id} value={p.id}>
-                              {p.label}{missing ? "（未安装）" : ""}
+                              {getFontPresetLabel("code", p.id, p.label, tr)}
+                              {missing ? tr("（未安装）", " (Not installed)") : ""}
                             </option>
                           );
                         })}
@@ -1207,7 +1315,7 @@ export function SettingsCenterModal() {
                         type="text"
                         value={preferences.codeFont === "custom" ? "" : preferences.codeFont}
                         onChange={(e) => updatePreferences({ codeFont: e.target.value || "theme" })}
-                        placeholder="输入等宽字体名，如 Maple Mono NF"
+                        placeholder={tr("输入等宽字体名，如 Maple Mono NF", "Enter a monospace font name, e.g. Maple Mono NF")}
                         className="rw-input w-full font-mono-code text-footnote"
                       />
                     )}
@@ -1307,9 +1415,9 @@ export function SettingsCenterModal() {
                         }}
                       >
 {`const isReady = (n: number): boolean => n !== 0 && n === 42;
-// 字体连字测试：=>  !==  ===  >=  <=  ->  |>
+// ${tr("字体连字测试", "Ligature test")}: =>  !==  ===  >=  <=  ->  |>
 export function greet(name: string) {
-  return \`你好，\${name}！\`;
+  return \`${tr("你好", "Hello")}, \${name}!\`;
 }`}
                       </pre>
                     </div>
@@ -1380,7 +1488,7 @@ export function greet(name: string) {
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-body-sm font-medium text-[var(--text-primary)]">
-                            系统右键「打开方式」支持
+                            {tr("系统右键「打开方式」支持", "OS Context Menu \"Open With\"")}
                           </span>
                           {openWithStatus && openWithStatus.supported ? (
                             <span
@@ -1394,10 +1502,10 @@ export function greet(name: string) {
                               }
                             >
                               {openWithStatus.registered && openWithStatus.matchesCurrentExe
-                                ? `已注册 · 覆盖 ${openWithStatus.extensionCount} 种格式`
+                                ? tr(`已注册 · 覆盖 ${openWithStatus.extensionCount} 种格式`, `Registered · ${openWithStatus.extensionCount} file types`)
                                 : openWithStatus.registered
-                                  ? "路径已变更 · 需刷新"
-                                  : "未注册"}
+                                  ? tr("路径已变更 · 需刷新", "Path changed · Refresh needed")
+                                  : tr("未注册", "Not registered")}
                             </span>
                           ) : (
                             <span
@@ -1405,22 +1513,26 @@ export function greet(name: string) {
                               style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
                             >
                               {openWithStatus?.platform === "macos"
-                                ? "macOS 打包时自动写入"
+                                ? tr("macOS 打包时自动写入", "Configured via macOS bundle")
                                 : openWithStatus?.platform === "web"
-                                  ? "仅桌面端生效"
-                                  : "Windows 免安装支持"}
+                                  ? tr("仅桌面端生效", "Desktop only")
+                                  : tr("Windows 免安装支持", "Windows portable support")}
                             </span>
                           )}
                         </div>
                         <div className="text-caption text-[var(--text-muted)] leading-relaxed">
-                          仅将 RiffWave 注册到系统右键「打开方式」候选列表，绝不修改或抢占您的默认文件关联；无需安装器，原生支持代码、百兆大日志、PDF、Office、图片与压缩包。
+                          {tr(
+                            "仅将 RiffWave 注册到系统右键「打开方式」候选列表，绝不修改或抢占您的默认文件关联；无需安装器，原生支持代码、百兆大日志、PDF、Office、图片与压缩包。",
+                            "Adds RiffWave to the OS \"Open With\" menu without changing your default file associations. Supports code, huge logs, PDFs, Office docs, images, and archives."
+                          )}
                         </div>
                         {openWithStatus?.supported && openWithStatus.registeredExePath && (
                           <div
                             className="text-caption font-mono-code text-[var(--text-muted)] truncate selectable"
                             title={openWithStatus.registeredExePath}
                           >
-                            已绑定：{openWithStatus.registeredExePath}
+                            {tr("已绑定：", "Registered path: ")}
+                            {openWithStatus.registeredExePath}
                           </div>
                         )}
                       </div>
@@ -1431,14 +1543,14 @@ export function greet(name: string) {
                             disabled={openWithBusy}
                             onClick={() => void handleRefreshOpenWith()}
                             className="rw-btn py-1 px-2 text-caption"
-                            title="按当前程序路径重新刷新 HKCU 注册表"
+                            title={tr("按当前程序路径重新刷新 HKCU 注册表", "Refresh HKCU registration to current executable path")}
                           >
                             <RefreshCw className={`w-3 h-3 ${openWithBusy ? "animate-spin" : ""}`} />
-                            <span>刷新注册</span>
+                            <span>{tr("刷新注册", "Refresh")}</span>
                           </button>
                         )}
                         <Switch
-                          ariaLabel="启用系统右键打开方式支持"
+                          ariaLabel={tr("启用系统右键打开方式支持", "Enable OS Open With integration")}
                           checked={preferences.shellOpenWithEnabled}
                           disabled={openWithBusy}
                           onChange={(checked) => void handleToggleOpenWith(checked)}
@@ -1460,7 +1572,7 @@ export function greet(name: string) {
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                          自动保存 (Auto Save)
+                          {tr("自动保存 (Auto Save)", "Auto Save")}
                         </div>
                         <div className="text-caption text-[var(--text-muted)] mt-0.5">
                           {autoSaveHint[preferences.autoSave]}
@@ -1472,12 +1584,12 @@ export function greet(name: string) {
                           updatePreferences({ autoSave: e.target.value as AutoSaveMode })
                         }
                         className="rw-input py-1 px-2 text-footnote w-[180px]"
-                        aria-label="自动保存模式"
+                        aria-label={tr("自动保存模式", "Auto Save Mode")}
                       >
-                        <option value="off">关闭</option>
-                        <option value="afterDelay">延迟后自动保存</option>
-                        <option value="onFocusChange">失去焦点时保存</option>
-                        <option value="onWindowChange">切换窗口时保存</option>
+                        <option value="off">{tr("关闭", "Off")}</option>
+                        <option value="afterDelay">{tr("延迟后自动保存", "After Delay")}</option>
+                        <option value="onFocusChange">{tr("失去焦点时保存", "On Focus Change")}</option>
+                        <option value="onWindowChange">{tr("切换窗口时保存", "On Window Change")}</option>
                       </select>
                     </div>
                   </div>
@@ -1489,10 +1601,10 @@ export function greet(name: string) {
                     >
                       <div>
                         <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                          自动保存延迟
+                          {tr("自动保存延迟", "Auto Save Delay")}
                         </div>
                         <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                          停止编辑后等待的毫秒数（200 ~ 10000 ms）
+                          {tr("停止编辑后等待的毫秒数（200 ~ 10000 ms）", "Delay in milliseconds after typing stops (200–10000 ms)")}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -1511,7 +1623,7 @@ export function greet(name: string) {
                             }
                           }}
                           className="rw-input w-24 text-right font-mono-code text-footnote tabular-nums py-1"
-                          aria-label="自动保存延迟毫秒"
+                          aria-label={tr("自动保存延迟毫秒", "Auto save delay in milliseconds")}
                         />
                         <span className="text-caption text-[var(--text-muted)] font-mono-code">ms</span>
                       </div>
@@ -1524,14 +1636,14 @@ export function greet(name: string) {
                   >
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        保存时自动格式化
+                        {tr("保存时自动格式化", "Format on Save")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        手动或自动写入磁盘前自动调用文档格式化器
+                        {tr("手动或自动写入磁盘前自动调用文档格式化器", "Automatically run the document formatter before saving to disk")}
                       </div>
                     </div>
                     <Switch
-                      ariaLabel="保存时自动格式化"
+                      ariaLabel={tr("保存时自动格式化", "Format on Save")}
                       checked={preferences.formatOnSave}
                       onChange={(formatOnSave) => updatePreferences({ formatOnSave })}
                     />
@@ -1549,20 +1661,23 @@ export function greet(name: string) {
                   <div className="p-4 flex items-center justify-between gap-4 flex-wrap">
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        格式化策略 (Formatter Mode)
+                        {tr("格式化策略 (Formatter Mode)", "Formatter Mode")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        默认优先调用外部 CLI（如 google-java-format / Prettier / rustfmt），未安装时自动使用内置引擎兜底
+                        {tr(
+                          "默认优先调用外部 CLI（如 google-java-format / Prettier / rustfmt），未安装时自动使用内置引擎兜底",
+                          "Prefers external CLIs (google-java-format, Prettier, rustfmt) and falls back to the built-in formatter"
+                        )}
                       </div>
                     </div>
                     <SegmentedControl<FormatterMode>
-                      ariaLabel="格式化策略"
+                      ariaLabel={tr("格式化策略", "Formatter Mode")}
                       value={preferences.formatterMode}
                       onChange={(formatterMode) => updatePreferences({ formatterMode })}
                       options={[
-                        { id: "auto", label: "自动 + 兜底" },
-                        { id: "builtin", label: "仅内置" },
-                        { id: "external", label: "仅外部 CLI" },
+                        { id: "auto", label: tr("自动 + 兜底", "Auto + Fallback") },
+                        { id: "builtin", label: tr("仅内置", "Built-in Only") },
+                        { id: "external", label: tr("仅外部 CLI", "External CLI") },
                       ]}
                     />
                   </div>
@@ -1572,22 +1687,26 @@ export function greet(name: string) {
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">默认缩进</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("默认缩进", "Indent Size")}
+                      </span>
                       <SegmentedControl<`${2 | 4 | 8}`>
-                        ariaLabel="默认缩进宽度"
+                        ariaLabel={tr("默认缩进宽度", "Default indent size")}
                         value={`${preferences.tabSize}` as `${2 | 4 | 8}`}
                         onChange={(v) => updatePreferences({ tabSize: Number(v) as 2 | 4 | 8 })}
                         options={[
-                          { id: "2", label: "2 空格" },
-                          { id: "4", label: "4 空格" },
-                          { id: "8", label: "8 空格" },
+                          { id: "2", label: tr("2 空格", "2 Spaces") },
+                          { id: "4", label: tr("4 空格", "4 Spaces") },
+                          { id: "8", label: tr("8 空格", "8 Spaces") },
                         ]}
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3">
-                      <span className="text-body-sm font-medium text-[var(--text-primary)]">使用空格代替 Tab</span>
+                      <span className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("使用空格代替 Tab", "Insert Spaces")}
+                      </span>
                       <Switch
-                        ariaLabel="使用空格代替 Tab"
+                        ariaLabel={tr("使用空格代替 Tab", "Insert spaces instead of tabs")}
                         checked={preferences.insertSpaces}
                         onChange={(insertSpaces) => updatePreferences({ insertSpaces })}
                       />
@@ -1598,10 +1717,13 @@ export function greet(name: string) {
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                          本地格式化器检测
+                          {tr("本地格式化器检测", "Local Formatters Detected")}
                         </div>
                         <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                          绿点表示已在 PATH / node_modules / .venv 中检测到；未安装但带「内置」标签的语言仍可直接格式化
+                          {tr(
+                            "绿点表示已在 PATH / node_modules / .venv 中检测到；未安装但带「内置」标签的语言仍可直接格式化",
+                            "Green indicates detected in PATH / node_modules / .venv. Languages marked Built-in work without an external CLI"
+                          )}
                         </div>
                       </div>
                       <button
@@ -1611,7 +1733,7 @@ export function greet(name: string) {
                         className="rw-btn py-1 px-2 text-caption shrink-0"
                       >
                         <RefreshCw className={`w-3 h-3 ${probingFormatters ? "animate-spin" : ""}`} />
-                        <span>刷新检测</span>
+                        <span>{tr("刷新检测", "Rescan")}</span>
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -1621,10 +1743,19 @@ export function greet(name: string) {
                           className="rw-badge text-micro font-mono-code"
                           title={
                             f.installed
-                              ? `已检测：${f.path ?? f.id}\n支持：${f.languages.join(", ")}`
+                              ? tr(
+                                  `已检测：${f.path ?? f.id}\n支持：${f.languages.join(", ")}`,
+                                  `Detected: ${f.path ?? f.id}\nLanguages: ${f.languages.join(", ")}`
+                                )
                               : f.hasBuiltinFallback
-                                ? `未安装外部 ${f.label}，自动使用内置格式化兜底\n支持：${f.languages.join(", ")}`
-                                : `未安装 ${f.label}\n支持：${f.languages.join(", ")}`
+                                ? tr(
+                                    `未安装外部 ${f.label}，自动使用内置格式化兜底\n支持：${f.languages.join(", ")}`,
+                                    `${f.label} not found; using built-in fallback\nLanguages: ${f.languages.join(", ")}`
+                                  )
+                                : tr(
+                                    `未安装 ${f.label}\n支持：${f.languages.join(", ")}`,
+                                    `${f.label} not installed\nLanguages: ${f.languages.join(", ")}`
+                                  )
                           }
                           style={
                             f.installed
@@ -1640,7 +1771,7 @@ export function greet(name: string) {
                           />
                           <span>{f.label}</span>
                           {!f.installed && f.hasBuiltinFallback && (
-                            <span className="opacity-80">·内置</span>
+                            <span className="opacity-80">{tr("·内置", " · Built-in")}</span>
                           )}
                         </span>
                       ))}
@@ -1650,20 +1781,23 @@ export function greet(name: string) {
                   <div className="p-4 space-y-2.5" style={{ borderColor: "var(--border-subtle)" }}>
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        按语言自定义格式化命令（stdin → stdout）
+                        {tr("按语言自定义格式化命令（stdin → stdout）", "Custom Formatter Commands (stdin → stdout)")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        可选配置，支持 <code className="font-mono-code text-[var(--text-secondary)]">{"{file}"}</code> 占位符。留空则走上方自动/内置策略
+                        {tr(
+                          "可选配置，支持 {file} 占位符。留空则走上方自动/内置策略",
+                          "Optional. Supports the {file} placeholder. Leave blank to use the strategy above."
+                        )}
                       </div>
                     </div>
                     <div className="grid grid-cols-1 gap-2">
                       {[
-                        { key: "java", label: "Java", placeholder: "如：google-java-format --aosp -" },
-                        { key: "js_ts", label: "TS / JS / Vue", placeholder: "如：prettier --stdin-filepath {file}" },
-                        { key: "python", label: "Python", placeholder: "如：ruff format --stdin-filename {file} -" },
-                        { key: "c_cpp", label: "C / C++ / C#", placeholder: "如：clang-format --assume-filename={file}" },
-                        { key: "rust", label: "Rust", placeholder: "如：rustfmt --edition 2021" },
-                        { key: "go", label: "Go", placeholder: "如：gofmt" },
+                        { key: "java", label: "Java", placeholder: "google-java-format --aosp -" },
+                        { key: "js_ts", label: "TS / JS / Vue", placeholder: "prettier --stdin-filepath {file}" },
+                        { key: "python", label: "Python", placeholder: "ruff format --stdin-filename {file} -" },
+                        { key: "c_cpp", label: "C / C++ / C#", placeholder: "clang-format --assume-filename={file}" },
+                        { key: "rust", label: "Rust", placeholder: "rustfmt --edition 2021" },
+                        { key: "go", label: "Go", placeholder: "gofmt" },
                       ].map((row) => {
                         const val = preferences.customFormatters[row.key] ?? "";
                         return (
@@ -1682,7 +1816,7 @@ export function greet(name: string) {
                                   },
                                 })
                               }
-                              placeholder={row.placeholder}
+                              placeholder={tr(`如：${row.placeholder}`, `e.g. ${row.placeholder}`)}
                               className="rw-input flex-1 py-1 px-2 text-caption font-mono-code"
                             />
                             {val && (
@@ -1694,7 +1828,7 @@ export function greet(name: string) {
                                   updatePreferences({ customFormatters: next });
                                 }}
                                 className="rw-btn rw-btn-ghost p-1 shrink-0"
-                                title="清除自定义命令"
+                                title={tr("清除自定义命令", "Clear custom command")}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -1716,10 +1850,10 @@ export function greet(name: string) {
                   <div className="p-4 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        代码与 Diff 字号
+                        {tr("代码与 Diff 字号", "Editor & Diff Font Size")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        调整代码编辑器与差异对比视图的等宽字体大小（10px ~ 24px）
+                        {tr("调整代码编辑器与差异对比视图的等宽字体大小（10px ~ 24px）", "Monospace font size for editor and diff views (10px–24px)")}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1731,7 +1865,7 @@ export function greet(name: string) {
                           })
                         }
                         className="rw-btn p-1"
-                        aria-label="减小字号"
+                        aria-label={tr("减小字号", "Decrease font size")}
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
@@ -1746,7 +1880,7 @@ export function greet(name: string) {
                           })
                         }
                         className="rw-btn p-1"
-                        aria-label="增大字号"
+                        aria-label={tr("增大字号", "Increase font size")}
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>
@@ -1785,10 +1919,10 @@ export function greet(name: string) {
                   >
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        Diff 默认上下文范围
+                        {tr("Diff 默认上下文范围", "Default Diff Context")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        推荐「折叠未改动」，可第一时间聚焦实际改动位置
+                        {tr("推荐「折叠未改动」，可第一时间聚焦实际改动位置", "Fold unchanged is recommended to focus on actual changes immediately")}
                       </div>
                     </div>
                     <select
@@ -1798,9 +1932,9 @@ export function greet(name: string) {
                       }
                       className="rw-input py-1 px-2 text-footnote"
                     >
-                      <option value={3}>折叠未改动 (3行)</option>
-                      <option value={10}>10 行上下文</option>
-                      <option value={5000}>全文件对比</option>
+                      <option value={3}>{tr("折叠未改动 (3行)", "Fold Unchanged (3 lines)")}</option>
+                      <option value={10}>{tr("10 行上下文", "10 Context Lines")}</option>
+                      <option value={5000}>{tr("全文件对比", "Full File")}</option>
                     </select>
                   </div>
 
@@ -1810,14 +1944,14 @@ export function greet(name: string) {
                   >
                     <div>
                       <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                        Diff 默认自动换行
+                        {tr("Diff 默认自动换行", "Wrap Long Lines in Diff")}
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                        开启后左右分栏里的长代码行会自动折行显示，避免横向遮挡
+                        {tr("开启后左右分栏里的长代码行会自动折行显示，避免横向遮挡", "Wrap long lines in split diff view to avoid horizontal scrolling")}
                       </div>
                     </div>
                     <Switch
-                      ariaLabel="Diff 默认自动换行"
+                      ariaLabel={tr("Diff 默认自动换行", "Wrap long lines in diff")}
                       checked={preferences.defaultDiffWrap}
                       onChange={(defaultDiffWrap) => updatePreferences({ defaultDiffWrap })}
                     />
@@ -1832,7 +1966,7 @@ export function greet(name: string) {
                       className="rw-btn text-footnote"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>恢复编辑器默认设置</span>
+                      <span>{tr("恢复编辑器默认设置", "Reset Editor Defaults")}</span>
                     </button>
                   </div>
                 )}
@@ -1844,7 +1978,7 @@ export function greet(name: string) {
               <div className="space-y-4">
                 <div className="space-y-2">
                   <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                    快捷切换键位方案
+                    {tr("快捷切换键位方案", "Keymap Preset")}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {KEYMAP_PRESETS.map((preset) => {
@@ -1862,12 +1996,12 @@ export function greet(name: string) {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                              {preset.name}
+                              {tr(preset.name, KEYMAP_PRESET_EN[preset.id].name)}
                             </span>
                             {active && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)]" />}
                           </div>
                           <div className="text-caption text-[var(--text-muted)] leading-snug">
-                            {preset.description}
+                            {tr(preset.description, KEYMAP_PRESET_EN[preset.id].description)}
                           </div>
                         </button>
                       );
@@ -1881,10 +2015,13 @@ export function greet(name: string) {
                 >
                   <div>
                     <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                      自定义按键绑定与导入导出
+                      {tr("自定义按键绑定与导入导出", "Custom Bindings & Import/Export")}
                     </div>
                     <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                      当前自定义 {overrideCount} 项 · 冲突 {conflicts.length} 处 · 支持导入 IDEA XML / VS Code keybindings.json
+                      {tr(
+                        `当前自定义 ${overrideCount} 项 · 冲突 ${conflicts.length} 处 · 支持导入 IDEA XML / VS Code keybindings.json`,
+                        `${overrideCount} customized · ${conflicts.length} conflict(s) · Supports IDEA XML & VS Code keybindings.json`
+                      )}
                     </div>
                   </div>
                   <button
@@ -1896,7 +2033,7 @@ export function greet(name: string) {
                     className="rw-btn rw-btn-primary text-footnote shrink-0"
                   >
                     <Keyboard className="w-3.5 h-3.5" />
-                    <span>打开完整快捷键表</span>
+                    <span>{tr("打开完整快捷键表", "Open Keymap Editor")}</span>
                   </button>
                 </div>
               </div>
@@ -1910,33 +2047,35 @@ export function greet(name: string) {
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">本地模型网关</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("本地模型网关", "Local Gateway")}</div>
                     <div className="text-title font-mono-code font-semibold text-[var(--text-primary)]">
-                      {gatewayStatus?.running ? `:${gatewayStatus.port}` : "未启动"}
+                      {gatewayStatus?.running ? `:${gatewayStatus.port}` : tr("未启动", "Stopped")}
                     </div>
                     <div className="text-caption text-[var(--status-ok)]">
-                      {gatewayStatus?.running ? "运行中 · OpenAI 兼容" : "点击下方配置启动"}
+                      {gatewayStatus?.running
+                        ? tr("运行中 · OpenAI 兼容", "Running · OpenAI-compatible")
+                        : tr("点击下方配置启动", "Configure below to start")}
                     </div>
                   </div>
                   <div
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">就绪模型供应商</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("就绪模型供应商", "Ready Providers")}</div>
                     <div className="text-title font-mono-code font-semibold text-[var(--text-primary)]">
                       {readyProviders} / {providers.length}
                     </div>
-                    <div className="text-caption text-[var(--text-muted)]">DeepSeek / OpenAI / Claude 等</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("DeepSeek / OpenAI / Claude 等", "DeepSeek / OpenAI / Claude, etc.")}</div>
                   </div>
                   <div
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">本地编码 Agent CLI</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("本地编码 Agent CLI", "Local Coding CLIs")}</div>
                     <div className="text-title font-mono-code font-semibold text-[var(--text-primary)]">
-                      {installedClis} 个已就绪
+                      {tr(`${installedClis} 个已就绪`, `${installedClis} Ready`)}
                     </div>
-                    <div className="text-caption text-[var(--text-muted)]">Claude Code / Codex / Gemini 等</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("Claude Code / Codex / Gemini 等", "Claude Code / Codex / Gemini, etc.")}</div>
                   </div>
                 </div>
 
@@ -1945,15 +2084,15 @@ export function greet(name: string) {
                   style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                 >
                   <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                    进入完整模型与路由中心
+                    {tr("进入完整模型与路由中心", "Open Model & Routing Hub")}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {(
                       [
-                        { tab: "providers", label: "配置模型 API Key" },
-                        { tab: "gateway", label: "本地网关设置" },
-                        { tab: "routing", label: "模型别名与故障转移" },
-                        { tab: "clis", label: "外部 Agent CLI 管理" },
+                        { tab: "providers", label: tr("配置模型 API Key", "Provider API Keys") },
+                        { tab: "gateway", label: tr("本地网关设置", "Local Gateway") },
+                        { tab: "routing", label: tr("模型别名与故障转移", "Aliases & Failover") },
+                        { tab: "clis", label: tr("外部 Agent CLI 管理", "External Agent CLIs") },
                       ] as const
                     ).map((btn) => (
                       <button
@@ -1982,21 +2121,21 @@ export function greet(name: string) {
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">MCP 服务器</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("MCP 服务器", "MCP Servers")}</div>
                     <div className="text-title font-mono-code font-semibold">{mcpServers.length}</div>
                   </div>
                   <div
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">已加载 Skills</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("已加载 Skills", "Loaded Skills")}</div>
                     <div className="text-title font-mono-code font-semibold">{skills.length}</div>
                   </div>
                   <div
                     className="rounded-[var(--radius-md)] border p-3.5 space-y-1"
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-caption text-[var(--text-muted)]">自定义工具插件</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("自定义工具插件", "Custom Plugins")}</div>
                     <div className="text-title font-mono-code font-semibold">{plugins.length}</div>
                   </div>
                 </div>
@@ -2007,10 +2146,13 @@ export function greet(name: string) {
                 >
                   <div>
                     <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                      插件、MCP 连接器与 Skills 管理
+                      {tr("插件、MCP 连接器与 Skills 管理", "Plugins, MCP Connectors & Skills")}
                     </div>
                     <div className="text-caption text-[var(--text-muted)] mt-0.5">
-                      添加外部 MCP 工具、编写项目技能提示词或配置自定义执行插件
+                      {tr(
+                        "添加外部 MCP 工具、编写项目技能提示词或配置自定义执行插件",
+                        "Add external MCP tools, author project skills, or configure custom execution plugins"
+                      )}
                     </div>
                   </div>
                   <button
@@ -2022,7 +2164,7 @@ export function greet(name: string) {
                     className="rw-btn rw-btn-primary text-footnote shrink-0"
                   >
                     <Blocks className="w-3.5 h-3.5" />
-                    <span>打开扩展中心</span>
+                    <span>{tr("打开扩展中心", "Open Extensions")}</span>
                   </button>
                 </div>
               </div>
@@ -2037,15 +2179,18 @@ export function greet(name: string) {
                 >
                   <GitBranch className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
                   <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                    当前未打开本地 Git 仓库
+                    {tr("当前未打开本地 Git 仓库", "No local Git repository open")}
                   </div>
                   <div className="text-caption text-[var(--text-muted)]">
-                    打开一个 Git 项目后，可在此直接配置提交作者、Pull 策略、换行符和远端仓库。
+                    {tr(
+                      "打开一个 Git 项目后，可在此直接配置提交作者、Pull 策略、换行符和远端仓库。",
+                      "Open a Git project to configure commit author, pull strategy, line endings, and remotes here."
+                    )}
                   </div>
                 </div>
               ) : loadingGitCfg ? (
                 <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-                  正在读取当前仓库 Git 配置...
+                  {tr("正在读取当前仓库 Git 配置...", "Loading repository Git config...")}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -2054,13 +2199,16 @@ export function greet(name: string) {
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                   >
                     <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                      当前仓库配置（{gitStatus.branch}）
+                      {tr(`当前仓库配置（${gitStatus.branch}）`, `Repository Config (${gitStatus.branch})`)}
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <label className="space-y-1">
-                        <span className="text-caption text-[var(--text-muted)]">提交用户名 (user.name)</span>
+                        <span className="text-caption text-[var(--text-muted)]">
+                          {tr("提交用户名 (user.name)", "Author Name (user.name)")}
+                        </span>
                         <input
+                          key={`git-name-${gitRepoPath}-${repoConfig?.userName ?? ""}`}
                           type="text"
                           defaultValue={repoConfig?.userName ?? ""}
                           onBlur={(e) => {
@@ -2070,14 +2218,17 @@ export function greet(name: string) {
                             }
                           }}
                           disabled={savingGitKey === "user.name"}
-                          placeholder="输入 Git 用户名..."
+                          placeholder={tr("输入 Git 用户名...", "Enter Git author name...")}
                           className="rw-input w-full py-1.5 px-2.5 text-footnote"
                         />
                       </label>
 
                       <label className="space-y-1">
-                        <span className="text-caption text-[var(--text-muted)]">提交邮箱 (user.email)</span>
+                        <span className="text-caption text-[var(--text-muted)]">
+                          {tr("提交邮箱 (user.email)", "Author Email (user.email)")}
+                        </span>
                         <input
+                          key={`git-email-${gitRepoPath}-${repoConfig?.userEmail ?? ""}`}
                           type="text"
                           defaultValue={repoConfig?.userEmail ?? ""}
                           onBlur={(e) => {
@@ -2093,31 +2244,35 @@ export function greet(name: string) {
                       </label>
 
                       <label className="space-y-1">
-                        <span className="text-caption text-[var(--text-muted)]">拉取策略 (pull.rebase)</span>
+                        <span className="text-caption text-[var(--text-muted)]">
+                          {tr("拉取策略 (pull.rebase)", "Pull Strategy (pull.rebase)")}
+                        </span>
                         <select
                           value={repoConfig?.pullRebase ?? ""}
                           onChange={(e) => void handleSaveGitConfig("pull.rebase", e.target.value)}
                           disabled={savingGitKey === "pull.rebase"}
                           className="rw-input w-full py-1.5 px-2.5 text-footnote"
                         >
-                          <option value="">跟随全局默认</option>
-                          <option value="false">Merge 合并 (false)</option>
-                          <option value="true">Rebase 变基 (true)</option>
+                          <option value="">{tr("跟随全局默认", "Use Global Default")}</option>
+                          <option value="false">{tr("Merge 合并 (false)", "Merge (false)")}</option>
+                          <option value="true">{tr("Rebase 变基 (true)", "Rebase (true)")}</option>
                         </select>
                       </label>
 
                       <label className="space-y-1">
-                        <span className="text-caption text-[var(--text-muted)]">换行符处理 (core.autocrlf)</span>
+                        <span className="text-caption text-[var(--text-muted)]">
+                          {tr("换行符处理 (core.autocrlf)", "Line Endings (core.autocrlf)")}
+                        </span>
                         <select
                           value={repoConfig?.coreAutocrlf ?? ""}
                           onChange={(e) => void handleSaveGitConfig("core.autocrlf", e.target.value)}
                           disabled={savingGitKey === "core.autocrlf"}
                           className="rw-input w-full py-1.5 px-2.5 text-footnote"
                         >
-                          <option value="">跟随全局默认</option>
-                          <option value="true">Windows 自动转换 (true)</option>
-                          <option value="input">提交时转 LF (input)</option>
-                          <option value="false">保持原样 (false)</option>
+                          <option value="">{tr("跟随全局默认", "Use Global Default")}</option>
+                          <option value="true">{tr("Windows 自动转换 (true)", "Auto-convert on Windows (true)")}</option>
+                          <option value="input">{tr("提交时转 LF (input)", "Convert to LF on commit (input)")}</option>
+                          <option value="false">{tr("保持原样 (false)", "Keep as-is (false)")}</option>
                         </select>
                       </label>
                     </div>
@@ -2131,10 +2286,13 @@ export function greet(name: string) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-body-sm font-semibold text-[var(--text-primary)]">
                         <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
-                        <span>后台安全快照 ({checkpoints.length})</span>
+                        <span>{tr(`后台安全快照 (${checkpoints.length})`, `Background Checkpoints (${checkpoints.length})`)}</span>
                       </div>
                       <div className="text-caption text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                        AI 批量改代码或 Rebase 前静默留存的防翻车快照（复用 Git 对象去重）。可随时查看、单条删除或一键清空。
+                        {tr(
+                          "AI 批量改代码或 Rebase 前静默留存的防翻车快照（复用 Git 对象去重）。可随时查看、单条删除或一键清空。",
+                          "Safety snapshots captured before AI edits or rebases (deduplicated in Git objects). Inspect, delete individually, or clear all."
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -2146,7 +2304,7 @@ export function greet(name: string) {
                         }}
                         className="rw-btn text-footnote"
                       >
-                        管理快照
+                        {tr("管理快照", "Manage")}
                       </button>
                       {checkpoints.length > 0 && (
                         confirmClearSnaps ? (
@@ -2158,13 +2316,13 @@ export function greet(name: string) {
                                 setClearingSnaps(true);
                                 setConfirmClearSnaps(false);
                                 try {
-                                  const n = await riffwaveApi.gitClearCheckpoints(workspacePath);
+                                  const n = await riffwaveApi.gitClearCheckpoints(gitRepoPath);
                                   await refreshCheckpoints();
-                                  notify("warn", `已清空全部 ${n} 个后台安全快照`);
+                                  notify("warn", tr(`已清空全部 ${n} 个后台安全快照`, `Cleared all ${n} checkpoints`));
                                 } catch (err) {
                                   notify(
                                     "error",
-                                    "清空安全快照失败",
+                                    tr("清空安全快照失败", "Failed to clear checkpoints"),
                                     err instanceof Error ? err.message : String(err)
                                   );
                                 } finally {
@@ -2173,14 +2331,14 @@ export function greet(name: string) {
                               }}
                               className="rw-btn rw-btn-danger text-footnote"
                             >
-                              {clearingSnaps ? "清空中..." : "确认清空"}
+                              {clearingSnaps ? tr("清空中...", "Clearing...") : tr("确认清空", "Confirm Clear")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmClearSnaps(false)}
                               className="rw-btn rw-btn-ghost text-footnote"
                             >
-                              取消
+                              {tr("取消", "Cancel")}
                             </button>
                           </>
                         ) : (
@@ -2190,7 +2348,7 @@ export function greet(name: string) {
                             className="rw-btn text-footnote hover:text-[var(--status-err)]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>清空全部</span>
+                            <span>{tr("清空全部", "Clear All")}</span>
                           </button>
                         )
                       )}
@@ -2203,7 +2361,7 @@ export function greet(name: string) {
                       style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                     >
                       <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                        已关联远程仓库 ({gitStatus.remotes?.length ?? 0})
+                        {tr(`已关联远程仓库 (${gitStatus.remotes?.length ?? 0})`, `Configured Remotes (${gitStatus.remotes?.length ?? 0})`)}
                       </div>
                       <div className="space-y-1.5">
                         {(gitStatus.remotes ?? []).map((r) => (
@@ -2505,9 +2663,9 @@ export function greet(name: string) {
                             style={{ backgroundColor: "var(--bg-inset)" }}
                           >
                             <div
-                              className="h-full rounded-full transition-all duration-150"
+                              className="h-full w-full rounded-full origin-left transition-transform duration-150"
                               style={{
-                                width: `${Math.min(100, Math.max(0, prog.percent))}%`,
+                                transform: `scaleX(${Math.min(1, Math.max(0, prog.percent / 100))})`,
                                 backgroundColor: "var(--accent-primary)",
                               }}
                             />

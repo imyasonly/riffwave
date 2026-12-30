@@ -21,6 +21,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { formatBytes, tokenizeDocument } from "@/lib/syntax";
 import type {
@@ -60,6 +61,7 @@ export function SqlSchemaPreview({
   diagnostics,
   onJumpToLine,
 }: SqlSchemaPreviewProps) {
+  const { tr } = useI18n();
   const [filter, setFilter] = useState("");
   const q = filter.trim().toLowerCase();
 
@@ -90,13 +92,13 @@ export function SqlSchemaPreview({
   }, [tables]);
 
   const statPills = [
-    { label: "语句总数", value: statements.total, color: "var(--text-primary)" },
-    { label: "DDL", value: statements.ddl, color: "var(--accent-primary)" },
-    { label: "SELECT", value: statements.select, color: "var(--accent-cyan)" },
-    { label: "INSERT", value: statements.insert, color: "var(--status-ok)" },
-    { label: "UPDATE", value: statements.update, color: "var(--status-warn)" },
-    { label: "DELETE", value: statements.delete, color: "var(--status-err)" },
-  ].filter((p) => p.label === "语句总数" || p.value > 0);
+    { key: "total", label: tr("语句总数", "Statements"), value: statements.total, color: "var(--text-primary)" },
+    { key: "ddl", label: "DDL", value: statements.ddl, color: "var(--accent-primary)" },
+    { key: "select", label: "SELECT", value: statements.select, color: "var(--accent-cyan)" },
+    { key: "insert", label: "INSERT", value: statements.insert, color: "var(--status-ok)" },
+    { key: "update", label: "UPDATE", value: statements.update, color: "var(--status-warn)" },
+    { key: "delete", label: "DELETE", value: statements.delete, color: "var(--status-err)" },
+  ].filter((p) => p.key === "total" || p.value > 0);
 
   return (
     <div
@@ -108,7 +110,7 @@ export function SqlSchemaPreview({
         <div className="flex flex-wrap items-center gap-1.5">
           {statPills.map((p) => (
             <span
-              key={p.label}
+              key={p.key}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] border text-footnote font-mono-code tabular-nums"
               style={{
                 backgroundColor: "var(--bg-elevated)",
@@ -128,7 +130,7 @@ export function SqlSchemaPreview({
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤表名或字段..."
+            placeholder={tr("过滤表名或字段...", "Filter tables or columns...")}
             className="rw-input w-full pl-7 pr-6 py-1 text-footnote"
           />
           {filter && (
@@ -154,7 +156,10 @@ export function SqlSchemaPreview({
         >
           <div className="flex items-center gap-1.5 text-footnote font-semibold" style={{ color: "var(--status-err)" }}>
             <AlertTriangle className="w-3.5 h-3.5" />
-            检测到 {diagnostics.length} 处 SQL 语法问题
+            {tr(
+              `检测到 ${diagnostics.length} 处 SQL 语法问题`,
+              `Detected ${diagnostics.length} SQL syntax ${diagnostics.length === 1 ? "issue" : "issues"}`
+            )}
           </div>
           {diagnostics.map((d, idx) => (
             <button
@@ -193,7 +198,7 @@ export function SqlSchemaPreview({
                   backgroundColor: "var(--bg-panel)",
                   borderColor: "var(--border-subtle)",
                 }}
-                title={`点击跳转到第 ${tbl.line} 行`}
+                title={tr(`点击跳转到第 ${tbl.line} 行`, `Jump to line ${tbl.line}`)}
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <Database className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
@@ -202,7 +207,7 @@ export function SqlSchemaPreview({
                   </span>
                 </span>
                 <span className="text-caption font-mono-code text-[var(--text-muted)] shrink-0 tabular-nums">
-                  {tbl.columns.length} 列 · L{tbl.line}
+                  {tr(`${tbl.columns.length} 列`, `${tbl.columns.length} cols`)} · L{tbl.line}
                 </span>
               </button>
 
@@ -230,7 +235,7 @@ export function SqlSchemaPreview({
                         <span
                           className="inline-flex items-center gap-0.5 px-1 py-0 rounded text-micro font-semibold shrink-0"
                           style={{ backgroundColor: "var(--accent-cyan-soft)", color: "var(--accent-cyan)" }}
-                          title={`外键 → ${col.references.table}.${col.references.column}`}
+                          title={tr(`外键 → ${col.references.table}.${col.references.column}`, `FK → ${col.references.table}.${col.references.column}`)}
                         >
                           <Link2 className="w-2.5 h-2.5" />
                           FK
@@ -251,7 +256,7 @@ export function SqlSchemaPreview({
                     <div className="flex items-center gap-2 shrink-0 text-caption">
                       <span style={{ color: "var(--syn-type)" }}>{col.dataType}</span>
                       {col.defaultValue && (
-                        <span className="text-[var(--text-muted)] max-w-[110px] truncate" title={`默认值: ${col.defaultValue}`}>
+                        <span className="text-[var(--text-muted)] max-w-[110px] truncate" title={tr(`默认值: ${col.defaultValue}`, `Default: ${col.defaultValue}`)}>
                           = {col.defaultValue}
                         </span>
                       )}
@@ -267,7 +272,9 @@ export function SqlSchemaPreview({
           className="rounded-[var(--radius-md)] border border-dashed p-6 text-center text-footnote text-[var(--text-muted)]"
           style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-inset)" }}
         >
-          {q ? `未找到匹配「${filter}」的数据表或字段` : "当前 SQL 未包含 CREATE TABLE 建表语句，可查看下方对象或切换到源码视图。"}
+          {q
+            ? tr(`未找到匹配「${filter}」的数据表或字段`, `No tables or columns matching "${filter}"`)
+            : tr("当前 SQL 未包含 CREATE TABLE 建表语句，可查看下方对象或切换到源码视图。", "No CREATE TABLE statements found in this SQL file. View objects below or switch to source view.")}
         </div>
       )}
 
@@ -279,7 +286,7 @@ export function SqlSchemaPreview({
         >
           <div className="text-footnote font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
             <Link2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-            外键关系（{fkEdges.length}）
+            {tr(`外键关系（${fkEdges.length}）`, `Foreign Keys (${fkEdges.length})`)}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {fkEdges.map((edge, idx) => (
@@ -303,11 +310,11 @@ export function SqlSchemaPreview({
       {(views.length > 0 || indexes.length > 0 || routines.length > 0 || triggers.length > 0 || ctes.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
           {[
-            { title: "视图 Views", items: views, color: "var(--accent-cyan)" },
-            { title: "索引 Indexes", items: indexes, color: "var(--accent-orange)" },
-            { title: "函数 / 存储过程", items: routines, color: "var(--syn-fn)" },
-            { title: "触发器 Triggers", items: triggers, color: "var(--accent-violet)" },
-            { title: "公共表表达式 CTE", items: ctes, color: "var(--accent-teal)" },
+            { title: tr("视图 Views", "Views"), items: views, color: "var(--accent-cyan)" },
+            { title: tr("索引 Indexes", "Indexes"), items: indexes, color: "var(--accent-orange)" },
+            { title: tr("函数 / 存储过程", "Functions / Procedures"), items: routines, color: "var(--syn-fn)" },
+            { title: tr("触发器 Triggers", "Triggers"), items: triggers, color: "var(--accent-violet)" },
+            { title: tr("公共表表达式 CTE", "CTEs"), items: ctes, color: "var(--accent-teal)" },
           ]
             .filter((g) => g.items.length > 0)
             .map((group) => (
@@ -320,7 +327,7 @@ export function SqlSchemaPreview({
                   className="px-3 py-1.5 border-b text-caption font-semibold text-[var(--text-secondary)]"
                   style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                 >
-                  {group.title}（{group.items.length}）
+                  {group.title}{tr(`（${group.items.length}）`, ` (${group.items.length})`)}
                 </div>
                 <div className="p-1.5 space-y-0.5">
                   {group.items.map((item, idx) => (
@@ -372,6 +379,7 @@ export function DataTablePreview({
   sheets,
   onCopyCell,
 }: DataTablePreviewProps) {
+  const { tr } = useI18n();
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [filter, setFilter] = useState("");
   const [sortCol, setSortCol] = useState<number | null>(null);
@@ -449,10 +457,12 @@ export function DataTablePreview({
             </div>
           )}
           <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
-            {headers.length} 列 · {filteredRows.length.toLocaleString()}
-            {filter ? ` / ${totalRows.toLocaleString()}` : ""} 行
-            {truncated ? "（仅预览前 2,000 行）" : ""}
-            {delimiterLabel ? ` · 分隔符: ${delimiterLabel}` : ""}
+            {tr(
+              `${headers.length} 列 · ${filteredRows.length.toLocaleString()}${filter ? ` / ${totalRows.toLocaleString()}` : ""} 行`,
+              `${headers.length} cols · ${filteredRows.length.toLocaleString()}${filter ? ` / ${totalRows.toLocaleString()}` : ""} rows`
+            )}
+            {truncated ? tr("（仅预览前 2,000 行）", " (first 2,000 rows)") : ""}
+            {delimiterLabel ? tr(` · 分隔符: ${delimiterLabel}`, ` · Delimiter: ${delimiterLabel}`) : ""}
           </span>
         </div>
 
@@ -463,7 +473,7 @@ export function DataTablePreview({
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="筛选表格内容..."
+              placeholder={tr("筛选表格内容...", "Filter table...")}
               className="rw-input w-full pl-6 pr-5 py-0.5 text-caption"
             />
             {filter && (
@@ -532,7 +542,7 @@ export function DataTablePreview({
                       }}
                       className="flex items-center gap-1.5 text-[var(--text-primary)] font-semibold hover:text-[var(--accent-primary)] cursor-pointer"
                     >
-                      <span>{h || `列${ci + 1}`}</span>
+                      <span>{h || tr(`列${ci + 1}`, `Col ${ci + 1}`)}</span>
                       {columnTypes?.[ci] && (
                         <span className="text-micro font-normal px-1 rounded text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-inset)" }}>
                           {columnTypes[ci]}
@@ -569,7 +579,7 @@ export function DataTablePreview({
                           onCopyCell?.(val);
                         }
                       }}
-                      title={val ? `${val}（点击复制）` : undefined}
+                      title={val ? tr(`${val}（点击复制）`, `${val} (click to copy)`) : undefined}
                       className="px-2.5 py-1 border-b border-r whitespace-nowrap max-w-[320px] truncate text-[var(--text-secondary)] cursor-pointer"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
@@ -607,6 +617,7 @@ export function StructuredTreePreview({
   onJumpToLine,
   onCopyPath,
 }: StructuredTreePreviewProps) {
+  const { tr } = useI18n();
   const [filter, setFilter] = useState("");
   const [expandAll, setExpandAll] = useState(true);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
@@ -627,7 +638,7 @@ export function StructuredTreePreview({
         <div className="flex items-center gap-2 text-caption font-mono-code text-[var(--text-muted)]">
           <ListTree className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           <span>
-            {rootType} · {nodeCount} 节点 · 深度 {maxDepth}
+            {tr(`${rootType} · ${nodeCount} 节点 · 深度 ${maxDepth}`, `${rootType} · ${nodeCount} nodes · Depth ${maxDepth}`)}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -635,7 +646,7 @@ export function StructuredTreePreview({
             type="text"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤键名或值..."
+            placeholder={tr("过滤键名或值...", "Filter keys or values...")}
             className="rw-input py-0.5 px-2 text-caption w-[170px]"
           />
           <button
@@ -643,7 +654,7 @@ export function StructuredTreePreview({
             onClick={() => setExpandAll((v) => !v)}
             className="rw-btn text-caption py-0.5 px-2"
           >
-            {expandAll ? "折叠子项" : "展开全部"}
+            {expandAll ? tr("折叠子项", "Collapse All") : tr("展开全部", "Expand All")}
           </button>
         </div>
       </div>
@@ -701,6 +712,7 @@ function TreeNodeRow({
   copiedPath: string | null;
   onCopyPath: (path: string) => void;
 }) {
+  const { tr } = useI18n();
   const [open, setOpen] = useState(defaultOpen);
 
   useEffect(() => {
@@ -739,7 +751,7 @@ function TreeNodeRow({
           type="button"
           onClick={() => onCopyPath(path)}
           className="opacity-0 group-hover:opacity-100 text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 flex items-center gap-0.5"
-          title={`复制路径: ${path}`}
+          title={tr(`复制路径: ${path}`, `Copy path: ${path}`)}
         >
           {copiedPath === path ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
         </button>
@@ -792,6 +804,7 @@ function TreeNodeRow({
 }
 
 function MdCodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { tr } = useI18n();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
   const tokenized = useMemo(() => tokenizeDocument(code, lang), [code, lang]);
@@ -827,7 +840,7 @@ function MdCodeBlock({ lang, code }: { lang: string; code: string }) {
           className="flex items-center gap-1 hover:text-[var(--code-text)] cursor-pointer"
         >
           {copied ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-          <span>{copied ? "已复制" : "复制"}</span>
+          <span>{copied ? tr("已复制", "Copied") : tr("复制", "Copy")}</span>
         </button>
       </div>
       <pre className="p-3 m-0 rw-scroll-x font-mono-code text-footnote leading-[1.6]" style={{ color: "var(--code-text)" }}>
@@ -852,6 +865,7 @@ export function MarkdownRichPreview({
   content: string;
   onJumpToLine?: (line: number) => void;
 }) {
+  const { tr } = useI18n();
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const parsed = useMemo(() => {
@@ -1043,7 +1057,7 @@ export function MarkdownRichPreview({
           className="hidden xl:flex w-[196px] shrink-0 border-l flex-col min-h-0 overflow-y-auto rw-scroll p-3 space-y-1"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="text-caption font-semibold text-[var(--text-muted)] mb-1">文档目录</div>
+          <div className="text-caption font-semibold text-[var(--text-muted)] mb-1">{tr("文档目录", "Table of Contents")}</div>
           {parsed.toc.map((item, idx) => (
             <button
               key={idx}
@@ -1051,7 +1065,7 @@ export function MarkdownRichPreview({
               onClick={() => handleTocClick(item.line)}
               className="text-left text-footnote text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-[var(--radius-xs)] py-0.5 px-1.5 truncate cursor-pointer"
               style={{ paddingLeft: `${(item.level - 1) * 10 + 6}px` }}
-              title={`第 ${item.line} 行`}
+              title={tr(`第 ${item.line} 行`, `Line ${item.line}`)}
             >
               {item.text}
             </button>
@@ -1145,13 +1159,14 @@ function renderInlineMd(text: string): React.ReactNode[] {
 /* ======================== HTML Sandboxed Live Preview ======================== */
 
 export function HtmlLivePreview({ content }: { content: string }) {
+  const { tr } = useI18n();
   return (
     <div className="flex-1 flex flex-col min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
       <div
         className="px-3 py-1.5 border-b flex items-center justify-between text-caption shrink-0"
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
       >
-        <span>HTML 沙盒实时预览（已禁用脚本执行以保障安全）</span>
+        <span>{tr("HTML 沙盒实时预览（已禁用脚本执行以保障安全）", "Sandboxed HTML Live Preview (scripts disabled for security)")}</span>
       </div>
       <iframe
         title="HTML Preview"
@@ -1178,6 +1193,7 @@ export function ImageZoomPreview({
   width?: number | null;
   height?: number | null;
 }) {
+  const { tr } = useI18n();
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
@@ -1196,13 +1212,13 @@ export function ImageZoomPreview({
           {typeof fileSize === "number" && <span>{formatBytes(fileSize)}</span>}
         </div>
         <div className="flex items-center gap-1">
-          <button type="button" onClick={() => setZoom((z) => Math.max(0.2, Number((z - 0.2).toFixed(1))))} className="rw-btn p-1" title="缩小">
+          <button type="button" onClick={() => setZoom((z) => Math.max(0.2, Number((z - 0.2).toFixed(1))))} className="rw-btn p-1" title={tr("缩小", "Zoom out")}>
             <Minus className="w-3 h-3" />
           </button>
           <span className="font-mono-code text-caption w-11 text-center text-[var(--text-secondary)]">
             {Math.round(zoom * 100)}%
           </span>
-          <button type="button" onClick={() => setZoom((z) => Math.min(5, Number((z + 0.2).toFixed(1))))} className="rw-btn p-1" title="放大">
+          <button type="button" onClick={() => setZoom((z) => Math.min(5, Number((z + 0.2).toFixed(1))))} className="rw-btn p-1" title={tr("放大", "Zoom in")}>
             <Plus className="w-3 h-3" />
           </button>
           <button type="button" onClick={() => setZoom(1)} className="rw-btn text-caption py-0.5 px-2">
@@ -1240,6 +1256,7 @@ export function ImageZoomPreview({
 /* ======================== PDF Preview ======================== */
 
 export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: number }) {
+  const { tr } = useI18n();
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [decodeError, setDecodeError] = useState<string | null>(null);
 
@@ -1255,12 +1272,12 @@ export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: num
       setBlobUrl(url);
     } catch (err) {
       setBlobUrl(null);
-      setDecodeError(err instanceof Error ? err.message : "PDF 数据解码失败");
+      setDecodeError(err instanceof Error ? err.message : tr("PDF 数据解码失败", "Failed to decode PDF data"));
     }
     return () => {
       if (url) URL.revokeObjectURL(url);
     };
-  }, [base64]);
+  }, [base64, tr]);
 
   return (
     <div className="flex-1 flex flex-col min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
@@ -1268,18 +1285,18 @@ export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: num
         className="px-3 py-1.5 border-b text-caption font-mono-code text-[var(--text-muted)] shrink-0"
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
-        PDF 文档预览 · {formatBytes(fileSize)}
+        {tr("PDF 文档预览", "PDF Preview")} · {formatBytes(fileSize)}
       </div>
       {decodeError ? (
         <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--status-err)]">
-          无法预览该 PDF：{decodeError}
+          {tr("无法预览该 PDF：", "Unable to preview PDF: ")}{decodeError}
         </div>
       ) : blobUrl ? (
         <iframe title="PDF Preview" src={blobUrl} className="flex-1 w-full border-0" />
       ) : (
         <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
           <Loader2 className="w-4 h-4 animate-spin mr-2" />
-          正在加载 PDF...
+          {tr("正在加载 PDF...", "Loading PDF...")}
         </div>
       )}
     </div>
@@ -1289,6 +1306,7 @@ export function PdfPreview({ base64, fileSize }: { base64: string; fileSize: num
 /* ======================== DOCX Document Preview ======================== */
 
 export function DocxPreview({ blocks, fileSize }: { blocks: DocxBlockDto[]; fileSize: number }) {
+  const { tr } = useI18n();
   return (
     <div className="flex-1 flex flex-col min-h-0" style={{ backgroundColor: "var(--bg-canvas)" }}>
       <div
@@ -1296,12 +1314,12 @@ export function DocxPreview({ blocks, fileSize }: { blocks: DocxBlockDto[]; file
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
         <FileText className="w-3.5 h-3.5 text-[var(--accent-violet)]" />
-        DOCX 文档预览 · {blocks.length} 块 · {formatBytes(fileSize)}
+        {tr(`DOCX 文档预览 · ${blocks.length} 块`, `DOCX Preview · ${blocks.length} blocks`)} · {formatBytes(fileSize)}
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto rw-scroll px-6 py-5 selectable">
         <div className="max-w-[780px] mx-auto space-y-2.5">
           {blocks.length === 0 ? (
-            <div className="text-footnote text-[var(--text-muted)] text-center py-8">文档正文为空</div>
+            <div className="text-footnote text-[var(--text-muted)] text-center py-8">{tr("文档正文为空", "Document is empty")}</div>
           ) : (
             blocks.map((b, i) => {
               if (b.blockType === "heading") {
@@ -1360,6 +1378,7 @@ export function ArchivePreview({
   totalUncompressed: number;
   fileSize: number;
 }) {
+  const { tr } = useI18n();
   const [filter, setFilter] = useState("");
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -1376,14 +1395,17 @@ export function ArchivePreview({
         <div className="flex items-center gap-2 text-caption font-mono-code text-[var(--text-muted)]">
           <Archive className="w-3.5 h-3.5 text-[var(--accent-orange)]" />
           <span>
-            {totalEntries} 项 · 压缩 {formatBytes(fileSize)} / 解压 {formatBytes(totalUncompressed)}
+            {tr(
+              `${totalEntries} 项 · 压缩 ${formatBytes(fileSize)} / 解压 ${formatBytes(totalUncompressed)}`,
+              `${totalEntries} items · Compressed ${formatBytes(fileSize)} / Uncompressed ${formatBytes(totalUncompressed)}`
+            )}
           </span>
         </div>
         <input
           type="text"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="搜索包内文件..."
+          placeholder={tr("搜索包内文件...", "Search archive entries...")}
           className="rw-input py-0.5 px-2 text-caption w-[190px]"
         />
       </div>
@@ -1391,9 +1413,9 @@ export function ArchivePreview({
         <table className="w-full border-collapse text-footnote font-mono-code">
           <thead className="sticky top-0" style={{ backgroundColor: "var(--bg-elevated)" }}>
             <tr>
-              <th className="px-3 py-1.5 border-b text-left text-[var(--text-primary)]" style={{ borderColor: "var(--border-subtle)" }}>路径</th>
-              <th className="px-3 py-1.5 border-b text-right text-[var(--text-muted)] w-28" style={{ borderColor: "var(--border-subtle)" }}>压缩大小</th>
-              <th className="px-3 py-1.5 border-b text-right text-[var(--text-muted)] w-28" style={{ borderColor: "var(--border-subtle)" }}>原始大小</th>
+              <th className="px-3 py-1.5 border-b text-left text-[var(--text-primary)]" style={{ borderColor: "var(--border-subtle)" }}>{tr("路径", "Path")}</th>
+              <th className="px-3 py-1.5 border-b text-right text-[var(--text-muted)] w-28" style={{ borderColor: "var(--border-subtle)" }}>{tr("压缩大小", "Compressed")}</th>
+              <th className="px-3 py-1.5 border-b text-right text-[var(--text-muted)] w-28" style={{ borderColor: "var(--border-subtle)" }}>{tr("原始大小", "Uncompressed")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1426,6 +1448,7 @@ export function HexInspectorView({
   magicLabel?: string;
   onChangeOffset: (offset: number) => void;
 }) {
+  const { tr } = useI18n();
   const [jumpHex, setJumpHex] = useState("0");
 
   useEffect(() => {
@@ -1469,7 +1492,7 @@ export function HexInspectorView({
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-2 text-[var(--text-muted)]">
-          <span>Hex 检视器</span>
+          <span>{tr("Hex 检视器", "Hex Inspector")}</span>
           {magicLabel && <span className="text-[var(--accent-cyan)]">{magicLabel}</span>}
           {windowData && <span>{formatBytes(windowData.fileSize)}</span>}
         </div>
@@ -1482,7 +1505,7 @@ export function HexInspectorView({
               onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) commitJump(); }}
               onBlur={commitJump}
               className="rw-input w-[92px] py-0.5 px-1.5 text-caption"
-              aria-label="跳转到十六进制偏移"
+              aria-label={tr("跳转到十六进制偏移", "Jump to hex offset")}
             />
             <button
               type="button"
@@ -1508,7 +1531,7 @@ export function HexInspectorView({
         {loading && !windowData ? (
           <div className="flex items-center gap-2 text-[var(--syn-comment)]">
             <Loader2 className="w-4 h-4 animate-spin" />
-            正在读取二进制窗口...
+            {tr("正在读取二进制窗口...", "Loading binary window...")}
           </div>
         ) : error ? (
           <div className="text-[var(--status-err)]">{error}</div>

@@ -1,5 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import { Switch } from "@/components/ui";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import {
   ClipboardCheck,
@@ -80,6 +81,7 @@ export function RequestTopBar({
   urlInputRef,
   onCopyFeedback,
 }: RequestTopBarProps) {
+  const { tr } = useI18n();
   const [copiedCurl, setCopiedCurl] = useState(false);
 
   const resolvedInfo = useMemo(
@@ -94,10 +96,10 @@ export function RequestTopBar({
     try {
       await navigator.clipboard.writeText(cmd);
       setCopiedCurl(true);
-      onCopyFeedback("已复制 cURL 命令到剪贴板");
+      onCopyFeedback(tr("已复制 cURL 命令到剪贴板", "cURL command copied to clipboard"));
       window.setTimeout(() => setCopiedCurl(false), 1600);
     } catch {
-      onCopyFeedback("无法访问系统剪贴板");
+      onCopyFeedback(tr("无法访问系统剪贴板", "Unable to access system clipboard"));
     }
   };
 
@@ -117,9 +119,11 @@ export function RequestTopBar({
             onClick={onToggleSidebar}
             className="rw-btn rw-btn-ghost p-1.5 shrink-0"
             title={
-              sidebarOpen ? "收起集合侧栏 (Ctrl+B)" : "展开集合侧栏 (Ctrl+B)"
+              sidebarOpen
+                ? tr("收起集合侧栏 (Ctrl+B)", "Collapse sidebar (Ctrl+B)")
+                : tr("展开集合侧栏 (Ctrl+B)", "Expand sidebar (Ctrl+B)")
             }
-            aria-label="切换集合侧栏"
+            aria-label={tr("切换集合侧栏", "Toggle collections sidebar")}
           >
             <PanelLeft className="w-4 h-4" />
           </button>
@@ -130,8 +134,8 @@ export function RequestTopBar({
             onChange={(e) =>
               onChangeReq({ ...activeReq, name: e.target.value })
             }
-            placeholder="输入请求名称..."
-            aria-label="请求名称"
+            placeholder={tr("输入请求名称...", "Request name...")}
+            aria-label={tr("请求名称", "Request name")}
             className="bg-transparent border border-transparent hover:border-[var(--border-default)] focus:border-[var(--accent-primary)] focus:bg-[var(--bg-inset)] rounded-[var(--radius-sm)] px-2 py-0.5 text-body-sm font-semibold text-[var(--text-primary)] min-w-0 flex-1 max-w-[380px] transition-colors outline-none"
           />
 
@@ -143,14 +147,21 @@ export function RequestTopBar({
                 color: "var(--accent-primary)",
               }}
             >
-              未保存
+              {tr("未保存", "Unsaved")}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button type="button" className="rw-btn rw-checks" onClick={onChecks} title="管理会话认证、批量运行与断言">
-            <ClipboardCheck size={14}/>{hasToken?"令牌已设 · ":""}批量测试
+          <button
+            type="button"
+            className="rw-btn rw-checks"
+            onClick={onChecks}
+            title={tr("管理会话认证、批量运行与断言", "Manage session auth, batch runs, and assertions")}
+          >
+            <ClipboardCheck size={14} />
+            {hasToken ? tr("令牌已设 · ", "Token Set · ") : ""}
+            {tr("批量测试", "Batch Checks")}
           </button>
           <span
             className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-sm)] text-caption font-mono-code text-[var(--text-muted)] border"
@@ -158,7 +169,10 @@ export function RequestTopBar({
               backgroundColor: "var(--bg-inset)",
               borderColor: "var(--border-subtle)",
             }}
-            title={`Git 友好配置文件路径：.riffwave/api/${activeReq.collection}`}
+            title={tr(
+              `Git 友好配置文件路径：.riffwave/api/${activeReq.collection}`,
+              `Git-friendly config path: .riffwave/api/${activeReq.collection}`
+            )}
           >
             <FolderGit2 className="w-3 h-3 text-[var(--text-muted)]" />
             .riffwave/api/{activeReq.collection}
@@ -170,8 +184,8 @@ export function RequestTopBar({
             className="rw-btn rw-btn-ghost px-2 py-1 text-footnote"
             title={
               splitOrientation === "vertical"
-                ? "切换为左右并排分栏"
-                : "切换为上下分栏"
+                ? tr("切换为左右并排分栏", "Switch to side-by-side split")
+                : tr("切换为上下分栏", "Switch to top-bottom split")
             }
           >
             {splitOrientation === "vertical" ? (
@@ -180,7 +194,7 @@ export function RequestTopBar({
               <Rows2 className="w-3.5 h-3.5" />
             )}
             <span>
-              {splitOrientation === "vertical" ? "左右分栏" : "上下分栏"}
+              {splitOrientation === "vertical" ? tr("左右分栏", "Split H") : tr("上下分栏", "Split V")}
             </span>
           </button>
         </div>
@@ -214,7 +228,7 @@ export function RequestTopBar({
                   bodyType: nextBodyType,
                 });
               }}
-              aria-label="HTTP 方法"
+              aria-label={tr("HTTP 方法", "HTTP method")}
               className="rw-input font-mono-code font-semibold text-footnote w-[96px] shrink-0 cursor-pointer"
               style={{
                 color: mStyle.color,
@@ -249,7 +263,10 @@ export function RequestTopBar({
                   onSend();
                 }
               }}
-              placeholder="https://api.example.com/v1/users 或 {{BASE_URL}}/health"
+              placeholder={tr(
+                "https://api.example.com/v1/users 或 {{BASE_URL}}/health",
+                "https://api.example.com/v1/users or {{BASE_URL}}/health"
+              )}
               className="rw-input flex-1 min-w-0 font-mono-code text-body-sm py-1.5"
             />
           </div>
@@ -266,7 +283,7 @@ export function RequestTopBar({
               <select
                 value={activeEnv.name}
                 onChange={(e) => onSelectEnvName(e.target.value)}
-                aria-label="切换运行环境"
+                aria-label={tr("切换运行环境", "Select environment")}
                 className="bg-transparent text-footnote font-mono-code text-[var(--text-primary)] px-2 py-1.5 outline-none cursor-pointer"
               >
                 {environments.map((env) => (
@@ -287,8 +304,8 @@ export function RequestTopBar({
                 onClick={onOpenEnvModal}
                 className="px-2 py-1.5 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                 style={{ borderColor: "var(--border-subtle)" }}
-                title="管理环境变量"
-                aria-label="管理环境变量"
+                title={tr("管理环境变量", "Manage environments")}
+                aria-label={tr("管理环境变量", "Manage environments")}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
               </button>
@@ -298,22 +315,22 @@ export function RequestTopBar({
               type="button"
               onClick={onSave}
               className="rw-btn py-1.5 px-2.5 text-footnote"
-              title="保存请求 (Ctrl+S)"
+              title={tr("保存请求 (Ctrl+S)", "Save request (Ctrl+S)")}
             >
               <Save className="w-3.5 h-3.5" />
-              <span>保存</span>
+              <span>{tr("保存", "Save")}</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleCopyCurl()}
               className="rw-btn py-1.5 px-2.5 text-footnote"
-              title="复制为 cURL 命令"
+              title={tr("复制为 cURL 命令", "Copy as cURL")}
             >
               {copiedCurl ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-                  <span className="text-[var(--status-ok)]">已复制</span>
+                  <span className="text-[var(--status-ok)]">{tr("已复制", "Copied")}</span>
                 </>
               ) : (
                 <>
@@ -328,14 +345,14 @@ export function RequestTopBar({
               onClick={onSend}
               disabled={sending}
               className="rw-btn rw-btn-primary py-1.5 px-4 text-body-sm"
-              title="发送请求 (Ctrl+Enter)"
+              title={tr("发送请求 (Ctrl+Enter)", "Send request (Ctrl+Enter)")}
             >
               {sending ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Play className="w-3.5 h-3.5 fill-current" />
               )}
-              <span>{sending ? "请求中..." : "发送"}</span>
+              <span>{sending ? tr("请求中...", "Sending...") : tr("发送", "Send")}</span>
             </button>
           </div>
         </div>
@@ -351,10 +368,10 @@ export function RequestTopBar({
           >
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-[var(--text-muted)] shrink-0">
-                展开 URL
+                {tr("展开 URL", "Resolved URL")}
               </span>
               <span className="text-[var(--accent-cyan)] truncate selectable">
-                {resolvedInfo.resolved || "（等待输入）"}
+                {resolvedInfo.resolved || tr("（等待输入）", "(waiting for input)")}
               </span>
             </div>
 
@@ -367,10 +384,10 @@ export function RequestTopBar({
                   backgroundColor: "var(--status-warn-soft)",
                   color: "var(--status-warn)",
                 }}
-                title="点击配置缺失的环境变量"
+                title={tr("点击配置缺失的环境变量", "Click to configure missing environment variables")}
               >
                 <AlertTriangle className="w-3 h-3" />
-                未定义:{" "}
+                {tr("未定义:", "Undefined:")}{" "}
                 {resolvedInfo.unresolvedVars
                   .map((v) => `{{${v}}}`)
                   .join(", ")}
@@ -392,6 +409,7 @@ export function RequestTabsPane({
   activeReq,
   onChangeReq,
 }: RequestTabsPaneProps) {
+  const { tr } = useI18n();
   const [reqTab, setReqTab] = useState<RequestEditorTab>(activeReq.bodyType === "none" || activeReq.params.length ? "params" : "body");
 
   const jsonCheck = useMemo(() => {
@@ -442,14 +460,14 @@ export function RequestTabsPane({
   };
 
   const tabs: Array<{ id: RequestEditorTab; label: string; count?: number }> = [
-    { id: "params", label: "Query 参数", count: enabledParamsCount },
+    { id: "params", label: tr("Query 参数", "Params"), count: enabledParamsCount },
     {
       id: "headers",
-      label: "请求头 Headers",
+      label: tr("请求头 Headers", "Headers"),
       count: enabledHeadersCount,
     },
-    { id: "body", label: "请求体 Body" },
-    { id: "settings", label: "设置" },
+    { id: "body", label: tr("请求体 Body", "Body") },
+    { id: "settings", label: tr("设置", "Settings") },
   ];
 
   return (
@@ -512,10 +530,13 @@ export function RequestTabsPane({
         {reqTab === "params" && (
           <KeyValueEditor
             items={activeReq.params}
-            keyPlaceholder="参数名（例如 page）"
-            valuePlaceholder="参数值（支持 {{VAR}}）"
-            addLabel="添加 Query 参数"
-            emptyHint="尚未添加 Query 参数，启用后的参数将自动拼接并编码到请求 URL 中"
+            keyPlaceholder={tr("参数名（例如 page）", "Key (e.g., page)")}
+            valuePlaceholder={tr("参数值（支持 {{VAR}}）", "Value (supports {{VAR}})")}
+            addLabel={tr("添加 Query 参数", "Add Param")}
+            emptyHint={tr(
+              "尚未添加 Query 参数，启用后的参数将自动拼接并编码到请求 URL 中",
+              "No query parameters yet. Enabled params are appended and URL-encoded automatically."
+            )}
             onChange={(next) => updateKvList("params", next)}
           />
         )}
@@ -525,7 +546,7 @@ export function RequestTabsPane({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-caption text-[var(--text-muted)] mr-1">
-                常用预设：
+                {tr("常用预设：", "Presets:")}
               </span>
               {HEADER_PRESETS.map((preset) => (
                 <button
@@ -547,10 +568,13 @@ export function RequestTabsPane({
 
             <KeyValueEditor
               items={activeReq.headers}
-              keyPlaceholder="Header 名称（例如 Authorization）"
-              valuePlaceholder="Header 值（例如 Bearer {{TOKEN}}）"
-              addLabel="添加请求头"
-              emptyHint="尚未添加自定义请求头，可点击上方常用预设快速填充"
+              keyPlaceholder={tr("Header 名称（例如 Authorization）", "Header name (e.g., Authorization)")}
+              valuePlaceholder={tr("Header 值（例如 Bearer {{TOKEN}}）", "Header value (e.g., Bearer {{TOKEN}})")}
+              addLabel={tr("添加请求头", "Add Header")}
+              emptyHint={tr(
+                "尚未添加自定义请求头，可点击上方常用预设快速填充",
+                "No custom headers yet. Click a preset above to insert one quickly."
+              )}
               onChange={(next) => updateKvList("headers", next)}
             />
           </div>
@@ -606,7 +630,7 @@ export function RequestTabsPane({
                             }
                       }
                     >
-                      {jsonCheck.valid ? "JSON 合法" : "JSON 语法错误"}
+                      {jsonCheck.valid ? tr("JSON 合法", "Valid JSON") : tr("JSON 语法错误", "Invalid JSON")}
                     </span>
                   )}
 
@@ -615,10 +639,10 @@ export function RequestTabsPane({
                     onClick={handleFormatJson}
                     disabled={!jsonCheck?.valid || jsonCheck.empty}
                     className="rw-btn py-0.5 px-2.5 text-footnote"
-                    title="格式化 JSON 请求体"
+                    title={tr("格式化 JSON 请求体", "Format JSON body")}
                   >
                     <Braces className="w-3 h-3" />
-                    格式化
+                    {tr("格式化", "Format")}
                   </button>
                 </div>
               )}
@@ -633,7 +657,7 @@ export function RequestTabsPane({
                 }}
               >
                 <div className="text-body-sm text-[var(--text-secondary)]">
-                  当前请求未携带请求体 (Body: none)
+                  {tr("当前请求未携带请求体 (Body: none)", "This request has no body (Body: none)")}
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -647,7 +671,7 @@ export function RequestTabsPane({
                     }
                     className="rw-btn text-footnote"
                   >
-                    切换为 JSON 请求体
+                    {tr("切换为 JSON 请求体", "Switch to JSON Body")}
                   </button>
                   <button
                     type="button"
@@ -656,7 +680,7 @@ export function RequestTabsPane({
                     }
                     className="rw-btn text-footnote"
                   >
-                    切换为 Form 表单
+                    {tr("切换为 Form 表单", "Switch to Form Body")}
                   </button>
                 </div>
               </div>
@@ -689,7 +713,7 @@ export function RequestTabsPane({
                       ? '{\n  "key": "value"\n}'
                       : activeReq.bodyType === "form"
                         ? "key1=value1&key2=value2"
-                        : "输入原始请求体文本..."
+                        : tr("输入原始请求体文本...", "Enter raw request body...")
                   }
                   className="flex-1 w-full min-h-[120px] rounded-[var(--radius-sm)] border p-3 font-mono-code text-footnote leading-[1.6] resize-none outline-none focus:border-[var(--accent-primary)] transition-colors"
                   style={{
@@ -727,7 +751,7 @@ export function RequestTabsPane({
                 htmlFor="req-collection-input"
                 className="text-footnote font-medium text-[var(--text-primary)] block"
               >
-                所属集合文件 (Git 友好 TOML)
+                {tr("所属集合文件 (Git 友好 TOML)", "Collection File (Git-friendly TOML)")}
               </label>
               <div className="flex items-center gap-2">
                 <span className="text-footnote font-mono-code text-[var(--text-muted)] shrink-0">
@@ -753,7 +777,10 @@ export function RequestTabsPane({
                 />
               </div>
               <p className="text-caption text-[var(--text-muted)] m-0">
-                同一集合文件下的请求会归类在左侧同一目录中，便于随代码仓库进行 Diff 审查。
+                {tr(
+                  "同一集合文件下的请求会归类在左侧同一目录中，便于随代码仓库进行 Diff 审查。",
+                  "Requests in the same file are grouped together in the sidebar for clean Git diffs."
+                )}
               </p>
             </div>
 
@@ -763,7 +790,7 @@ export function RequestTabsPane({
                 htmlFor="req-timeout-input"
                 className="text-footnote font-medium text-[var(--text-primary)] block"
               >
-                请求超时时间 (ms)
+                {tr("请求超时时间 (ms)", "Request Timeout (ms)")}
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -826,14 +853,17 @@ export function RequestTabsPane({
             >
               <div className="space-y-0.5">
                 <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                  自动跟随 HTTP 重定向 (3xx)
+                  {tr("自动跟随 HTTP 重定向 (3xx)", "Follow HTTP Redirects (3xx)")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)]">
-                  关闭后将直接返回 301 / 302 响应头与 Location 目标地址
+                  {tr(
+                    "关闭后将直接返回 301 / 302 响应头与 Location 目标地址",
+                    "When disabled, returns 301/302 headers and the Location target directly"
+                  )}
                 </div>
               </div>
               <Switch
-                ariaLabel="自动跟随 HTTP 重定向"
+                ariaLabel={tr("自动跟随 HTTP 重定向", "Follow HTTP redirects")}
                 checked={activeReq.followRedirects}
                 onChange={(checked) =>
                   onChangeReq({
@@ -867,6 +897,7 @@ function KeyValueEditor({
   emptyHint,
   onChange,
 }: KeyValueEditorProps) {
+  const { tr } = useI18n();
   return (
     <div className="space-y-1.5">
       {items.length === 0 ? (
@@ -902,7 +933,7 @@ function KeyValueEditor({
                     );
                     onChange(next);
                   }}
-                  aria-label={`启用第 ${idx + 1} 项`}
+                  aria-label={tr(`启用第 ${idx + 1} 项`, `Enable row ${idx + 1}`)}
                   className="w-3.5 h-3.5 cursor-pointer"
                 />
               </div>
@@ -936,8 +967,8 @@ function KeyValueEditor({
                 type="button"
                 onClick={() => onChange(items.filter((_, i) => i !== idx))}
                 className="rw-btn rw-btn-ghost p-1 hover:text-[var(--status-err)]"
-                title="删除此项"
-                aria-label="删除此项"
+                title={tr("删除此项", "Remove row")}
+                aria-label={tr("删除此项", "Remove row")}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

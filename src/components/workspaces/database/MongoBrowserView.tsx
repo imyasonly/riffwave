@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -32,6 +33,7 @@ export function MongoBrowserView({
   selectedObject,
   onNotify,
 }: MongoBrowserViewProps) {
+  const { tr } = useI18n();
   const [mode, setMode] = useState<"find" | "aggregate" | "structure">("find");
   const [filterJson, setFilterJson] = useState("{}");
   const [sortJson, setSortJson] = useState("{}");
@@ -81,7 +83,7 @@ export function MongoBrowserView({
         projection = JSON.parse(rawProj);
       }
     } catch {
-      onNotify("warn", "Filter / Sort / Projection 必须是合法 JSON 对象");
+      onNotify("warn", tr("Filter / Sort / Projection 必须是合法 JSON 对象", "Filter / Sort / Projection must be valid JSON objects"));
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -116,23 +118,23 @@ export function MongoBrowserView({
       }
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
-      onNotify("error", "MongoDB 查询失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("MongoDB 查询失败", "MongoDB query failed"), err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === reqSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [connection.id, dbName, filterJson, onNotify, page, pageSize, projJson, selectedObject, sortJson]);
+  }, [connection.id, dbName, filterJson, onNotify, page, pageSize, projJson, selectedObject, sortJson, tr]);
 
   const runAggregate = useCallback(async () => {
     if (!selectedObject) return;
     let pipeline: Record<string, unknown>[];
     try {
       const parsed = JSON.parse(pipelineJson);
-      if (!Array.isArray(parsed)) throw new Error("Pipeline 必须是 JSON 数组");
+      if (!Array.isArray(parsed)) throw new Error(tr("Pipeline 必须是 JSON 数组", "Pipeline must be a JSON array"));
       pipeline = parsed as Record<string, unknown>[];
     } catch (err) {
-      onNotify("warn", "Aggregate 管道 JSON 无效", err instanceof Error ? err.message : String(err));
+      onNotify("warn", tr("Aggregate 管道 JSON 无效", "Invalid Aggregate pipeline JSON"), err instanceof Error ? err.message : String(err));
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -151,13 +153,13 @@ export function MongoBrowserView({
       setTotalCount(null);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
-      onNotify("error", "MongoDB 聚合执行失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("MongoDB 聚合执行失败", "MongoDB aggregation failed"), err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === reqSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [connection.id, dbName, onNotify, pageSize, pipelineJson, selectedObject]);
+  }, [connection.id, dbName, onNotify, pageSize, pipelineJson, selectedObject, tr]);
 
   const loadStructure = useCallback(async () => {
     if (!selectedObject) return;
@@ -171,13 +173,13 @@ export function MongoBrowserView({
       setStructure(st);
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
-      onNotify("error", "读取集合结构失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("读取集合结构失败", "Failed to load collection schema"), err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === reqSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [connection.id, dbName, onNotify, selectedObject]);
+  }, [connection.id, dbName, onNotify, selectedObject, tr]);
 
   useEffect(() => {
     setPage(0);
@@ -203,10 +205,10 @@ export function MongoBrowserView({
     try {
       parsed = JSON.parse(docEditor.text);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("必须是 JSON 对象");
+        throw new Error(tr("必须是 JSON 对象", "Must be a JSON object"));
       }
     } catch (err) {
-      onNotify("warn", "文档 JSON 无效", err instanceof Error ? err.message : String(err));
+      onNotify("warn", tr("文档 JSON 无效", "Invalid document JSON"), err instanceof Error ? err.message : String(err));
       return;
     }
     setSavingDoc(true);
@@ -218,7 +220,7 @@ export function MongoBrowserView({
           operation: "insert_one",
           document: parsed,
         });
-        onNotify("success", "已插入 1 篇文档");
+        onNotify("success", tr("已插入 1 篇文档", "Inserted 1 document"));
       } else {
         const { _id: _ignoredId, ...rest } = parsed;
         await riffwaveApi.dbMongoMutate(connection.id, {
@@ -228,12 +230,12 @@ export function MongoBrowserView({
           filter: docEditor.filter,
           document: rest,
         });
-        onNotify("success", "已更新 1 篇文档");
+        onNotify("success", tr("已更新 1 篇文档", "Updated 1 document"));
       }
       setDocEditor(null);
       await runFind();
     } catch (err) {
-      onNotify("error", "写入文档失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("写入文档失败", "Failed to write document"), err instanceof Error ? err.message : String(err));
     } finally {
       setSavingDoc(false);
     }
@@ -243,7 +245,7 @@ export function MongoBrowserView({
     if (!selectedObject) return;
     const obj = docObjFromRow(rowIdx);
     if (obj._id === undefined) {
-      onNotify("warn", "文档缺少 _id，无法安全删除");
+      onNotify("warn", tr("文档缺少 _id，无法安全删除", "Document lacks _id; cannot safely delete"));
       return;
     }
     try {
@@ -254,17 +256,17 @@ export function MongoBrowserView({
         filter: { _id: obj._id },
       });
       setConfirmDelIdx(null);
-      onNotify("info", "已删除 1 篇文档");
+      onNotify("info", tr("已删除 1 篇文档", "Deleted 1 document"));
       await runFind();
     } catch (err) {
-      onNotify("error", "删除文档失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("删除文档失败", "Failed to delete document"), err instanceof Error ? err.message : String(err));
     }
   };
 
   if (!selectedObject) {
     return (
       <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-        从左侧对象浏览器选择一个集合 (Collection)
+        {tr("从左侧对象浏览器选择一个集合 (Collection)", "Select a collection from the object explorer on the left")}
       </div>
     );
   }
@@ -288,9 +290,9 @@ export function MongoBrowserView({
           >
             {(
               [
-                ["find", "Find 查询"],
-                ["aggregate", "Aggregate 管道"],
-                ["structure", "结构与索引"],
+                ["find", tr("Find 查询", "Find")],
+                ["aggregate", tr("Aggregate 管道", "Aggregate")],
+                ["structure", tr("结构与索引", "Schema & Indexes")],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -317,7 +319,7 @@ export function MongoBrowserView({
               onClick={() => setViewMode((m) => (m === "json" ? "table" : "json"))}
               className="rw-btn py-1 px-2 text-caption"
             >
-              {viewMode === "json" ? "表格视图" : "JSON 视图"}
+              {viewMode === "json" ? tr("表格视图", "Table View") : tr("JSON 视图", "JSON View")}
             </button>
           )}
           {!connection.readOnly && mode === "find" && (
@@ -327,7 +329,7 @@ export function MongoBrowserView({
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
             >
               <Plus className="w-3 h-3" />
-              新增文档
+              {tr("新增文档", "Insert Document")}
             </button>
           )}
         </div>
@@ -343,14 +345,14 @@ export function MongoBrowserView({
             type="text"
             value={filterJson}
             onChange={(e) => setFilterJson(e.target.value)}
-            placeholder='Filter JSON, 如 {"status":"active"}'
+            placeholder={tr('Filter JSON, 如 {"status":"active"}', 'Filter JSON, e.g. {"status":"active"}')}
             className="rw-input py-1 px-2 text-caption font-mono-code flex-1 min-w-[160px]"
           />
           <input
             type="text"
             value={sortJson}
             onChange={(e) => setSortJson(e.target.value)}
-            placeholder='Sort, 如 {"_id":-1}'
+            placeholder={tr('Sort, 如 {"_id":-1}', 'Sort, e.g. {"_id":-1}')}
             className="rw-input py-1 px-2 text-caption font-mono-code w-[135px]"
           />
           <input
@@ -370,7 +372,7 @@ export function MongoBrowserView({
             className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
           >
             {loading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-            查询
+            {tr("查询", "Query")}
           </button>
         </div>
       )}
@@ -393,7 +395,7 @@ export function MongoBrowserView({
               className="rw-btn rw-btn-primary py-1 px-3 text-caption"
             >
               {loading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-              执行管道
+              {tr("执行管道", "Run Pipeline")}
             </button>
           </div>
         </div>
@@ -407,9 +409,11 @@ export function MongoBrowserView({
         >
           <div className="flex items-center justify-between text-caption">
             <span className="font-semibold">
-              {docEditor.mode === "insert" ? "新增文档 (insert_one)" : "编辑文档 (update_one)"}
+              {docEditor.mode === "insert"
+                ? tr("新增文档 (insert_one)", "Insert Document (insert_one)")
+                : tr("编辑文档 (update_one)", "Edit Document (update_one)")}
             </span>
-            <button type="button" onClick={() => setDocEditor(null)} className="rw-btn rw-btn-ghost p-1">
+            <button type="button" onClick={() => setDocEditor(null)} className="rw-btn rw-btn-ghost p-1" aria-label={tr("关闭", "Close")}>
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -420,7 +424,7 @@ export function MongoBrowserView({
           />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setDocEditor(null)} className="rw-btn py-1 px-2.5 text-caption">
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button
               type="button"
@@ -429,7 +433,7 @@ export function MongoBrowserView({
               className="rw-btn rw-btn-primary py-1 px-3 text-caption"
             >
               {savingDoc ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-              保存文档
+              {tr("保存文档", "Save Document")}
             </button>
           </div>
         </div>
@@ -440,19 +444,19 @@ export function MongoBrowserView({
         {mode === "structure" ? (
           !structure ? (
             <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-              {loading ? "正在采样集合结构..." : "暂无结构信息"}
+              {loading ? tr("正在采样集合结构...", "Sampling collection schema...") : tr("暂无结构信息", "No schema information")}
             </div>
           ) : (
             <div className="space-y-4">
               <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
                 <div className="px-4 py-2 border-b text-body-sm font-semibold" style={{ borderColor: "var(--border-subtle)" }}>
-                  推断字段 ({structure.columns.length})
+                  {tr(`推断字段 (${structure.columns.length})`, `Inferred Fields (${structure.columns.length})`)}
                 </div>
                 <table className="w-full border-collapse text-left text-caption">
                   <thead>
                     <tr className="border-b text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
-                      <th scope="col" className="py-1.5 px-3">字段名</th>
-                      <th scope="col" className="py-1.5 px-3">推断类型</th>
+                      <th scope="col" className="py-1.5 px-3">{tr("字段名", "Field")}</th>
+                      <th scope="col" className="py-1.5 px-3">{tr("推断类型", "Inferred Type")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -467,7 +471,7 @@ export function MongoBrowserView({
               </section>
               <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
                 <div className="px-4 py-2 border-b text-body-sm font-semibold" style={{ borderColor: "var(--border-subtle)" }}>
-                  索引 ({structure.indexes.length})
+                  {tr(`索引 (${structure.indexes.length})`, `Indexes (${structure.indexes.length})`)}
                 </div>
                 <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
                   {structure.indexes.map((idx) => (
@@ -482,7 +486,7 @@ export function MongoBrowserView({
           )
         ) : !data || data.rows.length === 0 ? (
           <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-            {loading ? "正在查询文档..." : "无匹配文档"}
+            {loading ? tr("正在查询文档...", "Querying documents...") : tr("无匹配文档", "No matching documents")}
           </div>
         ) : viewMode === "json" ? (
           data.rows.map((_, idx) => {
@@ -498,7 +502,7 @@ export function MongoBrowserView({
                   className="px-3 py-1 border-b flex items-center justify-between gap-2 text-micro"
                   style={{ backgroundColor: "var(--code-header-bg)", borderColor: "var(--code-border)" }}
                 >
-                  <span className="font-mono-code text-[var(--text-muted)] truncate">
+                  <span className="font-mono-code text-[var(--code-muted)] truncate">
                     #{page * pageSize + idx + 1} · _id: {formatCellPreview(obj._id)}
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
@@ -509,10 +513,10 @@ export function MongoBrowserView({
                         setCopiedIdx(idx);
                         window.setTimeout(() => setCopiedIdx(null), 1200);
                       }}
-                      className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1"
+                      className="px-1.5 py-0.5 rounded hover:bg-[var(--code-hover)] text-[var(--code-muted)] hover:text-[var(--code-text)] cursor-pointer inline-flex items-center gap-1"
                     >
                       {copiedIdx === idx ? <Check className="w-2.5 h-2.5 text-[var(--status-ok)]" /> : <Copy className="w-2.5 h-2.5" />}
-                      复制
+                      {tr("复制", "Copy")}
                     </button>
                     {!connection.readOnly && (
                       <>
@@ -522,9 +526,9 @@ export function MongoBrowserView({
                             const { _id: _omit, ...cloned } = obj;
                             setDocEditor({ mode: "insert", text: JSON.stringify(cloned, null, 2) });
                           }}
-                          className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                          className="px-1.5 py-0.5 rounded hover:bg-[var(--code-hover)] text-[var(--code-muted)] hover:text-[var(--code-text)] cursor-pointer"
                         >
-                          克隆
+                          {tr("克隆", "Clone")}
                         </button>
                         <button
                           type="button"
@@ -538,7 +542,7 @@ export function MongoBrowserView({
                           className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1"
                         >
                           <Edit3 className="w-2.5 h-2.5" />
-                          编辑
+                          {tr("编辑", "Edit")}
                         </button>
                         {confirmDelIdx === idx ? (
                           <button
@@ -547,7 +551,7 @@ export function MongoBrowserView({
                             className="px-1.5 py-0.5 rounded text-[var(--status-err)] cursor-pointer"
                             style={{ backgroundColor: "var(--status-err-soft)" }}
                           >
-                            确认删除
+                            {tr("确认删除", "Confirm Delete")}
                           </button>
                         ) : (
                           <button
@@ -604,8 +608,11 @@ export function MongoBrowserView({
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
           <span className="font-mono-code tabular-nums text-[var(--text-muted)]">
-            第 {page * pageSize + 1}–{page * pageSize + (data?.rows.length ?? 0)} 条
-            {totalCount !== null ? ` / 共 ${totalCount}` : ""}
+            {tr(
+              `第 ${page * pageSize + 1}–${page * pageSize + (data?.rows.length ?? 0)} 条`,
+              `Items ${page * pageSize + 1}–${page * pageSize + (data?.rows.length ?? 0)}`
+            )}
+            {totalCount !== null ? tr(` / 共 ${totalCount}`, ` / ${totalCount}`) : ""}
             {data ? ` · ${data.durationMs} ms` : ""}
           </span>
           <div className="flex items-center gap-1.5">
@@ -619,7 +626,7 @@ export function MongoBrowserView({
             >
               {[20, 50, 100].map((n) => (
                 <option key={n} value={n}>
-                  {n}/页
+                  {tr(`${n}/页`, `${n}/page`)}
                 </option>
               ))}
             </select>

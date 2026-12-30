@@ -33,6 +33,8 @@ import {
 } from "lucide-react";
 import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
 import { splitFileForFs } from "@/lib/file-path";
+import { useI18n } from "@/lib/i18n";
+import { t } from "@/lib/i18n-core";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import {
@@ -223,7 +225,7 @@ function compileSearchRegex(
   } catch (err) {
     return {
       regex: null,
-      error: err instanceof Error ? err.message : "无效正则表达式",
+      error: err instanceof Error ? err.message : t("无效正则表达式", "Invalid regular expression"),
     };
   }
 }
@@ -420,6 +422,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
     const historyRef = useRef<HistorySnapshot[]>([]);
     const historyIdxRef = useRef(-1);
     const { preferences } = useWorkbench();
+    const { tr } = useI18n();
     const lastHistoryPushTimeRef = useRef(0);
     const historyFileRef = useRef<string | null>(null);
     const lastHandledJumpRef = useRef<number | null>(null);
@@ -432,14 +435,14 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
       kind: "markdown" | "sql" | "table" | "tree" | "html" | "svg";
       label: string;
     } | null>(() => {
-      if (language === "markdown") return { kind: "markdown", label: "预览" };
-      if (language === "sql") return { kind: "sql", label: "结构/ER" };
-      if (language === "csv" || language === "tsv") return { kind: "table", label: "表格" };
-      if (TREE_PREVIEW_LANGS.has(language)) return { kind: "tree", label: "结构树" };
-      if (language === "html") return { kind: "html", label: "预览" };
-      if (language === "svg") return { kind: "svg", label: "预览" };
+      if (language === "markdown") return { kind: "markdown", label: tr("预览", "Preview") };
+      if (language === "sql") return { kind: "sql", label: tr("结构/ER", "Schema/ER") };
+      if (language === "csv" || language === "tsv") return { kind: "table", label: tr("表格", "Table") };
+      if (TREE_PREVIEW_LANGS.has(language)) return { kind: "tree", label: tr("结构树", "Tree") };
+      if (language === "html") return { kind: "html", label: tr("预览", "Preview") };
+      if (language === "svg") return { kind: "svg", label: tr("预览", "Preview") };
       return null;
-    }, [language]);
+    }, [language, tr]);
     const supportsPreview = previewSpec !== null;
 
     const isBinary = Boolean(windowData?.isBinary || buffer?.isBinary);
@@ -870,8 +873,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
       const next = draftText.replace(compiledFind.regex, replaceText);
       const caret = textareaRef.current?.selectionStart ?? 0;
       applyEdit(next, Math.min(caret, next.length), Math.min(caret, next.length));
-      onNotify("success", `已替换 ${count} 处匹配`, getFileName(filePath));
-    }, [compiledFind.regex, matches.length, isReadOnlyMode, draftText, replaceText, applyEdit, onNotify, filePath]);
+      onNotify("success", tr(`已替换 ${count} 处匹配`, `Replaced ${count} matches`), getFileName(filePath));
+    }, [compiledFind.regex, matches.length, isReadOnlyMode, draftText, replaceText, applyEdit, onNotify, filePath, tr]);
 
     // Format Document (records into Undo stack!)
     const handleFormatDocument = useCallback(async () => {
@@ -893,20 +896,20 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
             res.formatted.length
           );
           applyEdit(res.formatted, caret, caret);
-          onNotify("success", `已使用 ${res.formatter} 格式化`, getFileName(filePath));
+          onNotify("success", tr(`已使用 ${res.formatter} 格式化`, `Formatted with ${res.formatter}`), getFileName(filePath));
         } else {
-          onNotify("info", `代码已符合 ${res.formatter} 规范`, getFileName(filePath));
+          onNotify("info", tr(`代码已符合 ${res.formatter} 规范`, `Already formatted (${res.formatter})`), getFileName(filePath));
         }
       } catch (err) {
         onNotify(
           "warn",
-          "格式化失败或未安装格式化器",
+          tr("格式化失败或未安装格式化器", "Formatting failed or formatter unavailable"),
           err instanceof Error ? err.message : String(err)
         );
       } finally {
         setFormatting(false);
       }
-    }, [buffer, isReadOnlyMode, formatting, workspacePath, filePath, language, preferences, applyEdit, onNotify]);
+    }, [buffer, isReadOnlyMode, formatting, workspacePath, filePath, language, preferences, applyEdit, onNotify, tr]);
 
     // Go to Definition (Ctrl+B or Ctrl+Click)
     const runGoToDefinition = useCallback(
@@ -914,7 +917,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
         if (!buffer?.loaded || isReadOnlyMode) return;
         const { isExternal } = splitFileForFs(workspacePath, filePath);
         if (!workspacePath.trim() || isExternal) {
-          onNotify("info", "跨文件跳转定义需要先打开所在项目目录");
+          onNotify("info", tr("跨文件跳转定义需要先打开所在项目目录", "Open a project folder to go to definition across files"));
           return;
         }
         const offset =
@@ -923,11 +926,11 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
             : textareaRef.current?.selectionStart ?? 0;
         const symbol = extractWordAtOffset(buffer.draftContent, offset);
         if (!symbol) {
-          onNotify("info", "请将光标放在标识符上再跳转定义");
+          onNotify("info", tr("请将光标放在标识符上再跳转定义", "Place cursor on an identifier to go to definition"));
           return;
         }
         setNavPopover({
-          title: "跳转到定义",
+          title: tr("跳转到定义", "Go to Definition"),
           symbol,
           items: [],
           loading: true,
@@ -940,7 +943,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
           );
           if (defs.length === 0) {
             setNavPopover(null);
-            onNotify("info", `未找到「${symbol}」的定义`);
+            onNotify("info", tr(`未找到「${symbol}」的定义`, `Definition not found for "${symbol}"`));
           } else if (defs.length === 1) {
             setNavPopover(null);
             const target = defs[0];
@@ -951,7 +954,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
             }
           } else {
             setNavPopover({
-              title: "选择定义位置",
+              title: tr("选择定义位置", "Select Definition"),
               symbol,
               items: defs,
               loading: false,
@@ -961,12 +964,12 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
           setNavPopover(null);
           onNotify(
             "error",
-            "查找定义失败",
+            tr("查找定义失败", "Failed to find definitions"),
             err instanceof Error ? err.message : String(err)
           );
         }
       },
-      [buffer, isReadOnlyMode, workspacePath, filePath, scrollLineIntoView, onOpenLocation, onNotify]
+      [buffer, isReadOnlyMode, workspacePath, filePath, scrollLineIntoView, onOpenLocation, onNotify, tr]
     );
 
     // Find Usages (Alt+F7)
@@ -974,17 +977,17 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
       if (!buffer?.loaded || isReadOnlyMode) return;
       const { isExternal } = splitFileForFs(workspacePath, filePath);
       if (!workspacePath.trim() || isExternal) {
-        onNotify("info", "跨文件查找引用需要先打开所在项目目录");
+        onNotify("info", tr("跨文件查找引用需要先打开所在项目目录", "Open a project folder to find usages across files"));
         return;
       }
       const offset = textareaRef.current?.selectionStart ?? 0;
       const symbol = extractWordAtOffset(buffer.draftContent, offset);
       if (!symbol) {
-        onNotify("info", "请将光标放在标识符上再查找引用");
+        onNotify("info", tr("请将光标放在标识符上再查找引用", "Place cursor on an identifier to find usages"));
         return;
       }
       setNavPopover({
-        title: "查找引用",
+        title: tr("查找引用", "Find Usages"),
         symbol,
         items: [],
         loading: true,
@@ -992,7 +995,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
       try {
         const items = await riffwaveApi.findSymbolUsages(workspacePath, symbol, 200);
         setNavPopover({
-          title: `引用结果（${items.length}）`,
+          title: tr(`引用结果（${items.length}）`, `Usages (${items.length})`),
           symbol,
           items,
           loading: false,
@@ -1001,11 +1004,11 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
         setNavPopover(null);
         onNotify(
           "error",
-          "查找引用失败",
+          tr("查找引用失败", "Failed to find usages"),
           err instanceof Error ? err.message : String(err)
         );
       }
-    }, [buffer, isReadOnlyMode, workspacePath, filePath, onNotify]);
+    }, [buffer, isReadOnlyMode, workspacePath, filePath, onNotify, tr]);
 
     const openFindBar = useCallback(
       (withReplace: boolean) => {
@@ -1320,7 +1323,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
         : 0;
       const binaryBadge =
         binaryInfo?.kind === "image"
-          ? "图片预览"
+          ? tr("图片预览", "Image")
           : binaryInfo?.kind === "pdf"
             ? "PDF"
             : binaryInfo?.kind === "xlsx"
@@ -1328,8 +1331,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               : binaryInfo?.kind === "docx"
                 ? "Word"
                 : binaryInfo?.kind === "archive"
-                  ? "压缩包"
-                  : "二进制";
+                  ? tr("压缩包", "Archive")
+                  : tr("二进制", "Binary");
       const bannerText = isBinary
         ? `${binaryBadge} · ${formatBytes(effectiveSize)}${
             binaryInfo?.kind === "image" && binaryInfo.width && binaryInfo.height
@@ -1339,8 +1342,14 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 : ""
           }`
         : isLargeMmapFile
-          ? `只读模式 · 超过 2 MB（${formatBytes(effectiveSize)}），已启用 Mmap 零拷贝分片浏览`
-          : `只读模式 · ${buffer?.blockedReason || "无法直接编辑该文件"}`;
+          ? tr(
+              `只读模式 · 超过 2 MB（${formatBytes(effectiveSize)}），已启用 Mmap 零拷贝分片浏览`,
+              `Read-only · Exceeds 2 MB (${formatBytes(effectiveSize)}), zero-copy mmap window active`
+            )
+          : tr(
+              `只读模式 · ${buffer?.blockedReason || "无法直接编辑该文件"}`,
+              `Read-only · ${buffer?.blockedReason || "Cannot edit this file directly"}`
+            );
 
       return (
         <div
@@ -1370,7 +1379,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   color: isBinary ? "var(--status-warn)" : "var(--accent-teal)",
                 }}
               >
-                {isBinary ? binaryBadge : "Mmap 只读"}
+                {isBinary ? binaryBadge : tr("Mmap 只读", "Mmap Read-Only")}
               </span>
               <span className="text-footnote text-[var(--text-secondary)] truncate">
                 {bannerText}
@@ -1395,7 +1404,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       color: binaryViewMode === "rich" ? "var(--text-primary)" : "var(--text-muted)",
                     }}
                   >
-                    预览
+                    {tr("预览", "Preview")}
                   </button>
                   <button
                     type="button"
@@ -1418,7 +1427,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     {totalLines.toLocaleString()}
                   </span>
                   <div className="flex items-center gap-1">
-                    <span className="text-caption text-[var(--text-muted)]">跳至</span>
+                    <span className="text-caption text-[var(--text-muted)]">{tr("跳至", "Go to")}</span>
                     <input
                       ref={mmapJumpInputRef}
                       type="number"
@@ -1431,25 +1440,25 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       }}
                       onBlur={commitMmapJump}
                       className="rw-input w-[68px] py-0.5 px-1.5 text-caption"
-                      aria-label="跳转到指定行号"
+                      aria-label={tr("跳转到指定行号", "Jump to line number")}
                     />
                   </div>
                   <select
                     value={windowLimit}
                     onChange={(e) => onChangeWindowLimit(Number(e.target.value))}
                     className="rw-input py-0.5 px-1.5 text-caption"
-                    aria-label="每页加载行数"
+                    aria-label={tr("每页加载行数", "Lines per page")}
                   >
-                    <option value={120}>120 行/页</option>
-                    <option value={300}>300 行/页</option>
-                    <option value={800}>800 行/页</option>
+                    <option value={120}>{tr("120 行/页", "120 lines/pg")}</option>
+                    <option value={300}>{tr("300 行/页", "300 lines/pg")}</option>
+                    <option value={800}>{tr("800 行/页", "800 lines/pg")}</option>
                   </select>
                   <button
                     type="button"
                     disabled={startLine <= 1 || windowLoading}
                     onClick={() => onChangeStartLine(Math.max(1, startLine - windowLimit))}
                     className="rw-btn p-1"
-                    title="上一窗口分片"
+                    title={tr("上一窗口分片", "Previous window")}
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
@@ -1462,7 +1471,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       )
                     }
                     className="rw-btn p-1"
-                    title="下一窗口分片"
+                    title={tr("下一窗口分片", "Next window")}
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
@@ -1473,9 +1482,9 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       onChangeStartLine(Math.max(1, totalLines - windowLimit + 1))
                     }
                     className="rw-btn text-caption py-1 px-2"
-                    title="跳至文件末尾（查看最新日志）"
+                    title={tr("跳至文件末尾（查看最新日志）", "Jump to end of file")}
                   >
-                    末尾
+                    {tr("末尾", "End")}
                   </button>
                 </>
               )}
@@ -1492,7 +1501,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       }
                     : undefined
                 }
-                title="自动换行"
+                title={tr("自动换行", "Word wrap")}
               >
                 <WrapText className="w-3.5 h-3.5" />
               </button>
@@ -1503,7 +1512,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     type="button"
                     onClick={() => void handleCopyVisible()}
                     className="rw-btn text-caption py-1 px-2"
-                    title="复制当前分片内容"
+                    title={tr("复制当前分片内容", "Copy visible slice")}
                   >
                     {copied ? (
                       <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -1515,10 +1524,10 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     type="button"
                     onClick={onHandoffToAi}
                     className="rw-btn rw-btn-primary text-caption py-1 px-2"
-                    title="将当前分片移交 AI 审查"
+                    title={tr("将当前分片移交 AI 审查", "Send slice to AI Studio")}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">AI 审查</span>
+                    <span className="hidden sm:inline">{tr("AI 审查", "AI Review")}</span>
                   </button>
                 </>
               )}
@@ -1535,7 +1544,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
             {windowLoading && !windowData ? (
               <div className="h-full flex flex-col items-center justify-center gap-2 text-footnote text-[var(--syn-comment)]">
                 <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-                <span>正在通过 Mmap 窗口读取文件...</span>
+                <span>{tr("正在通过 Mmap 窗口读取文件...", "Reading file via mmap window...")}</span>
               </div>
             ) : windowError ? (
               <div className="h-full flex items-center justify-center p-6">
@@ -1548,7 +1557,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   }}
                 >
                   <AlertTriangle className="w-5 h-5 mx-auto text-[var(--status-warn)]" />
-                  <div className="text-body-sm font-semibold">无法读取该文件内容</div>
+                  <div className="text-body-sm font-semibold">{tr("无法读取该文件内容", "Failed to read file contents")}</div>
                   <p className="m-0 text-footnote text-[var(--text-muted)] break-words">
                     {windowError}
                   </p>
@@ -1558,7 +1567,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               binaryLoading && !binaryInfo ? (
                 <div className="h-full flex items-center justify-center gap-2 text-footnote text-[var(--syn-comment)]">
                   <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-                  <span>正在解析文件内容...</span>
+                  <span>{tr("正在解析文件内容...", "Inspecting file contents...")}</span>
                 </div>
               ) : binaryError ? (
                 <div className="h-full flex items-center justify-center p-6">
@@ -1571,7 +1580,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     }}
                   >
                     <FileWarning className="w-6 h-6 mx-auto text-[var(--status-warn)]" />
-                    <div className="text-body-sm font-semibold">无法预览该二进制文件</div>
+                    <div className="text-body-sm font-semibold">{tr("无法预览该二进制文件", "Unable to preview binary file")}</div>
                     <p className="m-0 text-footnote text-[var(--text-muted)] break-words">
                       {binaryError}
                     </p>
@@ -1601,7 +1610,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   rows={[]}
                   totalRows={0}
                   sheets={binaryInfo.sheets}
-                  onCopyCell={(v) => onNotify("info", "已复制单元格", v)}
+                  onCopyCell={(v) => onNotify("info", tr("已复制单元格", "Copied cell"), v)}
                 />
               ) : binaryInfo.kind === "docx" ? (
                 <DocxPreview blocks={binaryInfo.blocks} fileSize={binaryInfo.fileSize} />
@@ -1676,7 +1685,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
           onMouseDown={onFocusPane}
         >
           <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-          <span>{isTauri ? "正在加载文件..." : "等待桌面端读取本地文件..."}</span>
+          <span>{isTauri ? tr("正在加载文件...", "Loading file...") : tr("等待桌面端读取本地文件...", "Waiting for desktop app to read local file...")}</span>
         </div>
       );
     }
@@ -1709,18 +1718,18 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     }
               }
             >
-              {isDirty ? "未保存" : "已同步"}
+              {isDirty ? tr("未保存", "Modified") : tr("已同步", "Synced")}
             </span>
             <button
               type="button"
               onClick={openGoToLineBar}
               className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              title="跳转到行 (Ctrl+G)"
+              title={tr("跳转到行 (Ctrl+G)", "Go to Line (Ctrl+G)")}
             >
-              行 {cursorPos.line}:{cursorPos.col}
+              {tr("行", "Ln")} {cursorPos.line}:{cursorPos.col}
             </button>
             <span className="hidden xl:inline text-[var(--text-muted)]">
-              {lines.length.toLocaleString()} 行 ·{" "}
+              {tr(`${lines.length.toLocaleString()} 行`, `${lines.length.toLocaleString()} lines`)} ·{" "}
               {formatBytes(new TextEncoder().encode(draftText).length)}
             </span>
             {lastFormatter && (
@@ -1742,7 +1751,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 }}
                 title={`L${inspection.diagnostics[0].line}:${inspection.diagnostics[0].col} ${inspection.diagnostics[0].message}`}
               >
-                {inspection.diagnostics.length} 处语法问题
+                {tr(`${inspection.diagnostics.length} 处语法问题`, `${inspection.diagnostics.length} syntax issues`)}
               </button>
             ) : inspection?.summary ? (
               <span
@@ -1770,8 +1779,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               >
                 {(
                   [
-                    { id: "code", label: "代码", Icon: Code2 },
-                    { id: "split", label: "分栏", Icon: Columns2 },
+                    { id: "code", label: tr("代码", "Code"), Icon: Code2 },
+                    { id: "split", label: tr("分栏", "Split"), Icon: Columns2 },
                     { id: "preview", label: previewSpec.label, Icon: Eye },
                   ] as const
                 ).map(({ id, label, Icon }) => {
@@ -1807,8 +1816,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     ? { backgroundColor: "var(--bg-selected)", color: "var(--text-primary)" }
                     : undefined
                 }
-                title="文件结构 / 大纲 (Ctrl+F12)"
-                aria-label="打开文件大纲"
+                title={tr("文件结构 / 大纲 (Ctrl+F12)", "File Outline (Ctrl+F12)")}
+                aria-label={tr("打开文件大纲", "Open file outline")}
               >
                 <ListTree className="w-3.5 h-3.5" />
               </button>
@@ -1831,7 +1840,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       type="text"
                       value={outlineFilter}
                       onChange={(e) => setOutlineFilter(e.target.value)}
-                      placeholder="过滤符号..."
+                      placeholder={tr("过滤符号...", "Filter symbols...")}
                       className="rw-input flex-1 py-0.5 px-1.5 text-footnote"
                       autoFocus
                     />
@@ -1842,7 +1851,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   <div className="flex-1 overflow-y-auto rw-scroll p-1 space-y-0.5">
                     {filteredSymbols.length === 0 ? (
                       <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                        {symbolsLoading ? "正在解析符号..." : "未识别到结构符号"}
+                        {symbolsLoading ? tr("正在解析符号...", "Parsing symbols...") : tr("未识别到结构符号", "No symbols found")}
                       </div>
                     ) : (
                       filteredSymbols.map((sym, idx) => {
@@ -1887,8 +1896,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               type="button"
               onClick={() => openFindBar(false)}
               className="rw-btn rw-btn-ghost p-1"
-              title="查找与替换 (Ctrl+F / Ctrl+R)"
-              aria-label="查找"
+              title={tr("查找与替换 (Ctrl+F / Ctrl+R)", "Find & Replace (Ctrl+F / Ctrl+R)")}
+              aria-label={tr("查找", "Find")}
             >
               <Search className="w-3.5 h-3.5" />
             </button>
@@ -1898,8 +1907,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               onClick={() => void handleFormatDocument()}
               disabled={formatting}
               className="rw-btn rw-btn-ghost p-1"
-              title="格式化文档 (Ctrl+Alt+L)"
-              aria-label="格式化文档"
+              title={tr("格式化文档 (Ctrl+Alt+L)", "Format Document (Ctrl+Alt+L)")}
+              aria-label={tr("格式化文档", "Format document")}
             >
               {formatting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
@@ -1917,8 +1926,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   ? { backgroundColor: "var(--bg-selected)", color: "var(--text-primary)" }
                   : undefined
               }
-              title={wordWrap ? "关闭自动换行" : "开启自动换行"}
-              aria-label="自动换行"
+              title={wordWrap ? tr("关闭自动换行", "Disable word wrap") : tr("开启自动换行", "Enable word wrap")}
+              aria-label={tr("自动换行", "Word wrap")}
             >
               <WrapText className="w-3.5 h-3.5" />
             </button>
@@ -1927,8 +1936,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               type="button"
               onClick={isDirty ? onCompareWithSaved : onCompareWithGitHead}
               className="rw-btn rw-btn-ghost p-1"
-              title={isDirty ? "对比未保存修改与磁盘版本" : "与 Git HEAD 对比"}
-              aria-label="对比差异"
+              title={isDirty ? tr("对比未保存修改与磁盘版本", "Compare unsaved changes with saved") : tr("与 Git HEAD 对比", "Compare with Git HEAD")}
+              aria-label={tr("对比差异", "Compare diff")}
             >
               <GitCompareArrows className="w-3.5 h-3.5" />
             </button>
@@ -1944,14 +1953,14 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     }}
                     className="rw-btn rw-btn-danger py-0.5 px-1.5 text-caption"
                   >
-                    确认还原
+                    {tr("确认还原", "Confirm Revert")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmRevert(false)}
                     className="rw-btn rw-btn-ghost py-0.5 px-1 text-caption"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -1959,8 +1968,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   type="button"
                   onClick={() => setConfirmRevert(true)}
                   className="rw-btn rw-btn-ghost p-1"
-                  title="还原未保存修改"
-                  aria-label="还原修改"
+                  title={tr("还原未保存修改", "Revert unsaved changes")}
+                  aria-label={tr("还原修改", "Revert changes")}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
@@ -1971,8 +1980,8 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               type="button"
               onClick={onHandoffToAi}
               className="rw-btn rw-btn-ghost p-1"
-              title="将当前文件移交 AI Studio 审查"
-              aria-label="AI 审查"
+              title={tr("将当前文件移交 AI Studio 审查", "Send file to AI Studio")}
+              aria-label={tr("AI 审查", "AI Review")}
             >
               <Sparkles className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
             </button>
@@ -1982,14 +1991,14 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               onClick={onSave}
               disabled={saving || !isDirty}
               className="rw-btn rw-btn-primary py-0.5 px-2 text-caption ml-0.5"
-              title="原子写入保存 (Ctrl+S)"
+              title={tr("原子写入保存 (Ctrl+S)", "Save file (Ctrl+S)")}
             >
               {saving ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
               ) : (
                 <Save className="w-3 h-3" />
               )}
-              <span>{saving ? "保存中" : "保存"}</span>
+              <span>{saving ? tr("保存中", "Saving") : tr("保存", "Save")}</span>
             </button>
           </div>
         </div>
@@ -2003,21 +2012,21 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               borderColor: "var(--border-subtle)",
             }}
           >
-            <span className="text-micro text-[var(--text-muted)] shrink-0">色板</span>
+            <span className="text-micro text-[var(--text-muted)] shrink-0">{tr("色板", "Colors")}</span>
             {colorSwatches.map((hex) => (
               <button
                 key={hex}
                 type="button"
                 onClick={() => {
                   void navigator.clipboard?.writeText(hex);
-                  onNotify("info", "已复制颜色值", hex);
+                  onNotify("info", tr("已复制颜色值", "Copied color"), hex);
                 }}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] border text-micro font-mono-code text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-subtle)",
                 }}
-                title={`点击复制 ${hex}`}
+                title={tr(`点击复制 ${hex}`, `Click to copy ${hex}`)}
               >
                 <span
                   className="w-2.5 h-2.5 rounded-[2px] border shrink-0"
@@ -2039,7 +2048,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <span className="text-caption text-[var(--text-muted)]">跳转行:列</span>
+            <span className="text-caption text-[var(--text-muted)]">{tr("跳转行:列", "Line:Col")}</span>
             <input
               ref={goLineInputRef}
               type="text"
@@ -2055,7 +2064,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   textareaRef.current?.focus();
                 }
               }}
-              placeholder="如 42 或 42:12"
+              placeholder={tr("如 42 或 42:12", "e.g. 42 or 42:12")}
               className="rw-input w-[110px] py-0.5 px-1.5 font-mono-code text-footnote"
             />
             <button
@@ -2063,13 +2072,13 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               onClick={commitGoLine}
               className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
             >
-              跳转
+              {tr("跳转", "Go")}
             </button>
             <button
               type="button"
               onClick={() => setGoLineOpen(false)}
               className="rw-btn rw-btn-ghost p-0.5"
-              aria-label="关闭跳转行"
+              aria-label={tr("关闭跳转行", "Close Go to Line")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -2091,7 +2100,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 type="button"
                 onClick={() => setReplaceOpen((v) => !v)}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
-                title={replaceOpen ? "收起替换栏" : "展开替换栏"}
+                title={replaceOpen ? tr("收起替换栏", "Hide replace") : tr("展开替换栏", "Show replace")}
               >
                 {replaceOpen ? (
                   <ChevronDown className="w-3 h-3" />
@@ -2117,7 +2126,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     textareaRef.current?.focus();
                   }
                 }}
-                placeholder="查找..."
+                placeholder={tr("查找...", "Find...")}
                 className="rw-input flex-1 min-w-0 py-0.5 px-2 font-mono-code text-footnote"
               />
               <button
@@ -2136,7 +2145,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                         color: "var(--text-muted)",
                       }
                 }
-                title="区分大小写"
+                title={tr("区分大小写", "Match case")}
               >
                 Aa
               </button>
@@ -2156,7 +2165,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                         color: "var(--text-muted)",
                       }
                 }
-                title="全词匹配"
+                title={tr("全词匹配", "Match whole word")}
               >
                 W
               </button>
@@ -2176,7 +2185,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                         color: "var(--text-muted)",
                       }
                 }
-                title="正则表达式"
+                title={tr("正则表达式", "Use regular expression")}
               >
                 .*
               </button>
@@ -2192,11 +2201,11 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 }}
               >
                 {compiledFind.error
-                  ? "正则语法错误"
+                  ? tr("正则语法错误", "Invalid regex")
                   : !findQuery
-                    ? "输入关键词"
+                    ? tr("输入关键词", "Type to search")
                     : matches.length === 0
-                      ? "无匹配"
+                      ? tr("无匹配", "No matches")
                       : `${activeMatchIdx + 1} / ${matches.length}`}
               </span>
               <div className="flex items-center gap-0.5 shrink-0">
@@ -2205,7 +2214,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   disabled={matches.length === 0}
                   onClick={() => jumpToMatch(activeMatchIdx - 1)}
                   className="rw-btn rw-btn-ghost p-0.5"
-                  title="上一处 (Shift+Enter)"
+                  title={tr("上一处 (Shift+Enter)", "Previous match (Shift+Enter)")}
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                 </button>
@@ -2214,7 +2223,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   disabled={matches.length === 0}
                   onClick={() => jumpToMatch(activeMatchIdx + 1)}
                   className="rw-btn rw-btn-ghost p-0.5"
-                  title="下一处 (Enter)"
+                  title={tr("下一处 (Enter)", "Next match (Enter)")}
                 >
                   <ChevronDown className="w-3.5 h-3.5" />
                 </button>
@@ -2225,7 +2234,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     textareaRef.current?.focus();
                   }}
                   className="rw-btn rw-btn-ghost p-0.5"
-                  title="关闭 (Esc)"
+                  title={tr("关闭 (Esc)", "Close (Esc)")}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2248,7 +2257,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       textareaRef.current?.focus();
                     }
                   }}
-                  placeholder="替换为..."
+                  placeholder={tr("替换为...", "Replace with...")}
                   className="rw-input flex-1 min-w-0 py-0.5 px-2 font-mono-code text-footnote"
                 />
                 <button
@@ -2256,19 +2265,19 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   disabled={matches.length === 0}
                   onClick={handleReplaceOne}
                   className="rw-btn py-0.5 px-2 text-caption shrink-0"
-                  title="替换当前"
+                  title={tr("替换当前", "Replace current")}
                 >
                   <Replace className="w-3 h-3" />
-                  替换
+                  {tr("替换", "Replace")}
                 </button>
                 <button
                   type="button"
                   disabled={matches.length === 0}
                   onClick={handleReplaceAll}
                   className="rw-btn rw-btn-primary py-0.5 px-2 text-caption shrink-0"
-                  title="全部替换"
+                  title={tr("全部替换", "Replace all")}
                 >
-                  全部
+                  {tr("全部", "All")}
                 </button>
               </div>
             )}
@@ -2310,7 +2319,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 type="button"
                 onClick={() => setNavPopover(null)}
                 className="rw-btn rw-btn-ghost p-0.5 shrink-0"
-                aria-label="关闭结果"
+                aria-label={tr("关闭结果", "Close results")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2319,11 +2328,11 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
               {navPopover.loading ? (
                 <div className="py-6 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
-                  正在搜索...
+                  {tr("正在搜索...", "Searching...")}
                 </div>
               ) : navPopover.items.length === 0 ? (
                 <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                  未找到匹配项
+                  {tr("未找到匹配项", "No matches found")}
                 </div>
               ) : (
                 navPopover.items.map((item, idx) => (
@@ -2461,7 +2470,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                   autoCapitalize="off"
                   autoCorrect="off"
                   wrap={wordWrap ? "soft" : "off"}
-                  aria-label={`编辑 ${filePath}`}
+                  aria-label={tr(`编辑 ${filePath}`, `Edit ${filePath}`)}
                   className="absolute inset-0 w-full h-full m-0 border-0 outline-none resize-none overflow-auto rw-scroll bg-transparent font-mono-code"
                   style={{
                     padding: `${EDITOR_PAD_PX}px`,
@@ -2517,7 +2526,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析 SQL 结构...
+                    {tr("正在解析 SQL 结构...", "Parsing SQL schema...")}
                   </div>
                 )
               ) : previewSpec.kind === "table" ? (
@@ -2529,12 +2538,12 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                     totalRows={inspection.payload.totalRows}
                     truncated={inspection.payload.truncated}
                     delimiterLabel={inspection.payload.delimiter === "\t" ? "TAB" : inspection.payload.delimiter}
-                    onCopyCell={(v) => onNotify("info", "已复制单元格", v)}
+                    onCopyCell={(v) => onNotify("info", tr("已复制单元格", "Copied cell"), v)}
                   />
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析表格数据...
+                    {tr("正在解析表格数据...", "Parsing table data...")}
                   </div>
                 )
               ) : previewSpec.kind === "tree" ? (
@@ -2549,7 +2558,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       if (previewLayout === "preview") setPreviewLayout("split");
                       window.requestAnimationFrame(() => scrollLineIntoView(ln, 1));
                     }}
-                    onCopyPath={(p) => onNotify("info", "已复制节点路径", p)}
+                    onCopyPath={(p) => onNotify("info", tr("已复制节点路径", "Copied path"), p)}
                   />
                 ) : inspection && !inspection.valid ? (
                   <div className="flex-1 flex items-center justify-center p-6">
@@ -2558,7 +2567,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                       style={{ backgroundColor: "var(--status-err-soft)", borderColor: "var(--status-err)" }}
                     >
                       <div className="text-body-sm font-semibold" style={{ color: "var(--status-err)" }}>
-                        {inspection.summary || "文档存在语法错误"}
+                        {inspection.summary || tr("文档存在语法错误", "Document contains syntax errors")}
                       </div>
                       {inspection.diagnostics.map((d, idx) => (
                         <button
@@ -2578,7 +2587,7 @@ export const UnifiedCodeEditor = forwardRef<UnifiedCodeEditorHandle, UnifiedCode
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析文档结构...
+                    {tr("正在解析文档结构...", "Parsing document structure...")}
                   </div>
                 )
               ) : null}

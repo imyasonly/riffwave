@@ -6,6 +6,7 @@ import {
   TerminalSquare,
   type LucideIcon,
 } from "lucide-react";
+import type { KeymapActionId } from "@/lib/keymap";
 import type { WorkspaceId } from "@/types/riffwave";
 
 export type RailModuleId = "ai" | "code" | "api" | "ops" | "db";
@@ -28,6 +29,7 @@ export interface RailModuleMeta {
   descZh: string;
   descEn: string;
   shortcut: string;
+  keymapAction: KeymapActionId;
   icon: LucideIcon;
 }
 
@@ -41,7 +43,8 @@ export const RAIL_MODULES: readonly RailModuleMeta[] = [
     labelEn: "AI Studio · Threads & Routing",
     descZh: "多会话对话、模型路由与 Agent 协作",
     descEn: "Multi-thread chat, routing & agent workflows",
-    shortcut: "Alt+1",
+    shortcut: "Ctrl+Alt+1",
+    keymapAction: "workbench.navAi",
     icon: MessageSquare,
   },
   {
@@ -53,7 +56,8 @@ export const RAIL_MODULES: readonly RailModuleMeta[] = [
     labelEn: "Code & Git · Files, Diff & History",
     descZh: "代码编辑、词级 Diff 与 Git 提交图谱",
     descEn: "Editor, word-level diff & Git history",
-    shortcut: "Alt+2",
+    shortcut: "Ctrl+Alt+2",
+    keymapAction: "workbench.navCode",
     icon: Code2,
   },
   {
@@ -65,7 +69,8 @@ export const RAIL_MODULES: readonly RailModuleMeta[] = [
     labelEn: "API Lab · Native HTTP Client",
     descZh: "本地 HTTP 接口调试与路由自动发现",
     descEn: "Native HTTP testing & route discovery",
-    shortcut: "Alt+3",
+    shortcut: "Ctrl+Alt+4",
+    keymapAction: "workbench.navApi",
     icon: TerminalSquare,
   },
   {
@@ -77,7 +82,8 @@ export const RAIL_MODULES: readonly RailModuleMeta[] = [
     labelEn: "Deploy & Ops · Servers & Logs",
     descZh: "SSH 主机、SFTP 文件、隧道与日志监控",
     descEn: "SSH hosts, SFTP, tunnels & log tailing",
-    shortcut: "Alt+4",
+    shortcut: "Ctrl+Alt+5",
+    keymapAction: "workbench.navOps",
     icon: Rocket,
   },
   {
@@ -89,7 +95,8 @@ export const RAIL_MODULES: readonly RailModuleMeta[] = [
     labelEn: "DB Studio · Database Manager",
     descZh: "8 大主流数据库查询、浏览与 DB MCP",
     descEn: "8 database engines, browser & DB MCP",
-    shortcut: "Alt+5",
+    shortcut: "Ctrl+Alt+6",
+    keymapAction: "workbench.navDb",
     icon: Database,
   },
 ] as const;

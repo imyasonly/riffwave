@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 export interface SegmentedTabItem<T extends string> {
   id: T;
@@ -28,8 +29,10 @@ export function SegmentedTabs<T extends string>({
   items,
   activeId,
   onChange,
-  ariaLabel = "子视图切换",
+  ariaLabel,
 }: SegmentedTabsProps<T>) {
+  const { tr } = useI18n();
+  const resolvedAriaLabel = ariaLabel ?? tr("子视图切换", "Switch view");
   const containerRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean }>({
@@ -67,7 +70,7 @@ export function SegmentedTabs<T extends string>({
     <div
       ref={containerRef}
       role="tablist"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
       className="relative inline-flex items-center gap-0.5 p-0.5 rounded-[var(--radius-sm)] border"
       style={{
         backgroundColor: "var(--bg-inset)",
@@ -146,6 +149,7 @@ export function NoHostsEmptyState({
   onGoToDeploy,
   recipeCount = 0,
 }: NoHostsEmptyStateProps) {
+  const { tr } = useI18n();
   return (
     <div className="flex-1 flex items-center justify-center p-6 min-h-0 overflow-y-auto rw-scroll">
       <div
@@ -168,10 +172,15 @@ export function NoHostsEmptyState({
 
         <div className="space-y-1.5">
           <h2 className="text-title font-semibold text-[var(--text-primary)] m-0">
-            添加第一台远程服务器 / VPS
+            {tr("添加第一台远程服务器 / VPS", "Add Your First Remote Server / VPS")}
           </h2>
           <p className="text-body-sm text-[var(--text-secondary)] leading-relaxed m-0">
-            通过纯 Rust <code className="font-mono-code px-1 py-0.5 rounded text-footnote" style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}>russh</code> 直连远程节点，无需在服务器安装任何 Agent，即可完成实时探针监控、交互式 SSH 终端、双栏 SFTP 传输与一键发布。
+            {tr("通过纯 Rust ", "Connect directly to remote nodes via pure Rust ")}
+            <code className="font-mono-code px-1 py-0.5 rounded text-footnote" style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}>russh</code>
+            {tr(
+              " 直连远程节点，无需在服务器安装任何 Agent，即可完成实时探针监控、交互式 SSH 终端、双栏 SFTP 传输与一键发布。",
+              " with zero server-side agent required — get live metrics, interactive SSH terminal, dual-pane SFTP, and one-click deploys."
+            )}
           </p>
         </div>
 
@@ -184,11 +193,11 @@ export function NoHostsEmptyState({
         >
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
-            <span>支持 Ed25519 / RSA 私钥与密码认证，配置仅保存在本机</span>
+            <span>{tr("支持 Ed25519 / RSA 私钥与密码认证，配置仅保存在本机", "Supports Ed25519 / RSA keys and password auth; configs stay local")}</span>
           </div>
           <div className="flex items-center gap-2">
             <Terminal className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-            <span>支持线上报错日志一键回传 AI Studio 辅助定位修复</span>
+            <span>{tr("支持线上报错日志一键回传 AI Studio 辅助定位修复", "Send production error logs to AI Studio for one-click diagnosis")}</span>
           </div>
         </div>
 
@@ -199,7 +208,7 @@ export function NoHostsEmptyState({
             className="rw-btn rw-btn-primary px-4 py-2 text-body-sm"
           >
             <Plus className="w-4 h-4" />
-            添加远程服务器
+            {tr("添加远程服务器", "Add Server")}
           </button>
           {onGoToDeploy && (
             <button
@@ -208,7 +217,9 @@ export function NoHostsEmptyState({
               className="rw-btn px-3.5 py-2 text-body-sm"
             >
               <Rocket className="w-3.5 h-3.5" />
-              {recipeCount > 0 ? `管理发布配方 (${recipeCount})` : "预先编写发布配方"}
+              {recipeCount > 0
+                ? tr(`管理发布配方 (${recipeCount})`, `Deploy Recipes (${recipeCount})`)
+                : tr("预先编写发布配方", "Create Deploy Recipe")}
             </button>
           )}
         </div>
@@ -234,6 +245,7 @@ export function WebPreviewNoticeCard({
   onEditHost,
   compact = false,
 }: WebPreviewNoticeCardProps) {
+  const { tr } = useI18n();
   const [copied, setCopied] = useState(false);
 
   const handleCopyCmd = async () => {
@@ -279,7 +291,7 @@ export function WebPreviewNoticeCard({
                   border: "1px solid var(--border-subtle)",
                 }}
               >
-                浏览器预览模式
+                {tr("浏览器预览模式", "Browser Preview")}
               </span>
             </div>
             <p className="text-footnote text-[var(--text-secondary)] leading-relaxed m-0">
@@ -303,7 +315,7 @@ export function WebPreviewNoticeCard({
           </code>
           {hostLabel && (
             <span className="text-caption truncate" style={{ color: "var(--text-muted)" }}>
-              · 目标 {hostLabel}
+              {tr(`· 目标 ${hostLabel}`, `· Target ${hostLabel}`)}
             </span>
           )}
         </div>
@@ -311,17 +323,17 @@ export function WebPreviewNoticeCard({
           type="button"
           onClick={() => void handleCopyCmd()}
           className="rw-btn py-1 px-2 text-caption shrink-0"
-          title="复制启动命令"
+          title={tr("复制启动命令", "Copy launch command")}
         >
           {copied ? (
             <>
               <Check className="w-3 h-3 text-[var(--status-ok)]" />
-              <span className="text-[var(--status-ok)]">已复制</span>
+              <span className="text-[var(--status-ok)]">{tr("已复制", "Copied")}</span>
             </>
           ) : (
             <>
               <Copy className="w-3 h-3" />
-              <span>复制命令</span>
+              <span>{tr("复制命令", "Copy")}</span>
             </>
           )}
         </button>
@@ -329,12 +341,15 @@ export function WebPreviewNoticeCard({
 
       <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5">
         <span className="text-footnote text-[var(--text-muted)]">
-          当前已支持持久化管理主机配置与发布配方，启动 Tauri 桌面端后即可直接连通执行。
+          {tr(
+            "当前已支持持久化管理主机配置与发布配方，启动 Tauri 桌面端后即可直接连通执行。",
+            "Host profiles and deploy recipes are saved locally. Launch the Tauri desktop app to connect and execute."
+          )}
         </span>
         <div className="flex items-center gap-2">
           {onEditHost && (
             <button type="button" onClick={onEditHost} className="rw-btn text-footnote py-1">
-              编辑主机配置
+              {tr("编辑主机配置", "Edit Host")}
             </button>
           )}
           {onGoToDeploy && (
@@ -344,7 +359,7 @@ export function WebPreviewNoticeCard({
               className="rw-btn rw-btn-primary text-footnote py-1"
             >
               <Rocket className="w-3 h-3" />
-              管理发布配方
+              {tr("管理发布配方", "Deploy Recipes")}
             </button>
           )}
         </div>

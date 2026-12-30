@@ -264,8 +264,17 @@ CONTAINER ID|NAMES|IMAGE|STATUS
         .expect("docker log cmd");
         assert_eq!(
             docker_cmd,
-            "docker logs --tail 200 --since '15m' 'my-api; rm -rf /' 2>&1"
+            "docker logs --tail 200 --since '15m' -- 'my-api; rm -rf /' 2>&1"
         );
+        assert!(build_log_tail_command(&LogTailOptions {
+            source: LogSource::DockerContainer {
+                container: "--privileged".to_string(),
+            },
+            lines: 50,
+            since: None,
+            filter: None,
+        })
+        .is_err());
 
         let journal_cmd = build_log_tail_command(&LogTailOptions {
             source: LogSource::SystemdUnit {
@@ -288,7 +297,7 @@ CONTAINER ID|NAMES|IMAGE|STATUS
             filter: None,
         })
         .expect("file tail cmd");
-        assert_eq!(file_cmd, "tail -n 120 '/var/log/caddy/access'\\''s.log' 2>&1");
+        assert_eq!(file_cmd, "tail -n 120 -- '/var/log/caddy/access'\\''s.log' 2>&1");
 
         let lines = vec![
             "INFO server listening on :8080".to_string(),

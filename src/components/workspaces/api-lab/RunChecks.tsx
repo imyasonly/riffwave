@@ -1,20 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { ClipboardCheck, ShieldCheck, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { EnvironmentProfile, HttpRequestSpec, RouteContract, RouteField } from "@/types/riffwave";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { buildResolvedUrl } from "./utils";
 import { routeParams } from "./routeGroups";
 import { checkResult, withSessionAuth, type Result, type Rules } from "./checks";
 
+function translateCheckFailure(
+  reason: string,
+  tr: (zh: string, en: string) => string,
+): string {
+  switch (reason) {
+    case "请求失败":
+      return tr("请求失败", "Request failed");
+    case "状态码不匹配":
+      return tr("状态码不匹配", "Status mismatch");
+    case "响应超时":
+      return tr("响应超时", "Timed out");
+    case "字段值不匹配":
+      return tr("字段值不匹配", "Value mismatch");
+    case "JSON 字段不存在":
+      return tr("JSON 字段不存在", "JSON field missing");
+    case "配置或请求失败":
+      return tr("配置或请求失败", "Config or request failed");
+    default:
+      return reason;
+  }
+}
+
 export function ContractView({ data }: { data: RouteContract }) {
+  const { tr } = useI18n();
   const sections: [string, RouteField[]][] = [
-    ["参数", data.params],
-    ["请求体 " + data.requestType, data.requestFields],
-    ["响应 " + data.responseType, data.responseFields],
+    [tr("参数", "Params"), data.params],
+    [tr("请求体 ", "Request ") + data.requestType, data.requestFields],
+    [tr("响应 ", "Response ") + data.responseType, data.responseFields],
   ];
   return (
     <details className="rw-contract">
-      <summary>参数与模型</summary>
+      <summary>{tr("参数与模型", "Params & Schema")}</summary>
       <div className="rw-model rw-scroll">
         {sections.map(([label, items], i) =>
           !items.length && (i === 0 || !label.trim().includes(" ")) ? null : (
@@ -26,7 +50,11 @@ export function ContractView({ data }: { data: RouteContract }) {
                   <code>{f.ty}</code>
                   <small className="ml-auto">
                     {f.location === "field" ? "" : f.location}{" "}
-                    {f.required === null ? "待核对" : f.required ? "必填" : "可选"}
+                    {f.required === null
+                      ? tr("待核对", "Check")
+                      : f.required
+                        ? tr("必填", "Required")
+                        : tr("可选", "Optional")}
                   </small>
                 </div>
               ))}
@@ -47,6 +75,7 @@ interface Props {
   close: () => void;
 }
 export function RunChecks({ requests, env, token, setToken, workspace, close }: Props) {
+  const { tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const stop = useRef(false);
   const [selected, select] = useState<string[]>([]);
@@ -90,7 +119,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
         const spec = withSessionAuth(r, env, token, resolved);
         row = checkResult(r.method, await riffwaveApi.httpExecuteRequest(spec, env, workspace), rules);
       } catch {
-        row = { method: r.method, status: 0, ms: 0, failures: ["配置或请求失败"] };
+        row = { method: r.method, status: 0, ms: 0, failures: [tr("配置或请求失败", "Configuration or request failed")] };
       }
       setResults((prev) => [...prev, { ...row, index: index + 1 }]);
     }
@@ -111,7 +140,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
     <dialog
       className="rw-sheet"
       ref={dialog}
-      aria-label="环境认证与批量测试"
+      aria-label={tr("环境认证与批量测试", "Session auth & batch checks")}
       onCancel={(e) => {
         e.preventDefault();
         if (!busy) close();
@@ -119,10 +148,10 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
     >
       <header>
         <ClipboardCheck size={16} />
-        <strong>批量测试</strong>
+        <strong>{tr("批量测试", "Batch Checks")}</strong>
         <span>{env.name}</span>
         <button
-          aria-label="关闭测试窗口"
+          aria-label={tr("关闭测试窗口", "Close batch checks dialog")}
           className="rw-btn rw-btn-ghost ml-auto"
           disabled={busy}
           onClick={close}
@@ -134,11 +163,11 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
         <fieldset disabled={busy} className="space-y-3">
           <label className="flex items-center gap-2">
             <ShieldCheck size={15} />
-            会话认证
+            {tr("会话认证", "Session Auth")}
             <input
               type="password"
               autoComplete="off"
-              placeholder="Bearer Token（可选）"
+              placeholder={tr("Bearer Token（可选）", "Bearer Token (optional)")}
               value={token}
               className="rw-input flex-1"
               onChange={(e) => {
@@ -148,16 +177,18 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
             />
           </label>
           <p>
-            仅对当前环境 BASE_URL 同源请求生效，关闭自动重定向。请求内的 Authorization
-            优先，禁用该请求头可退出继承。令牌只在内存保留。
+            {tr(
+              "仅对当前环境 BASE_URL 同源请求生效，关闭自动重定向。请求内的 Authorization 优先，禁用该请求头可退出继承。令牌只在内存保留。",
+              "Applies only to requests matching the active BASE_URL origin, with auto-redirects disabled. Request-level Authorization headers take precedence (disable them to inherit). Tokens stay in memory only.",
+            )}
           </p>
           <div className="grid grid-cols-2 gap-2">
             {(
               [
-                ["status", "状态码", "默认 2xx"],
-                ["maxMs", "耗时上限", "毫秒"],
-                ["path", "JSON 字段", "data.items.0.id"],
-                ["expected", "期望值", "留空只检查存在"],
+                ["status", tr("状态码", "Status Code"), tr("默认 2xx", "Default 2xx")],
+                ["maxMs", tr("耗时上限", "Max Latency"), tr("毫秒", "ms")],
+                ["path", tr("JSON 字段", "JSON Path"), "data.items.0.id"],
+                ["expected", tr("期望值", "Expected Value"), tr("留空只检查存在", "Leave blank to check existence")],
               ] as const
             ).map(([key, label, hint]) => (
               <label key={key}>
@@ -177,7 +208,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
           <div className="flex items-center gap-2">
             <input
               className="rw-input flex-1"
-              placeholder="搜索已保存的请求"
+              placeholder={tr("搜索已保存的请求", "Search saved requests")}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
@@ -188,7 +219,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
                 reset();
               }}
             >
-              仅选 GET
+              {tr("仅选 GET", "GET Only")}
             </button>
             <button
               className="rw-btn"
@@ -197,11 +228,11 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
                 reset();
               }}
             >
-              清空
+              {tr("清空", "Clear")}
             </button>
           </div>
           <div className="rw-pick rw-scroll">
-            {!visible.length && <p>请先保存请求，或更换搜索词。</p>}
+            {!visible.length && <p>{tr("请先保存请求，或更换搜索词。", "Save a request first, or try another search.")}</p>}
             {visible.map((r) => (
               <label key={r.id} title={r.url}>
                 <input
@@ -221,14 +252,17 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
         </fieldset>
         {confirm && (
           <p role="alert" style={{ color: "var(--status-warn)" }}>
-            选中项包含可能修改数据的请求，请核对环境和请求后再次确认。
+            {tr(
+              "选中项包含可能修改数据的请求，请核对环境和请求后再次确认。",
+              "Selection includes state-modifying requests. Verify the environment and requests before confirming.",
+            )}
           </p>
         )}
         {!!results.length && (
           <div className="mt-3">
             <strong>
-              {interrupted ? "已请求停止 · " : ""}
-              {report.passed} / {report.total} 通过
+              {interrupted ? tr("已请求停止 · ", "Stopped · ") : ""}
+              {report.passed} / {report.total} {tr("通过", "passed")}
             </strong>
             {results.map((r) => (
               <div key={r.index} className="flex gap-3 py-1">
@@ -239,7 +273,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
                   {r.status || "—"} · {r.ms} ms
                 </code>
                 <span style={{ color: r.failures.length ? "var(--status-err)" : "var(--status-ok)" }}>
-                  {r.failures.join(" · ") || "通过"}
+                  {r.failures.map((f) => translateCheckFailure(f, tr)).join(" · ") || tr("通过", "Pass")}
                 </span>
               </div>
             ))}
@@ -250,14 +284,21 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
         <button
           className="rw-btn"
           disabled={busy || !results.length}
-          onClick={() =>
+          onClick={() => {
+            const localizedReport = {
+              ...report,
+              results: report.results.map((r) => ({
+                ...r,
+                failures: r.failures.map((f) => translateCheckFailure(f, tr)),
+              })),
+            };
             void navigator.clipboard
-              .writeText(JSON.stringify(report, null, 2))
+              .writeText(JSON.stringify(localizedReport, null, 2))
               .then(() => copy(true))
-              .catch(() => copy(false))
-          }
+              .catch(() => copy(false));
+          }}
         >
-          {copied ? "已复制" : "复制脱敏报告"}
+          {copied ? tr("已复制", "Copied") : tr("复制脱敏报告", "Copy Sanitized Report")}
         </button>
         {busy ? (
           <button
@@ -267,7 +308,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
               interrupt(true);
             }}
           >
-            当前请求后停止
+            {tr("当前请求后停止", "Stop After Current")}
           </button>
         ) : (
           <button
@@ -280,7 +321,7 @@ export function RunChecks({ requests, env, token, setToken, workspace, close }: 
             }
             onClick={() => void run()}
           >
-            {confirm ? "确认发送" : "运行所选"} · {jobs.length}
+            {confirm ? tr("确认发送", "Confirm Send") : tr("运行所选", "Run Selected")} · {jobs.length}
           </button>
         )}
       </footer>

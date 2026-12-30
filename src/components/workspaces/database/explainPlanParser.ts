@@ -1,3 +1,4 @@
+import { t, trLang, type AppLanguage } from "@/lib/i18n-core";
 import type { DbEngine } from "@/types/riffwave";
 
 export interface ExplainPlanNode {
@@ -41,7 +42,11 @@ function collectStats(nodes: ExplainPlanNode[]) {
   return { totalNodes, maxCost, maxRows, warnings };
 }
 
-function parsePgJsonNode(obj: Record<string, unknown>, id: string): ExplainPlanNode {
+function parsePgJsonNode(
+  obj: Record<string, unknown>,
+  id: string,
+  pick: (zh: string, en: string) => string
+): ExplainPlanNode {
   const op = String(obj["Node Type"] ?? "Plan");
   const relation = obj["Relation Name"] ? String(obj["Relation Name"]) : undefined;
   const index = obj["Index Name"] ? String(obj["Index Name"]) : undefined;
@@ -65,20 +70,20 @@ function parsePgJsonNode(obj: Record<string, unknown>, id: string): ExplainPlanN
 
   let warning: string | undefined;
   if (op === "Seq Scan" && (rows ?? 0) >= 100) {
-    warning = "全表顺序扫描";
+    warning = pick("全表顺序扫描", "Sequential table scan");
   } else if (op === "Sort" && String(obj["Sort Method"] ?? "").toLowerCase().includes("disk")) {
-    warning = "磁盘外部排序";
+    warning = pick("磁盘外部排序", "External disk sort");
   }
 
   const rawPlans = Array.isArray(obj["Plans"]) ? obj["Plans"] : [];
   const children = rawPlans
     .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === "object"))
-    .map((child, idx) => parsePgJsonNode(child, `${id}.${idx + 1}`));
+    .map((child, idx) => parsePgJsonNode(child, `${id}.${idx + 1}`, pick));
 
   return { id, operation: op, relation, index, cost, rows, actualRows, actualTimeMs, details, warning, children };
 }
 
-function parsePgTextLines(text: string): ExplainPlanNode[] {
+function parsePgTextLines(text: string, pick: (zh: string, en: string) => string): ExplainPlanNode[] {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const root: ExplainPlanNode[] = [];
   const stack: Array<{ indent: number; node: ExplainPlanNode }> = [];
@@ -111,9 +116,9 @@ function parsePgTextLines(text: string): ExplainPlanNode[] {
     const rows = rowsMatch ? Number(rowsMatch[1]) : undefined;
     const warning =
       /seq\s+scan/i.test(operation) && (rows ?? 0) >= 100
-        ? "全表顺序扫描"
+        ? pick("全表顺序扫描", "Sequential table scan")
         : /nested\s+loop/i.test(operation) && (rows ?? 0) >= 1000
-          ? "高行数嵌套循环"
+          ? pick("高行数嵌套循环", "High-row nested loop")
           : undefined;
 
     seq += 1;
@@ -139,7 +144,7 @@ function parsePgTextLines(text: string): ExplainPlanNode[] {
   return root;
 }
 
-function parseMysqlJsonPlan(raw: unknown): ExplainPlanNode[] {
+function parseMysqlJsonPlan(raw: unknown, pick: (zh: string, en: string) => string): ExplainPlanNode[] {
   if (!raw || typeof raw !== "object") return [];
   const rootObj = raw as Record<string, unknown>;
   const qb = (rootObj["query_block"] ?? rootObj) as Record<string, unknown>;
@@ -160,11 +165,11 @@ function parseMysqlJsonPlan(raw: unknown): ExplainPlanNode[] {
       if (t["used_key_parts"]) details.push(`Key Parts: ${String(t["used_key_parts"])}`);
       const warning =
         access === "ALL"
-          ? "全表扫描 (ALL)"
+          ? pick("全表扫描 (ALL)", "Full table scan (ALL)")
           : t["using_filesort"]
-            ? "Filesort 排序"
+            ? pick("Filesort 排序", "Using filesort")
             : t["using_temporary_table"]
-              ? "临时表"
+              ? pick("临时表", "Using temporary table")
               : undefined;
       seq += 1;
       out.push({
@@ -224,7 +229,7 @@ function parseMysqlJsonPlan(raw: unknown): ExplainPlanNode[] {
   return walk(qb, "Table Access");
 }
 
-function parseMysqlPipeOrTabLines(text: string): ExplainPlanNode[] {
+function parseMysqlPipeOrTabLines(text: string, pick: (zh: string, en: string) => string): ExplainPlanNode[] {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (lines.length === 0) return [];
   const nodes: ExplainPlanNode[] = [];
@@ -247,7 +252,7 @@ function parseMysqlPipeOrTabLines(text: string): ExplainPlanNode[] {
       const extra = cells[11] || "";
       const warning =
         accessType === "ALL"
-          ? "全表扫描 (ALL)"
+          ? pick("全表扫描 (ALL)", "Full table scan (ALL)")
           : /filesort/i.test(extra)
             ? "Using filesort"
             : /temporary/i.test(extra)
@@ -271,7 +276,7 @@ function parseMysqlPipeOrTabLines(text: string): ExplainPlanNode[] {
   return nodes;
 }
 
-function parseSqliteExplain(text: string): ExplainPlanNode[] {
+function parseSqliteExplain(text: string, pick: (zh: string, en: string) => string): ExplainPlanNode[] {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
   const byId = new Map<string, { node: ExplainPlanNode; parentId: string }>();
   const roots: ExplainPlanNode[] = [];
@@ -289,7 +294,7 @@ function parseSqliteExplain(text: string): ExplainPlanNode[] {
       const scanMatch = detail.match(/^SCAN\s+(?:TABLE\s+)?([^\s]+)/i);
       const searchMatch = detail.match(/^SEARCH\s+(?:TABLE\s+)?([^\s]+)(?:\s+USING\s+(?:COVERING\s+)?INDEX\s+([^\s(]+))?/i);
       const op = scanMatch ? "SCAN" : searchMatch ? "SEARCH" : detail.split(" ").slice(0, 3).join(" ");
-      const warning = scanMatch && !/COVERING INDEX/i.test(detail) ? "全表扫描 (SCAN)" : undefined;
+      const warning = scanMatch && !/COVERING INDEX/i.test(detail) ? pick("全表扫描 (SCAN)", "Full table scan (SCAN)") : undefined;
       const node: ExplainPlanNode = {
         id: `sq-${id}`,
         operation: op,
@@ -311,7 +316,7 @@ function parseSqliteExplain(text: string): ExplainPlanNode[] {
         relation: scanMatch?.[1] ?? searchMatch?.[1],
         index: searchMatch?.[2],
         details: [detail],
-        warning: scanMatch && !/COVERING INDEX/i.test(detail) ? "全表扫描 (SCAN)" : undefined,
+        warning: scanMatch && !/COVERING INDEX/i.test(detail) ? pick("全表扫描 (SCAN)", "Full table scan (SCAN)") : undefined,
         children: [],
       };
       while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
@@ -360,7 +365,8 @@ function parseGenericLines(text: string): ExplainPlanNode[] {
   return roots;
 }
 
-export function parseExplainPlan(engine: DbEngine, planText: string): ParsedExplainSummary {
+export function parseExplainPlan(engine: DbEngine, planText: string, lang?: AppLanguage): ParsedExplainSummary {
+  const pick = (zh: string, en: string) => (lang ? trLang(lang, zh, en) : t(zh, en));
   const trimmed = planText.trim();
   if (!trimmed) {
     return { nodes: [], totalNodes: 0, maxCost: 0, maxRows: 0, warnings: [] };
@@ -378,14 +384,14 @@ export function parseExplainPlan(engine: DbEngine, planText: string): ParsedExpl
             if (item && typeof item === "object" && "Plan" in item) {
               const plan = (item as Record<string, unknown>)["Plan"];
               if (plan && typeof plan === "object") {
-                return parsePgJsonNode(plan as Record<string, unknown>, `pg-${i + 1}`);
+                return parsePgJsonNode(plan as Record<string, unknown>, `pg-${i + 1}`, pick);
               }
             }
             return null;
           })
           .filter((x): x is ExplainPlanNode => x !== null);
       } else if (engine === "mysql" || engine === "mariadb") {
-        nodes = parseMysqlJsonPlan(parsed);
+        nodes = parseMysqlJsonPlan(parsed, pick);
       }
     } catch {
       // fall through to text parsers
@@ -393,9 +399,9 @@ export function parseExplainPlan(engine: DbEngine, planText: string): ParsedExpl
   }
 
   if (nodes.length === 0) {
-    if (engine === "postgres") nodes = parsePgTextLines(trimmed);
-    else if (engine === "sqlite") nodes = parseSqliteExplain(trimmed);
-    else if (engine === "mysql" || engine === "mariadb") nodes = parseMysqlPipeOrTabLines(trimmed);
+    if (engine === "postgres") nodes = parsePgTextLines(trimmed, pick);
+    else if (engine === "sqlite") nodes = parseSqliteExplain(trimmed, pick);
+    else if (engine === "mysql" || engine === "mariadb") nodes = parseMysqlPipeOrTabLines(trimmed, pick);
   }
   if (nodes.length === 0) {
     nodes = parseGenericLines(trimmed);

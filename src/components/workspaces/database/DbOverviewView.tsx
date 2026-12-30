@@ -14,6 +14,7 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import { WebPreviewNoticeCard } from "@/components/workspaces/deploy-ops/OpsEmptyStates";
+import { useI18n } from "@/lib/i18n";
 import type {
   DbConnectionProfileDto,
   DbObjectSummaryDto,
@@ -59,6 +60,7 @@ export function DbOverviewView({
   onOpenCreateTable,
   onEditConnection,
 }: DbOverviewViewProps) {
+  const { tr } = useI18n();
   const meta = getEngineMeta(connection.engine);
   const isSql = meta.paradigm === "sql";
 
@@ -77,6 +79,9 @@ export function DbOverviewView({
       await riffwaveApi.dbExecuteQuery(connection.id, sql, { maxRows: 1 });
       setConfirmKillId(null);
       onRefresh();
+    } catch (err) {
+      console.error("[DbOverviewView] kill session failed:", err);
+      setConfirmKillId(null);
     } finally {
       setKillingId(null);
     }
@@ -134,8 +139,11 @@ export function DbOverviewView({
       {!isTauri && (
         <WebPreviewNoticeCard
           compact
-          featureTitle={`${meta.name} 实时连接与监控`}
-          featureDescription="数据库连接池、Schema 探测、SQL 查询与 inline 数据编辑均由纯 Rust 异步驱动执行。当前浏览器预览支持管理连接配置与保存查询，启动 Tauri 桌面端即可直连真实数据库。"
+          featureTitle={tr(`${meta.name} 实时连接与监控`, `${meta.name} Live Connection & Monitoring`)}
+          featureDescription={tr(
+            "数据库连接池、Schema 探测、SQL 查询与 inline 数据编辑均由纯 Rust 异步驱动执行。当前浏览器预览支持管理连接配置与保存查询，启动 Tauri 桌面端即可直连真实数据库。",
+            "Connection pooling, schema inspection, SQL queries, and inline data editing run via pure-Rust async drivers. Browser preview supports managing profiles and saved queries; launch the Tauri desktop app to connect to live databases."
+          )}
           hostLabel={connection.name}
           onEditHost={onEditConnection}
         />
@@ -154,14 +162,14 @@ export function DbOverviewView({
           <div className="flex items-center gap-2 shrink-0">
             {onTestConnection && (
               <button type="button" onClick={onTestConnection} className="rw-btn py-1 px-2.5 text-caption">
-                测试连接
+                {tr("测试连接", "Test Connection")}
               </button>
             )}
             <button type="button" onClick={onEditConnection} className="rw-btn py-1 px-2.5 text-caption">
-              编辑连接
+              {tr("编辑连接", "Edit Connection")}
             </button>
             <button type="button" onClick={onRefresh} className="rw-btn py-1 px-2.5 text-caption">
-              重试
+              {tr("重试", "Retry")}
             </button>
           </div>
         </div>
@@ -174,14 +182,14 @@ export function DbOverviewView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
-            <span>引擎版本</span>
+            <span>{tr("引擎版本", "Engine Version")}</span>
             <Database className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           </div>
           <div className="text-body font-semibold text-[var(--text-primary)] truncate" title={metrics?.version}>
-            {metrics?.version || (loadingMetrics ? "探测中..." : meta.name)}
+            {metrics?.version || (loadingMetrics ? tr("探测中...", "Detecting...") : meta.name)}
           </div>
           <div className="text-micro font-mono-code text-[var(--text-muted)] truncate">
-            {connection.latencyMs ? `RTT ${connection.latencyMs} ms` : meta.subtitle}
+            {connection.latencyMs ? `RTT ${connection.latencyMs} ms` : tr(meta.subtitle, meta.subtitleEn)}
           </div>
         </div>
 
@@ -190,14 +198,14 @@ export function DbOverviewView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
-            <span>运行时间</span>
+            <span>{tr("运行时间", "Uptime")}</span>
             <Clock className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
           </div>
           <div className="text-title font-semibold font-mono-code tabular-nums text-[var(--text-primary)]">
             {formatUptime(metrics?.uptimeSeconds)}
           </div>
           <div className="text-micro text-[var(--text-muted)]">
-            {metrics?.collectedAt ? `采集于 ${metrics.collectedAt.slice(11, 19)}` : "尚未采集"}
+            {metrics?.collectedAt ? tr(`采集于 ${metrics.collectedAt.slice(11, 19)}`, `Collected at ${metrics.collectedAt.slice(11, 19)}`) : tr("尚未采集", "Not collected yet")}
           </div>
         </div>
 
@@ -206,7 +214,7 @@ export function DbOverviewView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
-            <span>活跃连接数</span>
+            <span>{tr("活跃连接数", "Active Connections")}</span>
             <Activity className="w-3.5 h-3.5 text-[var(--status-ok)]" />
           </div>
           <div className="text-title font-semibold font-mono-code tabular-nums text-[var(--text-primary)]">
@@ -220,8 +228,8 @@ export function DbOverviewView({
           </div>
           <div className="text-micro text-[var(--text-muted)]">
             {typeof metrics?.cacheHitRatio === "number"
-              ? `缓存命中率 ${metrics.cacheHitRatio}%`
-              : `库数 ${metrics?.databaseCount ?? schemaTree?.databases.length ?? "—"}`}
+              ? tr(`缓存命中率 ${metrics.cacheHitRatio}%`, `Cache hit ${metrics.cacheHitRatio}%`)
+              : tr(`库数 ${metrics?.databaseCount ?? schemaTree?.databases.length ?? "—"}`, `Databases ${metrics?.databaseCount ?? schemaTree?.databases.length ?? "—"}`)}
           </div>
         </div>
 
@@ -230,14 +238,17 @@ export function DbOverviewView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
-            <span>内存 / 存储规模</span>
+            <span>{tr("内存 / 存储规模", "Memory / Storage")}</span>
             <HardDrive className="w-3.5 h-3.5 text-[var(--accent-violet)]" />
           </div>
           <div className="text-title font-semibold font-mono-code tabular-nums text-[var(--text-primary)]">
-            {metrics?.memoryUsedBytes ? formatDbBytes(metrics.memoryUsedBytes) : `${totalTables} 对象`}
+            {metrics?.memoryUsedBytes ? formatDbBytes(metrics.memoryUsedBytes) : tr(`${totalTables} 对象`, `${totalTables} objects`)}
           </div>
           <div className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-            {schemaTree?.databases.length ?? 0} 个数据库 · {totalTables} 个表/集合
+            {tr(
+              `${schemaTree?.databases.length ?? 0} 个数据库 · ${totalTables} 个表/集合`,
+              `${schemaTree?.databases.length ?? 0} databases · ${totalTables} tables/collections`
+            )}
           </div>
         </div>
       </div>
@@ -252,10 +263,13 @@ export function DbOverviewView({
         >
           <div className="flex items-center gap-2 text-body-sm font-semibold text-[var(--text-primary)]">
             <TerminalSquare className="w-4 h-4 text-[var(--accent-primary)]" />
-            打开查询控制台
+            {tr("打开查询控制台", "Open Query Console")}
           </div>
           <div className="text-caption text-[var(--text-muted)]">
-            可拖拽分栏 · 别名/列自动补全 · AI 写 SQL · 可视化 EXPLAIN
+            {tr(
+              "可拖拽分栏 · 别名/列自动补全 · AI 写 SQL · 可视化 EXPLAIN",
+              "Resizable split · Alias/column autocomplete · AI SQL · Visual EXPLAIN"
+            )}
           </div>
         </button>
 
@@ -268,17 +282,17 @@ export function DbOverviewView({
           <div className="flex items-center gap-2 text-body-sm font-semibold text-[var(--text-primary)]">
             <Table2 className="w-4 h-4 text-[var(--accent-cyan)]" />
             {connection.engine === "redis"
-              ? "浏览 Redis Keys"
+              ? tr("浏览 Redis Keys", "Browse Redis Keys")
               : connection.engine === "mongodb"
-                ? "浏览 MongoDB 集合"
-                : "浏览表数据与结构"}
+                ? tr("浏览 MongoDB 集合", "Browse MongoDB Collections")
+                : tr("浏览表数据与结构", "Browse Data & Schema")}
           </div>
           <div className="text-caption text-[var(--text-muted)]">
             {connection.engine === "redis"
-              ? "命名空间树、TTL 预设、Hash/List/Set/ZSet 可视化编辑"
+              ? tr("命名空间树、TTL 预设、Hash/List/Set/ZSet 可视化编辑", "Namespace tree, TTL presets, visual Hash/List/Set/ZSet editor")
               : connection.engine === "mongodb"
-                ? "Find/Aggregate 查询、文档增删改克隆与索引查看"
-                : "多标签切换、键盘导航、外键跳转、批量删除与克隆"}
+                ? tr("Find/Aggregate 查询、文档增删改克隆与索引查看", "Find/Aggregate queries, document CRUD & clone, index viewer")
+                : tr("多标签切换、键盘导航、外键跳转、批量删除与克隆", "Multi-tab grid, keyboard nav, FK jump, batch delete & clone")}
           </div>
         </button>
 
@@ -291,10 +305,13 @@ export function DbOverviewView({
           >
             <div className="flex items-center gap-2 text-body-sm font-semibold text-[var(--text-primary)]">
               <Plus className="w-4 h-4 text-[var(--status-ok)]" />
-              可视化新建表
+              {tr("可视化新建表", "Create Table Visually")}
             </div>
             <div className="text-caption text-[var(--text-muted)]">
-              配置字段、主键、自增与默认值，实时预览方言 DDL 一键建表
+              {tr(
+                "配置字段、主键、自增与默认值，实时预览方言 DDL 一键建表",
+                "Configure columns, PK, auto-increment & defaults with live dialect DDL preview"
+              )}
             </div>
           </button>
         ) : (
@@ -307,10 +324,10 @@ export function DbOverviewView({
           >
             <div className="flex items-center gap-2 text-body-sm font-semibold text-[var(--text-primary)]">
               <RefreshCw className={`w-4 h-4 text-[var(--status-ok)] ${loadingMetrics ? "animate-spin" : ""}`} />
-              刷新监控与 Schema
+              {tr("刷新监控与 Schema", "Refresh Metrics & Schema")}
             </div>
             <div className="text-caption text-[var(--text-muted)]">
-              重新采集连接池状态、活跃会话与对象统计
+              {tr("重新采集连接池状态、活跃会话与对象统计", "Re-collect pool status, active sessions, and object stats")}
             </div>
           </button>
         )}
@@ -324,10 +341,10 @@ export function DbOverviewView({
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-              {connection.engine === "mongodb" ? "集合速览" : "表与视图速览"}
+              {connection.engine === "mongodb" ? tr("集合速览", "Top Collections") : tr("表与视图速览", "Top Tables & Views")}
             </h3>
             <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-              显示 Top {topObjects.length} / {totalTables}
+              {tr(`显示 Top ${topObjects.length} / ${totalTables}`, `Top ${topObjects.length} / ${totalTables}`)}
             </span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
@@ -366,7 +383,7 @@ export function DbOverviewView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-            引擎核心状态指标
+            {tr("引擎核心状态指标", "Engine Status Metrics")}
           </h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
             {metrics.extra.map(([k, v]) => (
@@ -396,7 +413,7 @@ export function DbOverviewView({
         >
           <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0 flex items-center gap-2">
             <Play className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-            活跃会话 / Processlist
+            {tr("活跃会话 / Processlist", "Active Sessions / Processlist")}
             <span className="text-caption font-normal font-mono-code tabular-nums text-[var(--text-muted)]">
               ({filteredSessions.length})
             </span>
@@ -408,7 +425,7 @@ export function DbOverviewView({
                 type="text"
                 value={sessionSearch}
                 onChange={(e) => setSessionSearch(e.target.value)}
-                placeholder="筛选用户/库/语句..."
+                placeholder={tr("筛选用户/库/语句...", "Filter user / DB / query...")}
                 className="rw-input py-0.5 pl-6 pr-2 text-caption w-[160px]"
               />
             </div>
@@ -416,9 +433,9 @@ export function DbOverviewView({
               value={autoRefreshSec}
               onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
               className="rw-input py-0.5 px-1.5 text-micro font-mono-code"
-              title="监控自动刷新"
+              title={tr("监控自动刷新", "Auto-refresh interval")}
             >
-              <option value={0}>关闭刷新</option>
+              <option value={0}>{tr("关闭刷新", "Manual")}</option>
               <option value={5}>5s</option>
               <option value={15}>15s</option>
             </select>
@@ -427,23 +444,23 @@ export function DbOverviewView({
 
         {!filteredSessions.length ? (
           <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-            {sessionSearch ? "没有匹配的活跃会话" : "暂无其他活跃会话"}
+            {sessionSearch ? tr("没有匹配的活跃会话", "No matching active sessions") : tr("暂无其他活跃会话", "No other active sessions")}
           </div>
         ) : (
           <div className="overflow-x-auto rw-scroll">
             <table className="w-full border-collapse text-left min-w-[600px]">
-              <caption className="sr-only">当前数据库活跃会话列表</caption>
+              <caption className="sr-only">{tr("当前数据库活跃会话列表", "Active database sessions")}</caption>
               <thead>
                 <tr
                   className="border-b text-caption text-[var(--text-muted)]"
                   style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
                 >
                   <th scope="col" className="py-2 px-3 font-medium">ID</th>
-                  <th scope="col" className="py-2 px-3 font-medium">用户</th>
-                  <th scope="col" className="py-2 px-3 font-medium">数据库</th>
-                  <th scope="col" className="py-2 px-3 font-medium">状态</th>
-                  <th scope="col" className="py-2 px-3 font-medium text-right">耗时</th>
-                  <th scope="col" className="py-2 px-3 font-medium">当前语句（点击展开）</th>
+                  <th scope="col" className="py-2 px-3 font-medium">{tr("用户", "User")}</th>
+                  <th scope="col" className="py-2 px-3 font-medium">{tr("数据库", "Database")}</th>
+                  <th scope="col" className="py-2 px-3 font-medium">{tr("状态", "State")}</th>
+                  <th scope="col" className="py-2 px-3 font-medium text-right">{tr("耗时", "Duration")}</th>
+                  <th scope="col" className="py-2 px-3 font-medium">{tr("当前语句（点击展开）", "Current Statement (click to expand)")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -499,19 +516,19 @@ export function DbOverviewView({
                                 className="rw-btn py-0.5 px-2 text-micro"
                               >
                                 {copiedId === s.id ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                                {copiedId === s.id ? "已复制" : "复制 SQL"}
+                                {copiedId === s.id ? tr("已复制", "Copied") : tr("复制 SQL", "Copy SQL")}
                               </button>
                               {onOpenQueryWithSql && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onOpenQueryWithSql(s.query, `会话 ${s.id}`);
+                                    onOpenQueryWithSql(s.query, tr(`会话 ${s.id}`, `Session ${s.id}`));
                                   }}
                                   className="rw-btn py-0.5 px-2 text-micro"
                                 >
                                   <TerminalSquare className="w-3 h-3" />
-                                  在查询台打开
+                                  {tr("在查询台打开", "Open in Console")}
                                 </button>
                               )}
                               {!connection.readOnly && buildKillSessionSql(connection.engine, s.id) && (
@@ -526,7 +543,7 @@ export function DbOverviewView({
                                       }}
                                       className="rw-btn rw-btn-danger py-0.5 px-2 text-micro"
                                     >
-                                      {killingId === s.id ? "终止中..." : "确认终止会话"}
+                                      {killingId === s.id ? tr("终止中...", "Killing...") : tr("确认终止会话", "Confirm Kill")}
                                     </button>
                                     <button
                                       type="button"
@@ -536,7 +553,7 @@ export function DbOverviewView({
                                       }}
                                       className="rw-btn py-0.5 px-2 text-micro"
                                     >
-                                      取消
+                                      {tr("取消", "Cancel")}
                                     </button>
                                   </span>
                                 ) : (
@@ -548,7 +565,7 @@ export function DbOverviewView({
                                     }}
                                     className="rw-btn rw-btn-danger py-0.5 px-2 text-micro ml-auto"
                                   >
-                                    终止会话 (KILL)
+                                    {tr("终止会话 (KILL)", "Kill Session")}
                                   </button>
                                 )
                               )}

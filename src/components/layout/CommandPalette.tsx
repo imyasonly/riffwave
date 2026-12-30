@@ -31,6 +31,7 @@ import { loadThreads } from "@/components/workspaces/ai-studio/storage";
 import { useActiveEditorStatus } from "@/lib/editor-status-store";
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { getThemePresetCopy, useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { isTabEnabled } from "@/lib/modules";
 import { riffwaveApi } from "@/lib/riffwave-api";
@@ -59,13 +60,20 @@ function detectMode(raw: string): { mode: OmnibarMode; query: string } {
   return { mode: "all", query: raw.trim() };
 }
 
-const MODE_LABELS: Record<OmnibarMode, string> = {
-  all: "全部",
-  commands: "命令",
-  symbols: "符号",
-  search: "全文搜索",
-  line: "跳行",
-};
+function getModeLabel(mode: OmnibarMode, tr: (zh: string, en: string) => string): string {
+  switch (mode) {
+    case "all":
+      return tr("全部", "All");
+    case "commands":
+      return tr("命令", "Commands");
+    case "symbols":
+      return tr("符号", "Symbols");
+    case "search":
+      return tr("全文搜索", "Search");
+    case "line":
+      return tr("跳行", "Go to Line");
+  }
+}
 
 export function CommandPalette() {
   const {
@@ -95,6 +103,7 @@ export function CommandPalette() {
     checkForUpdates,
   } = useWorkbench();
   const { formatShortcut, openKeymapModal, presetShortName } = useKeymap();
+  const { lang, tr } = useI18n();
   const activeEditorStatus = useActiveEditorStatus();
 
   const [rawQuery, setRawQuery] = useState("");
@@ -144,13 +153,21 @@ export function CommandPalette() {
   }, [activeEditorStatus?.content, activeEditorStatus?.language, commandPaletteOpen, mode]);
 
   const commands = useMemo<OmnibarItem[]>(() => {
+    const navGroup = tr("模块导航", "Navigation");
+    const settingsGroup = tr("设置与外观", "Settings & Appearance");
+    const workspaceGroup = tr("项目与工作区", "Project & Workspace");
+    const aiGroup = tr("AI Studio 与路由", "AI Studio & Routing");
+    const terminalGroup = tr("终端与控制台", "Terminal & Console");
+    const checkpointGroup = tr("安全存档", "Checkpoints");
+    const themeGroup = tr("外观主题", "Appearance Themes");
+
     const navItems: OmnibarItem[] = [
-      { id: "cmd-ai", kind: "command", group: "模块导航", label: "前往 AI Studio（对话与多协议编排）", shortcut: formatShortcut("workbench.navAi"), icon: MessageSquare, run: () => setActiveTab("ai") },
-      { id: "cmd-code", kind: "command", group: "模块导航", label: "前往 Code & Diff（Monaco 与词级比对）", shortcut: formatShortcut("workbench.navCode"), icon: Code2, run: () => setActiveTab("code") },
-      { id: "cmd-git", kind: "command", group: "模块导航", label: "前往 Git Pro（提交图谱与 3-Way 合并）", shortcut: formatShortcut("workbench.navGit"), icon: GitBranch, run: () => setActiveTab("git") },
-      { id: "cmd-api", kind: "command", group: "模块导航", label: "前往 API Lab（原生接口调试）", shortcut: formatShortcut("workbench.navApi"), icon: TerminalSquare, run: () => setActiveTab("api") },
-      { id: "cmd-ops", kind: "command", group: "模块导航", label: "前往 Deploy & Ops（服务器与 SFTP）", shortcut: formatShortcut("workbench.navOps"), icon: Rocket, run: () => setActiveTab("ops") },
-      { id: "cmd-db", kind: "command", group: "模块导航", label: "前往 DB Studio（多数据库查询、数据浏览与 MCP）", shortcut: formatShortcut("workbench.navDb"), icon: Database, run: () => setActiveTab("db") },
+      { id: "cmd-ai", kind: "command", group: navGroup, label: tr("前往 AI Studio（对话与多协议编排）", "Go to AI Studio (Chat & Multi-Protocol Orchestration)"), shortcut: formatShortcut("workbench.navAi"), icon: MessageSquare, run: () => setActiveTab("ai") },
+      { id: "cmd-code", kind: "command", group: navGroup, label: tr("前往 Code & Diff（Monaco 与词级比对）", "Go to Code & Diff (Monaco & Word Diff)"), shortcut: formatShortcut("workbench.navCode"), icon: Code2, run: () => setActiveTab("code") },
+      { id: "cmd-git", kind: "command", group: navGroup, label: tr("前往 Git Pro（提交图谱与 3-Way 合并）", "Go to Git Pro (Commit Graph & 3-Way Merge)"), shortcut: formatShortcut("workbench.navGit"), icon: GitBranch, run: () => setActiveTab("git") },
+      { id: "cmd-api", kind: "command", group: navGroup, label: tr("前往 API Lab（原生接口调试）", "Go to API Lab (Native HTTP Client)"), shortcut: formatShortcut("workbench.navApi"), icon: TerminalSquare, run: () => setActiveTab("api") },
+      { id: "cmd-ops", kind: "command", group: navGroup, label: tr("前往 Deploy & Ops（服务器与 SFTP）", "Go to Deploy & Ops (Servers & SFTP)"), shortcut: formatShortcut("workbench.navOps"), icon: Rocket, run: () => setActiveTab("ops") },
+      { id: "cmd-db", kind: "command", group: navGroup, label: tr("前往 DB Studio（多数据库查询、数据浏览与 MCP）", "Go to DB Studio (Multi-DB Query, Browser & MCP)"), shortcut: formatShortcut("workbench.navDb"), icon: Database, run: () => setActiveTab("db") },
     ];
     const navTabByCmd: Record<string, "ai" | "code" | "git" | "api" | "ops" | "db"> = {
       "cmd-ai": "ai",
@@ -162,16 +179,19 @@ export function CommandPalette() {
     };
     const base: OmnibarItem[] = [
       ...navItems.filter((item) => isTabEnabled(navTabByCmd[item.id], enabledModules)),
-      { id: "cmd-manage-modules", kind: "command", group: "设置与外观", label: "管理工作区模块（显示 / 隐藏 AI、Code、API、Ops、DB）", icon: SlidersHorizontal, run: () => openSettings("appearance", "modules") },
-      { id: "cmd-home", kind: "command", group: "项目与工作区", label: "打开项目启动台（切换 / 无项目对话）", icon: Home, run: () => setLaunchpadOpen(true) },
-      { id: "cmd-open-folder", kind: "command", group: "项目与工作区", label: "打开本地项目目录...", icon: FolderOpen, run: () => void pickWorkspace() },
-      { id: "cmd-open-file", kind: "command", group: "项目与工作区", label: "打开本地文件（支持大文件 / 日志 / PDF / Office）...", icon: FileText, run: () => void pickAndOpenFiles() },
-      { id: "cmd-settings", kind: "command", group: "设置与外观", label: "打开设置中心（主题、字体、自动保存）", shortcut: "Ctrl+,", icon: Settings, run: () => openSettings("appearance") },
+      { id: "cmd-manage-modules", kind: "command", group: settingsGroup, label: tr("管理工作区模块（显示 / 隐藏 AI、Code、API、Ops、DB）", "Manage Workbench Modules (Show/Hide AI, Code, API, Ops, DB)"), icon: SlidersHorizontal, run: () => openSettings("appearance", "modules") },
+      { id: "cmd-home", kind: "command", group: workspaceGroup, label: tr("打开项目启动台（切换 / 无项目对话）", "Open Launchpad (Switch Project / Scratchpad)"), icon: Home, run: () => setLaunchpadOpen(true) },
+      { id: "cmd-open-folder", kind: "command", group: workspaceGroup, label: tr("打开本地项目目录...", "Open Local Project Folder..."), icon: FolderOpen, run: () => void pickWorkspace() },
+      { id: "cmd-open-file", kind: "command", group: workspaceGroup, label: tr("打开本地文件（支持大文件 / 日志 / PDF / Office）...", "Open Local File (Large Files / Logs / PDF / Office)..."), icon: FileText, run: () => void pickAndOpenFiles() },
+      { id: "cmd-settings", kind: "command", group: settingsGroup, label: tr("打开设置中心（主题、字体、自动保存）", "Open Settings (Theme, Fonts, Auto Save)"), shortcut: "Ctrl+,", icon: Settings, run: () => openSettings("appearance") },
       {
         id: "cmd-check-updates",
         kind: "command",
-        group: "设置与外观",
-        label: `检查软件更新（当前 v${updateSnapshot?.currentVersion ?? "0.2.0"}）`,
+        group: settingsGroup,
+        label: tr(
+          `检查软件更新（当前 v${updateSnapshot?.currentVersion ?? "0.2.0"}）`,
+          `Check for Updates (current v${updateSnapshot?.currentVersion ?? "0.2.0"})`
+        ),
         icon: Search,
         run: () => {
           openSettings("about");
@@ -181,18 +201,21 @@ export function CommandPalette() {
       {
         id: "cmd-autosave",
         kind: "command",
-        group: "设置与外观",
-        label: preferences.autoSave === "off" ? "开启自动保存（延迟 1 秒）" : "关闭自动保存",
+        group: settingsGroup,
+        label:
+          preferences.autoSave === "off"
+            ? tr("开启自动保存（延迟 1 秒）", "Enable Auto Save (1s delay)")
+            : tr("关闭自动保存", "Disable Auto Save"),
         icon: Settings,
         run: () => updatePreferences({ autoSave: preferences.autoSave === "off" ? "afterDelay" : "off" }),
       },
-      { id: "cmd-keymap", kind: "command", group: "设置与外观", label: `打开快捷键设置（当前：${presetShortName}）`, shortcut: formatShortcut("workbench.keymapSettings"), icon: Keyboard, run: () => openKeymapModal() },
-      { id: "cmd-hub", kind: "command", group: "AI Studio 与路由", label: "打开模型供应商与本地协议网关中心", shortcut: formatShortcut("workbench.modelHub"), icon: SlidersHorizontal, run: () => openModelHub("providers") },
-      { id: "cmd-sidebar", kind: "command", group: "AI Studio 与路由", label: "折叠 / 展开左侧栏", shortcut: formatShortcut("workbench.toggleSidebar"), icon: PanelLeft, run: () => setSidebarOpen((v) => !v) },
-      { id: "cmd-inspector", kind: "command", group: "AI Studio 与路由", label: "折叠 / 展开右侧检视抽屉", shortcut: formatShortcut("workbench.toggleInspector"), icon: PanelRight, run: () => setInspectorOpen((v) => !v) },
-      { id: "cmd-terminal", kind: "command", group: "终端与控制台", label: "打开 / 折叠集成终端（Shell / PowerShell / Git Bash）", shortcut: formatShortcut("workbench.toggleTerminal"), icon: Terminal, run: () => toggleBottomPanel("terminal") },
-      { id: "cmd-git-console", kind: "command", group: "终端与控制台", label: "打开 Git 控制台日志（Fetch / Pull / Push 详情）", icon: ScrollText, run: () => openBottomPanel("git-console") },
-      { id: "cmd-output-console", kind: "command", group: "终端与控制台", label: "打开运行与输出日志（通知 / 错误历史）", icon: TerminalSquare, run: () => openBottomPanel("output") },
+      { id: "cmd-keymap", kind: "command", group: settingsGroup, label: tr(`打开快捷键设置（当前：${presetShortName}）`, `Open Keymap Settings (Current: ${presetShortName})`), shortcut: formatShortcut("workbench.keymapSettings"), icon: Keyboard, run: () => openKeymapModal() },
+      { id: "cmd-hub", kind: "command", group: aiGroup, label: tr("打开模型供应商与本地协议网关中心", "Open Model Providers & Local Gateway Hub"), shortcut: formatShortcut("workbench.modelHub"), icon: SlidersHorizontal, run: () => openModelHub("providers") },
+      { id: "cmd-sidebar", kind: "command", group: aiGroup, label: tr("折叠 / 展开左侧栏", "Toggle Left Sidebar"), shortcut: formatShortcut("workbench.toggleSidebar"), icon: PanelLeft, run: () => setSidebarOpen((v) => !v) },
+      { id: "cmd-inspector", kind: "command", group: aiGroup, label: tr("折叠 / 展开右侧检视抽屉", "Toggle Right Inspector Drawer"), shortcut: formatShortcut("workbench.toggleInspector"), icon: PanelRight, run: () => setInspectorOpen((v) => !v) },
+      { id: "cmd-terminal", kind: "command", group: terminalGroup, label: tr("打开 / 折叠集成终端（Shell / PowerShell / Git Bash）", "Toggle Integrated Terminal (Shell / PowerShell / Git Bash)"), shortcut: formatShortcut("workbench.toggleTerminal"), icon: Terminal, run: () => toggleBottomPanel("terminal") },
+      { id: "cmd-git-console", kind: "command", group: terminalGroup, label: tr("打开 Git 控制台日志（Fetch / Pull / Push 详情）", "Open Git Console Log (Fetch / Pull / Push Details)"), icon: ScrollText, run: () => openBottomPanel("git-console") },
+      { id: "cmd-output-console", kind: "command", group: terminalGroup, label: tr("打开运行与输出日志（通知 / 错误历史）", "Open Output & Run Log (Notifications / Error History)"), icon: TerminalSquare, run: () => openBottomPanel("output") },
     ];
 
     if (hasWorkspace) {
@@ -200,13 +223,13 @@ export function CommandPalette() {
         {
           id: "cmd-run-configs",
           kind: "command",
-          group: "终端与控制台",
-          label: "打开运行与启动配置（TopHeader 服务栏）",
+          group: terminalGroup,
+          label: tr("打开运行与启动配置（TopHeader 服务栏）", "Open Run & Service Configurations"),
           icon: Play,
           run: () => window.dispatchEvent(new CustomEvent("riffwave:open-run-configs")),
         },
-        { id: "cmd-snap", kind: "command", group: "安全存档", label: "创建 Shadow Checkpoint 安全存档", icon: ShieldCheck, run: () => void createQuickCheckpoint() },
-        { id: "cmd-history", kind: "command", group: "安全存档", label: "打开 Shadow Checkpoints 时光机", icon: History, run: () => setCheckpointDrawerOpen(true) }
+        { id: "cmd-snap", kind: "command", group: checkpointGroup, label: tr("创建 Shadow Checkpoint 安全存档", "Create Shadow Checkpoint"), icon: ShieldCheck, run: () => void createQuickCheckpoint() },
+        { id: "cmd-history", kind: "command", group: checkpointGroup, label: tr("打开 Shadow Checkpoints 时光机", "Open Shadow Checkpoints Drawer"), icon: History, run: () => setCheckpointDrawerOpen(true) }
       );
     }
 
@@ -214,19 +237,20 @@ export function CommandPalette() {
       base.push({
         id: "cmd-stop-all-scripts",
         kind: "command",
-        group: "终端与控制台",
-        label: "停止全部运行中的启动脚本",
+        group: terminalGroup,
+        label: tr("停止全部运行中的启动脚本", "Stop All Running Launch Scripts"),
         icon: Square,
         run: () => stopAllLaunchScripts(),
       });
     }
 
     for (const preset of THEME_PRESETS) {
+      const copy = getThemePresetCopy(preset.id, lang);
       base.push({
         id: `theme-${preset.id}`,
         kind: "command",
-        group: "外观主题",
-        label: `切换主题：${preset.name}（${preset.subtitle}）`,
+        group: themeGroup,
+        label: tr(`切换主题：${copy.name}（${copy.subtitle}）`, `Switch Theme: ${copy.name} (${copy.subtitle})`),
         icon: Palette,
         run: () => setThemePreset(preset.id),
       });
@@ -238,6 +262,7 @@ export function CommandPalette() {
     enabledModules,
     formatShortcut,
     hasWorkspace,
+    lang,
     openKeymapModal,
     openModelHub,
     openSettings,
@@ -257,6 +282,7 @@ export function CommandPalette() {
     openBottomPanel,
     runningScripts,
     stopAllLaunchScripts,
+    tr,
     updatePreferences,
   ]);
 
@@ -273,8 +299,8 @@ export function CommandPalette() {
           {
             id: `line-${line}`,
             kind: "action",
-            group: "跳转到行",
-            label: `跳转到第 ${line} 行`,
+            group: tr("跳转到行", "Go to Line"),
+            label: tr(`跳转到第 ${line} 行`, `Go to Line ${line}`),
             sublabel: activeEditorStatus.path,
             icon: CornerDownLeft,
             run: () => {
@@ -288,8 +314,11 @@ export function CommandPalette() {
         {
           id: "line-hint",
           kind: "action",
-          group: "跳转到行",
-          label: `输入行号（1 ~ ${activeEditorStatus.totalLines || "?"}）`,
+          group: tr("跳转到行", "Go to Line"),
+          label: tr(
+            `输入行号（1 ~ ${activeEditorStatus.totalLines || "?"}）`,
+            `Enter a line number (1–${activeEditorStatus.totalLines || "?"})`
+          ),
           sublabel: activeEditorStatus.path,
           icon: CornerDownLeft,
           run: () => undefined,
@@ -303,9 +332,11 @@ export function CommandPalette() {
         {
           id: "search-handoff",
           kind: "action",
-          group: "工作区全文搜索",
-          label: query ? `在工作区中搜索「${query}」` : "打开工作区全文搜索（Find in Files）",
-          sublabel: hasWorkspace ? workspacePath : "请先打开本地项目",
+          group: tr("工作区全文搜索", "Find in Files"),
+          label: query
+            ? tr(`在工作区中搜索「${query}」`, `Search workspace for "${query}"`)
+            : tr("打开工作区全文搜索（Find in Files）", "Open Find in Files"),
+          sublabel: hasWorkspace ? workspacePath : tr("请先打开本地项目", "Open a local project first"),
           icon: Hash,
           run: () => {
             if (!hasWorkspace) return;
@@ -331,10 +362,11 @@ export function CommandPalette() {
         .sort((a, b) => b.score - a.score)
         .slice(0, 60);
 
+      const fileBase = activeEditorStatus.path.split(/[\\/]/).pop();
       return ranked.map(({ s, indices }, idx) => ({
         id: `sym-${s.name}-${s.line}-${idx}`,
         kind: "symbol" as const,
-        group: `${activeEditorStatus.path.split(/[\\/]/).pop()} 符号`,
+        group: tr(`${fileBase} 符号`, `Symbols in ${fileBase}`),
         label: s.name,
         sublabel: `${s.kind} · :${s.line}`,
         indices,
@@ -366,6 +398,7 @@ export function CommandPalette() {
 
     // 5. Mixed mode (no prefix): Files + AI Threads + Commands
     const fileItems: Array<{ item: OmnibarItem; score: number }> = [];
+    const fileGroup = tr("项目文件", "Project Files");
     if (hasWorkspace) {
       for (const f of files) {
         if (!query) {
@@ -375,7 +408,7 @@ export function CommandPalette() {
             item: {
               id: `file-${f.path}`,
               kind: "file",
-              group: "项目文件",
+              group: fileGroup,
               label: f.path.split(/[\\/]/).pop() || f.path,
               sublabel: f.path,
               filePath: f.path,
@@ -400,7 +433,7 @@ export function CommandPalette() {
           item: {
             id: `file-${f.path}`,
             kind: "file",
-            group: "项目文件",
+            group: fileGroup,
             label: f.path.split(/[\\/]/).pop() || f.path,
             sublabel: f.path,
             filePath: f.path,
@@ -421,6 +454,7 @@ export function CommandPalette() {
     }
 
     const threadItems: Array<{ item: OmnibarItem; score: number }> = [];
+    const threadGroup = tr("AI 会话", "AI Threads");
     const threads = loadThreads();
     for (const t of threads) {
       if (!query) {
@@ -430,9 +464,9 @@ export function CommandPalette() {
           item: {
             id: `thread-${t.id}`,
             kind: "thread",
-            group: "AI 会话",
+            group: threadGroup,
             label: t.title,
-            sublabel: `${t.messages.length} 条消息`,
+            sublabel: tr(`${t.messages.length} 条消息`, `${t.messages.length} messages`),
             icon: MessageSquare,
             run: () => {
               setActiveTab("ai");
@@ -451,9 +485,9 @@ export function CommandPalette() {
         item: {
           id: `thread-${t.id}`,
           kind: "thread",
-          group: "AI 会话",
+          group: threadGroup,
           label: t.title,
-          sublabel: `${t.messages.length} 条消息`,
+          sublabel: tr(`${t.messages.length} 条消息`, `${t.messages.length} messages`),
           indices: m.indices,
           icon: MessageSquare,
           run: () => {
@@ -489,7 +523,7 @@ export function CommandPalette() {
       ...threadItems.slice(0, 6).map((x) => x.item),
       ...cmdItems,
     ];
-  }, [activeEditorStatus, commands, files, hasWorkspace, mode, query, setActiveTab, symbols, workspacePath]);
+  }, [activeEditorStatus, commands, files, hasWorkspace, mode, query, setActiveTab, symbols, tr, workspacePath]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -515,8 +549,8 @@ export function CommandPalette() {
   return (
     <dialog
       ref={dialogRef}
-      className="rw-dialog w-[620px]"
-      aria-label="Omnibar 快捷命令与文件跳转"
+      className="rw-dialog rw-dialog--instant w-[620px]"
+      aria-label={tr("Omnibar 快捷命令与文件跳转", "Command Palette & Quick Open")}
       onCancel={(e) => {
         e.preventDefault();
         setCommandPaletteOpen(false);
@@ -539,7 +573,7 @@ export function CommandPalette() {
             color: mode === "all" ? "var(--text-secondary)" : "var(--accent-primary)",
           }}
         >
-          {MODE_LABELS[mode]}
+          {getModeLabel(mode, tr)}
         </span>
         <input
           ref={inputRef}
@@ -558,7 +592,10 @@ export function CommandPalette() {
               executeItem(items[selectedIndex], e.ctrlKey || e.metaKey);
             }
           }}
-          placeholder="搜索文件、AI 会话或命令（> 命令 · @ 符号 · # 全文 · : 跳行）..."
+          placeholder={tr(
+            "搜索文件、AI 会话或命令（> 命令 · @ 符号 · # 全文 · : 跳行）...",
+            "Search files, threads, or commands (> commands · @ symbols · # search · : line)..."
+          )}
           className="flex-1 bg-transparent border-0 text-body-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
         />
         <Kbd>ESC</Kbd>
@@ -570,7 +607,7 @@ export function CommandPalette() {
           selectedIndex={selectedIndex}
           onSelectIndex={setSelectedIndex}
           onActivate={(item) => executeItem(item)}
-          ariaLabel="Omnibar 结果列表"
+          ariaLabel={tr("Omnibar 结果列表", "Command Palette results")}
           idPrefix="omni"
           renderItem={(item, { selected }) => {
             const Icon = item.icon;
@@ -599,8 +636,8 @@ export function CommandPalette() {
           empty={
             <div className="py-8 text-center text-body-sm text-[var(--text-muted)]">
               {mode === "symbols" && !activeEditorStatus
-                ? "请先在 Code 模块打开一个代码文件"
-                : "没有找到匹配项"}
+                ? tr("请先在 Code 模块打开一个代码文件", "Open a code file in Code view first")
+                : tr("没有找到匹配项", "No matching items")}
             </div>
           }
         />
@@ -611,12 +648,12 @@ export function CommandPalette() {
         style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-3 flex-wrap">
-          <span><Kbd>&gt;</Kbd> 命令</span>
-          <span><Kbd>@</Kbd> 符号</span>
-          <span><Kbd>#</Kbd> 全文搜索</span>
-          <span><Kbd>:</Kbd> 跳行</span>
+          <span><Kbd>&gt;</Kbd> {tr("命令", "Commands")}</span>
+          <span><Kbd>@</Kbd> {tr("符号", "Symbols")}</span>
+          <span><Kbd>#</Kbd> {tr("全文搜索", "Search")}</span>
+          <span><Kbd>:</Kbd> {tr("跳行", "Go to Line")}</span>
         </div>
-        <span className="hidden sm:inline">Ctrl+Enter 分屏打开</span>
+        <span className="hidden sm:inline">{tr("Ctrl+Enter 分屏打开", "Ctrl+Enter split right")}</span>
       </div>
     </dialog>
   );

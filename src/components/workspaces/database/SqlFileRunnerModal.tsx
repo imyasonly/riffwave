@@ -10,6 +10,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { DbConnectionProfileDto } from "@/types/riffwave";
 import { isDestructiveSqlClient } from "./engineMeta";
@@ -42,6 +43,7 @@ export function SqlFileRunnerModal({
   onSendErrorToAi,
   onFinished,
 }: SqlFileRunnerModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -115,7 +117,9 @@ export function SqlFileRunnerModal({
           durationMs: Math.round(performance.now() - started),
           message:
             res.message ||
-            (res.columns.length > 0 ? `返回 ${res.rows.length} 行` : `影响 ${res.affectedRows ?? 0} 行`),
+            (res.columns.length > 0
+              ? tr(`返回 ${res.rows.length} 行`, `${res.rows.length} rows returned`)
+              : tr(`影响 ${res.affectedRows ?? 0} 行`, `${res.affectedRows ?? 0} rows affected`)),
         });
       } catch (err) {
         list.push({
@@ -166,7 +170,7 @@ export function SqlFileRunnerModal({
         >
           <div className="flex items-center gap-2">
             <FileCode2 className="w-4 h-4 text-[var(--accent-primary)]" />
-            <span className="text-body-sm font-semibold">执行 .sql 脚本文件</span>
+            <span className="text-body-sm font-semibold">{tr("执行 .sql 脚本文件", "Run .sql Script File")}</span>
             <span className="text-caption font-mono-code text-[var(--text-muted)]">
               {connection.name} · {database || connection.database || "default"}
             </span>
@@ -176,7 +180,7 @@ export function SqlFileRunnerModal({
             disabled={running}
             onClick={onClose}
             className="rw-btn rw-btn-ghost p-1"
-            aria-label="关闭脚本执行器"
+            aria-label={tr("关闭脚本执行器", "Close script runner")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -202,11 +206,11 @@ export function SqlFileRunnerModal({
                 className="rw-btn py-1.5 px-3 text-footnote"
               >
                 <Upload className="w-3.5 h-3.5" />
-                {fileName ? `更换文件：${fileName}` : "选择 .sql 文件"}
+                {fileName ? tr(`更换文件：${fileName}`, `Change File: ${fileName}`) : tr("选择 .sql 文件", "Select .sql File")}
               </button>
               {statements.length > 0 && (
                 <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
-                  共解析 {statements.length} 条语句
+                  {tr(`共解析 ${statements.length} 条语句`, `${statements.length} statements parsed`)}
                 </span>
               )}
             </div>
@@ -217,7 +221,7 @@ export function SqlFileRunnerModal({
                 disabled={running}
                 onChange={(e) => setContinueOnError(e.target.checked)}
               />
-              <span>遇错继续执行</span>
+              <span>{tr("遇错继续执行", "Continue on error")}</span>
             </label>
           </div>
 
@@ -228,7 +232,10 @@ export function SqlFileRunnerModal({
             >
               <span className="flex items-center gap-2 text-footnote text-[var(--text-primary)]">
                 <AlertTriangle className="w-4 h-4 text-[var(--status-warn)] shrink-0" />
-                生产环境脚本中包含高危变更语句（DELETE / DROP / TRUNCATE / UPDATE / ALTER）
+                {tr(
+                  "生产环境脚本中包含高危变更语句（DELETE / DROP / TRUNCATE / UPDATE / ALTER）",
+                  "Production script contains destructive statements (DELETE / DROP / TRUNCATE / UPDATE / ALTER)"
+                )}
               </span>
               <button
                 type="button"
@@ -240,7 +247,7 @@ export function SqlFileRunnerModal({
                   color: "var(--status-warn)",
                 }}
               >
-                我已确认风险
+                {tr("我已确认风险", "Acknowledge Risk")}
               </button>
             </div>
           )}
@@ -258,7 +265,7 @@ export function SqlFileRunnerModal({
               ))}
               {statements.length > 12 && (
                 <div className="px-3 py-1.5 text-micro text-[var(--text-muted)] text-center">
-                  …… 还有 {statements.length - 12} 条语句
+                  {tr(`…… 还有 ${statements.length - 12} 条语句`, `... ${statements.length - 12} more statements`)}
                 </div>
               )}
             </div>
@@ -268,7 +275,10 @@ export function SqlFileRunnerModal({
             <div className="space-y-2">
               <div className="flex items-center justify-between text-caption font-mono-code tabular-nums">
                 <span>
-                  成功 {okCount} · 失败 {errCount} / 总计 {statements.length}
+                  {tr(
+                    `成功 ${okCount} · 失败 ${errCount} / 总计 ${statements.length}`,
+                    `OK ${okCount} · Failed ${errCount} / Total ${statements.length}`
+                  )}
                 </span>
                 <span>{progress}%</span>
               </div>
@@ -318,7 +328,7 @@ export function SqlFileRunnerModal({
                           }}
                           className="rw-btn py-0.5 px-2 text-micro"
                         >
-                          载入编辑器
+                          {tr("载入编辑器", "Load in Editor")}
                         </button>
                         <button
                           type="button"
@@ -329,7 +339,7 @@ export function SqlFileRunnerModal({
                           className="rw-btn py-0.5 px-2 text-micro"
                         >
                           <Sparkles className="w-2.5 h-2.5 text-[var(--accent-primary)]" />
-                          AI 排查
+                          {tr("AI 排查", "Ask AI")}
                         </button>
                       </div>
                     )}
@@ -345,7 +355,7 @@ export function SqlFileRunnerModal({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
         >
           <button type="button" disabled={running} onClick={onClose} className="rw-btn py-1.5 px-3 text-footnote">
-            {finished ? "关闭" : "取消"}
+            {finished ? tr("关闭", "Close") : tr("取消", "Cancel")}
           </button>
           <button
             type="button"
@@ -354,7 +364,7 @@ export function SqlFileRunnerModal({
             className="rw-btn rw-btn-primary py-1.5 px-3.5 text-footnote"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            执行脚本 ({statements.length})
+            {tr(`执行脚本 (${statements.length})`, `Run Script (${statements.length})`)}
           </button>
         </div>
       </div>

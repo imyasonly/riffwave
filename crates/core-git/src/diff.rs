@@ -135,8 +135,9 @@ impl GitRepo {
                     const MAX_UNTRACKED_DIFF_BYTES: u64 = 4 * 1024 * 1024;
                     if meta.len() > MAX_UNTRACKED_DIFF_BYTES {
                         return Ok(Some(FileDiff {
-                            path: norm,
+                            path: norm.clone(),
                             old_path: None,
+                            new_path: Some(norm),
                             status: FileChangeKind::Untracked,
                             old_mode: None,
                             new_mode: Some("100644".to_string()),

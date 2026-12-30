@@ -1,5 +1,6 @@
 import { RouteCatalog } from "./RouteCatalog";
 import { useMemo, useState } from "react";
+import { useI18n } from "@/lib/i18n";
 import {
   ChevronDown,
   ChevronRight,
@@ -60,6 +61,7 @@ export function CollectionSidebar({
   onSelectHistoryItem,
   onClearHistory,
 }: CollectionSidebarProps) {
+  const { tr } = useI18n();
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -98,7 +100,7 @@ export function CollectionSidebar({
         backgroundColor: "var(--bg-panel)",
         borderColor: "var(--border-subtle)",
       }}
-      aria-label="API Lab 导航侧栏"
+      aria-label={tr("API Lab 导航侧栏", "API Lab sidebar")}
     >
       {/* Segmented Tabs */}
       <div
@@ -109,7 +111,7 @@ export function CollectionSidebar({
           className="grid grid-cols-3 gap-1 p-0.5 rounded-[var(--radius-sm)]"
           style={{ backgroundColor: "var(--bg-inset)" }}
           role="tablist"
-          aria-label="侧栏视图切换"
+          aria-label={tr("侧栏视图切换", "Sidebar view")}
         >
           <button
             type="button"
@@ -127,7 +129,7 @@ export function CollectionSidebar({
                 : { color: "var(--text-muted)" }
             }
           >
-            请求集合
+            {tr("请求集合", "Collections")}
           </button>
 
           <button
@@ -146,7 +148,7 @@ export function CollectionSidebar({
                 : { color: "var(--text-muted)" }
             }
           >
-            项目路由
+            {tr("项目路由", "Routes")}
           </button>
 
           <button
@@ -165,7 +167,7 @@ export function CollectionSidebar({
                 : { color: "var(--text-muted)" }
             }
           >
-            历史记录
+            {tr("历史记录", "History")}
           </button>
         </div>
       </div>
@@ -185,7 +187,7 @@ export function CollectionSidebar({
             >
               <span className="flex items-center gap-1.5 font-medium">
                 <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                新建请求
+                {tr("新建请求", "New Request")}
               </span>
               <span className="text-caption font-mono-code text-[var(--text-muted)]">
                 {requests.length}
@@ -198,7 +200,7 @@ export function CollectionSidebar({
                 type="text"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder="筛选请求名称、方法或 URL..."
+                placeholder={tr("筛选请求名称、方法或 URL...", "Filter by name, method, or URL...")}
                 className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
               />
               {filterQuery && (
@@ -206,7 +208,7 @@ export function CollectionSidebar({
                   type="button"
                   onClick={() => setFilterQuery("")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  aria-label="清空筛选"
+                  aria-label={tr("清空筛选", "Clear filter")}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -232,20 +234,23 @@ export function CollectionSidebar({
                   className="text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   {groupedRequests.every(([col]) => Boolean(collapsedGroups[col]))
-                    ? "全部展开"
-                    : "全部折叠"}
+                    ? tr("全部展开", "Expand All")
+                    : tr("全部折叠", "Collapse All")}
                 </button>
               </div>
             )}
             {groupedRequests.length === 0 ? (
               <div className="px-3 py-10 text-center space-y-1.5">
                 <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                  {filterQuery ? "没有匹配的请求" : "尚未保存任何请求"}
+                  {filterQuery ? tr("没有匹配的请求", "No matching requests") : tr("尚未保存任何请求", "No saved requests")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)] leading-relaxed">
                   {filterQuery
-                    ? "尝试修改关键词或清空筛选条件"
-                    : "点击上方「新建请求」创建并发送真实 HTTP 调试"}
+                    ? tr("尝试修改关键词或清空筛选条件", "Try a different keyword or clear the filter")
+                    : tr(
+                        "点击上方「新建请求」创建并发送真实 HTTP 调试",
+                        "Click \"New Request\" above to create and send a real HTTP request"
+                      )}
                 </div>
               </div>
             ) : (
@@ -347,14 +352,14 @@ export function CollectionSidebar({
                                         color: "var(--status-err)",
                                       }}
                                     >
-                                      删
+                                      {tr("删", "Delete")}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteId(null)}
                                       className="px-1 py-0.5 rounded text-caption text-[var(--text-muted)] cursor-pointer"
                                     >
-                                      取消
+                                      {tr("取消", "Cancel")}
                                     </button>
                                   </div>
                                 ) : (
@@ -363,8 +368,8 @@ export function CollectionSidebar({
                                       type="button"
                                       onClick={() => onDuplicateRequest(req)}
                                       className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                                      title="复制请求"
-                                      aria-label={`复制请求 ${req.name}`}
+                                      title={tr("复制请求", "Duplicate request")}
+                                      aria-label={tr(`复制请求 ${req.name}`, `Duplicate request ${req.name}`)}
                                     >
                                       <CopyPlus className="w-3 h-3" />
                                     </button>
@@ -372,8 +377,8 @@ export function CollectionSidebar({
                                       type="button"
                                       onClick={() => setConfirmDeleteId(req.id)}
                                       className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer"
-                                      title="删除请求"
-                                      aria-label={`删除请求 ${req.name}`}
+                                      title={tr("删除请求", "Delete request")}
+                                      aria-label={tr(`删除请求 ${req.name}`, `Delete request ${req.name}`)}
                                     >
                                       <Trash2 className="w-3 h-3" />
                                     </button>
@@ -408,7 +413,7 @@ export function CollectionSidebar({
           >
             <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              <span>最近调用 ({history.length})</span>
+              <span>{tr("最近调用", "Recent")} ({history.length})</span>
             </span>
 
             {history.length > 0 &&
@@ -426,14 +431,14 @@ export function CollectionSidebar({
                       color: "var(--status-err)",
                     }}
                   >
-                    确认清空
+                    {tr("确认清空", "Confirm Clear")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearHistory(false)}
                     className="px-1 py-0.5 rounded text-caption text-[var(--text-muted)] cursor-pointer"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -442,7 +447,7 @@ export function CollectionSidebar({
                   onClick={() => setConfirmClearHistory(true)}
                   className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption hover:text-[var(--status-err)]"
                 >
-                  清空历史
+                  {tr("清空历史", "Clear History")}
                 </button>
               ))}
           </div>
@@ -451,10 +456,13 @@ export function CollectionSidebar({
             {history.length === 0 ? (
               <div className="px-3 py-10 text-center space-y-1.5">
                 <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                  暂无调用历史
+                  {tr("暂无调用历史", "No request history")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)] leading-relaxed">
-                  每次发送真实 HTTP 请求后，状态码与耗时都会记录在此，点击可快速回填重放
+                  {tr(
+                    "每次发送真实 HTTP 请求后，状态码与耗时都会记录在此，点击可快速回填重放",
+                    "Status codes and latencies are recorded here after each request. Click any entry to replay."
+                  )}
                 </div>
               </div>
             ) : (

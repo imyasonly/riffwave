@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AiPatchReview } from "./AiPatchReview";
 import { applyInlinePatch, inlineBlocks, type FilePatch } from "./aiPatch";
+import { computeMinimapHoverLine, MinimapLoupe } from "./MinimapLoupe";
 import {
   readStoredMarkdownLayout,
   resolveInitialPreviewLayout,
@@ -49,6 +50,7 @@ import { getFileName, inferLanguageTag } from "./types";
 import { Skeleton } from "@/components/ui";
 import { resolveFormatOptionsForLanguage, useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath, splitFileForFs } from "@/lib/file-path";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import {
   initMonaco,
@@ -293,6 +295,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     ref
   ) {
     const { theme, themePreset, preferences, providers } = useWorkbench();
+    const { tr } = useI18n();
     const containerRef = useRef<HTMLDivElement>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
     const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -314,6 +317,16 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     const [symbolResults, setSymbolResults] = useState<{ title: string; items: SymbolLocation[] } | null>(null);
     const [activeSymbolIdx, setActiveSymbolIdx] = useState(0);
     const [inspection, setInspection] = useState<DocumentInspection | null>(null);
+    const [minimapLoupe, setMinimapLoupe] = useState<{
+      targetLine: number;
+      startLine: number;
+      endLine: number;
+      lines: string[];
+      symbolName: string | null;
+      anchorY: number;
+      containerHeight: number;
+      minimapWidth: number;
+    } | null>(null);
 
     // Inline AI Edit (Ctrl+I) state
     const [inlineOpen, setInlineOpen] = useState(false);
@@ -387,7 +400,18 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         fontWeight: String(preferences.codeFontWeight),
         fontLigatures: preferences.codeLigatures,
         stickyScroll: { enabled: true },
-        minimap: { enabled: true, renderCharacters: false, maxColumn: 80 },
+        minimap: { enabled: true, renderCharacters: false, maxColumn: 80, showSlider: "always" },
+        scrollbar: {
+          vertical: "hidden",
+          horizontal: "auto",
+          verticalScrollbarSize: 0,
+          verticalSliderSize: 0,
+          horizontalScrollbarSize: 10,
+          horizontalSliderSize: 8,
+          useShadows: false,
+        },
+        overviewRulerLanes: 0,
+        overviewRulerBorder: false,
         smoothScrolling: true,
         cursorSmoothCaretAnimation: "on",
         bracketPairColorization: { enabled: true },
@@ -415,6 +439,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     );
 
     const latestRef = useRef({
+      tr,
       onSave,
       onChangeDraft,
       onAskAiSelection,
@@ -429,6 +454,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       language,
       isReadOnly,
       isBufferLoaded,
+      wordWrap,
       preferences,
       lookupSymbol: null as null | ((mode: "definition" | "usages", override?: { position: Monaco.IPosition; word: string; qualifier: string | null }) => Promise<void>),
       triggerAskAi: null as null | (() => void),
@@ -436,6 +462,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       togglePreview: null as null | (() => void),
     });
     latestRef.current = {
+      tr,
       onSave,
       onChangeDraft,
       onAskAiSelection,
@@ -450,6 +477,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       language,
       isReadOnly,
       isBufferLoaded,
+      wordWrap,
       preferences,
       lookupSymbol: latestRef.current.lookupSymbol,
       triggerAskAi: latestRef.current.triggerAskAi,
@@ -464,9 +492,10 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     }, [applyPreviewLayout]);
     latestRef.current.togglePreview = togglePreviewMode;
 
-    // Reset preview mode when switching file or preview kind
+    // Reset preview mode & dismiss minimap loupe when switching file or preview kind
     useEffect(() => {
       setInspection(null);
+      setMinimapLoupe(null);
       const spec = resolvePreviewSpec(filePath, buffer?.language);
       setPreviewLayout(
         resolveInitialPreviewLayout(
@@ -632,12 +661,12 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       const editor = editorRef.current;
       if (!proposal || !editor || isReadOnly || editor.getModel() !== proposal.model ||
           proposal.model.getVersionId() !== proposal.version) {
-        throw new Error("原文件已编辑，请关闭预览并重新生成");
+        throw new Error(tr("原文件已编辑，请关闭预览并重新生成", "Source file changed — close preview and regenerate"));
       }
       const text = applyInlinePatch(proposal.original, file.blocks);
       editor.pushUndoStop();
       if (!editor.executeEdits("rw-inline-ai", [{ range: proposal.range, text, forceMoveMarkers: true }])) {
-        throw new Error("编辑器无法应用选中部分");
+        throw new Error(tr("编辑器无法应用选中部分", "Editor could not apply the selected edit"));
       }
       editor.pushUndoStop();
       editor.focus();
@@ -650,17 +679,17 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       const instruction = inlinePrompt.trim();
       if (!editor || !model || !range || !instruction || inlineBusy) return;
       if (!readyProvider) {
-        onNotify("warn", "尚未配置可用模型", "请先在「设置 → 模型与路由」配置 API Key。");
+        onNotify("warn", tr("尚未配置可用模型", "No model provider configured"), tr("请先在「设置 → 模型与路由」配置 API Key。", "Configure an API key in Settings → Models & Routing first."));
         return;
       }
 
       const version = model.getVersionId();
       if (version !== inlineVersion.current) {
-        onNotify("warn", "代码已变化，请重新选择要修改的内容");
+        onNotify("warn", tr("代码已变化，请重新选择要修改的内容", "Code changed — reselect the target snippet"));
         return;
       }
       if (model.getValueLengthInRange(range) > 64000) {
-        onNotify("warn", "选区超过 64000 字符，请缩小修改范围");
+        onNotify("warn", tr("选区超过 64000 字符，请缩小修改范围", "Selection exceeds 64,000 characters; narrow the range"));
         return;
       }
       const selectedText = model.getValueInRange(range);
@@ -694,20 +723,20 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         if (inlineRequest.current !== sessionId) return;
         const raw = stripMarkdownFences(res.reply);
         if (!raw.trim() || raw.length > 128000) {
-          onNotify("warn", "AI 返回的代码为空或过长，请缩小选区重试");
+          onNotify("warn", tr("AI 返回的代码为空或过长，请缩小选区重试", "AI returned empty or oversized output; narrow your selection and retry"));
           return;
         }
         const replacement = raw.replace(/\r?\n/g, model.getEOL()) +
           (selectedText.endsWith("\n") && !raw.endsWith("\n") ? model.getEOL() : "");
         if (replacement === selectedText) {
-          onNotify("info", "选中代码没有变化");
+          onNotify("info", tr("选中代码没有变化", "No changes in selected code"));
           return;
         }
         const diff = await riffwaveApi.computeWordDiff(selectedText, replacement, { contextLines: 1 });
         if (inlineRequest.current !== sessionId) return;
         if (editor.getModel() !== model || model.getVersionId() !== version) {
           setInlineOpen(false);
-          onNotify("warn", "生成期间代码已变化，请重新选择");
+          onNotify("warn", tr("生成期间代码已变化，请重新选择", "Code changed during generation — please reselect"));
           return;
         }
         setProposal({
@@ -716,14 +745,14 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         });
         setInlineOpen(false);
       } catch (err) {
-        if (inlineRequest.current === sessionId) onNotify("error", "内联 AI 编辑失败", err instanceof Error ? err.message : String(err));
+        if (inlineRequest.current === sessionId) onNotify("error", tr("内联 AI 编辑失败", "Inline AI edit failed"), err instanceof Error ? err.message : String(err));
       } finally {
         if (inlineRequest.current === sessionId) {
           inlineRequest.current = null;
           setInlineBusy(false);
         }
       }
-    }, [filePath, inlineBusy, inlinePrompt, language, onNotify, readyProvider, workspacePath]);
+    }, [filePath, inlineBusy, inlinePrompt, language, onNotify, readyProvider, tr, workspacePath]);
 
     const runFormat = useCallback(async () => {
       const editor = editorRef.current;
@@ -751,7 +780,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         if (!symbol) {
           const word = model.getWordAtPosition(pos);
           if (!word?.word) {
-            latestRef.current.onNotify("info", "请将光标放在方法或符号名称上");
+            latestRef.current.onNotify("info", latestRef.current.tr("请将光标放在方法或符号名称上", "Place the cursor on a symbol name"));
             return;
           }
           symbol = word.word;
@@ -774,14 +803,14 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         };
 
         if (!workspacePath.trim() || isAbsoluteFilePath(filePath)) {
-          latestRef.current.onNotify("info", "跨文件跳转定义与引用需要先打开所在项目目录");
+          latestRef.current.onNotify("info", latestRef.current.tr("跨文件跳转定义与引用需要先打开所在项目目录", "Open a project folder to navigate across files"));
           return;
         }
 
         if (mode === "usages") {
           const usages = await riffwaveApi.findSymbolUsages(workspacePath, symbol, 120);
           if (usages.length === 0) {
-            latestRef.current.onNotify("info", "未找到引用", symbol);
+            latestRef.current.onNotify("info", latestRef.current.tr("未找到引用", "No usages found"), symbol);
             return;
           }
           if (usages.length === 1) {
@@ -789,7 +818,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             return;
           }
           setActiveSymbolIdx(0);
-          setSymbolResults({ title: `引用 · ${symbol} (${usages.length})`, items: usages });
+          setSymbolResults({ title: latestRef.current.tr(`引用 · ${symbol} (${usages.length})`, `Usages · ${symbol} (${usages.length})`), items: usages });
           return;
         }
 
@@ -812,17 +841,17 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           if (others.length > 1) {
             setActiveSymbolIdx(0);
             setSymbolResults({
-              title: `调用处 · ${symbol} (${others.length})`,
+              title: latestRef.current.tr(`调用处 · ${symbol} (${others.length})`, `Callers · ${symbol} (${others.length})`),
               items: others,
             });
             return;
           }
-          latestRef.current.onNotify("info", "当前位置即为唯一声明，暂无其他调用", symbol);
+          latestRef.current.onNotify("info", latestRef.current.tr("当前位置即为唯一声明，暂无其他调用", "Only declaration — no other usages found"), symbol);
           return;
         }
 
         if (defs.length === 0) {
-          latestRef.current.onNotify("info", "未找到定义", `${symbol}（可尝试查找引用）`);
+          latestRef.current.onNotify("info", latestRef.current.tr("未找到定义", "Definition not found"), latestRef.current.tr(`${symbol}（可尝试查找引用）`, `${symbol} (try Find Usages)`));
           return;
         }
         if (defs.length === 1) {
@@ -831,7 +860,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         }
         setActiveSymbolIdx(0);
         setSymbolResults({
-          title: `选择定义 · ${symbol} (${defs.length})`,
+          title: latestRef.current.tr(`选择定义 · ${symbol} (${defs.length})`, `Definitions · ${symbol} (${defs.length})`),
           items: defs,
         });
       },
@@ -949,9 +978,9 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
 
       const m = initMonaco();
       monacoRef.current = m;
-      syncMonacoTheme(theme, themePreset);
+      const themeName = syncMonacoTheme(theme, themePreset);
 
-      const editor = m.editor.create(el, { ...buildOptions(), model: null });
+      const editor = m.editor.create(el, { ...buildOptions(), theme: themeName, model: null });
       editorRef.current = editor;
       highlightDecRef.current = editor.createDecorationsCollection();
       ctrlHoverDecRef.current = editor.createDecorationsCollection();
@@ -1063,6 +1092,143 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
         })
       );
 
+      // Minimap hover magnifier (loupe): inspect code at any minimap position before clicking
+      let isDraggingMinimap = false;
+      let lastHoverClientY: number | null = null;
+      let hoverRaf = 0;
+
+      const updateMinimapLoupe = (clientY: number) => {
+        const docModel = editor.getModel();
+        if (!docModel || !latestRef.current.isBufferLoaded) {
+          setMinimapLoupe(null);
+          return;
+        }
+        const minimapEl = el.querySelector(".minimap") as HTMLElement | null;
+        if (!minimapEl) {
+          setMinimapLoupe(null);
+          return;
+        }
+        const minimapRect = minimapEl.getBoundingClientRect();
+        if (minimapRect.width <= 0 || minimapRect.height <= 0) {
+          setMinimapLoupe(null);
+          return;
+        }
+        const sliderEl = minimapEl.querySelector(".minimap-slider") as HTMLElement | null;
+        const sliderRect = sliderEl?.getBoundingClientRect();
+        const containerRect = el.getBoundingClientRect();
+        const visibleRanges = editor.getVisibleRanges();
+        const firstRange = visibleRanges[0];
+        const totalLines = docModel.getLineCount();
+        const visibleStartLine = firstRange?.startLineNumber ?? 1;
+        const visibleEndLine = firstRange?.endLineNumber ?? totalLines;
+        const layoutInfo = editor.getLayoutInfo();
+        const lineHeight = editor.getOption(m.editor.EditorOption.lineHeight);
+
+        const hit = computeMinimapHoverLine({
+          mouseY: clientY - minimapRect.top,
+          sliderTop: sliderRect ? sliderRect.top - minimapRect.top : 0,
+          sliderHeight: sliderRect ? sliderRect.height : 0,
+          visibleStartLine,
+          visibleEndLine,
+          scrollTop: editor.getScrollTop(),
+          firstVisibleLineTop: editor.getTopForLineNumber(visibleStartLine),
+          lineHeight,
+          minimapLineHeight: layoutInfo.minimap.minimapLineHeight,
+          canvasInnerHeight: layoutInfo.minimap.minimapCanvasInnerHeight,
+          canvasOuterHeight: layoutInfo.minimap.minimapCanvasOuterHeight,
+          totalLines,
+          wordWrap: latestRef.current.wordWrap,
+        });
+
+        if (!hit) {
+          setMinimapLoupe(null);
+          return;
+        }
+
+        const lines: string[] = [];
+        for (let ln = hit.startLine; ln <= hit.endLine; ln += 1) {
+          lines.push(docModel.getLineContent(ln));
+        }
+
+        let symbolName: string | null = null;
+        for (const s of symbolsCacheRef.current) {
+          if (s.line <= hit.lineNumber) symbolName = s.name;
+          else break;
+        }
+
+        const anchorY = Math.min(
+          containerRect.height - 4,
+          Math.max(4, clientY - containerRect.top)
+        );
+        setMinimapLoupe({
+          targetLine: hit.lineNumber,
+          startLine: hit.startLine,
+          endLine: hit.endLine,
+          lines,
+          symbolName,
+          anchorY,
+          containerHeight: containerRect.height,
+          minimapWidth: minimapRect.width,
+        });
+      };
+
+      const scheduleLoupeUpdate = (clientY: number) => {
+        if (hoverRaf) cancelAnimationFrame(hoverRaf);
+        hoverRaf = requestAnimationFrame(() => {
+          hoverRaf = 0;
+          updateMinimapLoupe(clientY);
+        });
+      };
+
+      const hideMinimapLoupe = () => {
+        lastHoverClientY = null;
+        if (hoverRaf) {
+          cancelAnimationFrame(hoverRaf);
+          hoverRaf = 0;
+        }
+        setMinimapLoupe(null);
+      };
+
+      const onMinimapPointerMove = (e: PointerEvent) => {
+        if ((e.buttons & 1) !== 0 || isDraggingMinimap) {
+          hideMinimapLoupe();
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".minimap")) {
+          lastHoverClientY = e.clientY;
+          scheduleLoupeUpdate(e.clientY);
+        } else if (lastHoverClientY !== null) {
+          hideMinimapLoupe();
+        }
+      };
+
+      const onMinimapPointerDown = (e: PointerEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".minimap")) {
+          isDraggingMinimap = true;
+          hideMinimapLoupe();
+        }
+      };
+
+      const onWindowPointerUp = () => {
+        isDraggingMinimap = false;
+      };
+
+      el.addEventListener("pointermove", onMinimapPointerMove);
+      el.addEventListener("pointerdown", onMinimapPointerDown, true);
+      el.addEventListener("pointerleave", hideMinimapLoupe);
+      window.addEventListener("pointerup", onWindowPointerUp);
+      window.addEventListener("pointercancel", onWindowPointerUp);
+
+      disposables.push(
+        editor.onDidScrollChange(() => {
+          if (lastHoverClientY !== null && !isDraggingMinimap) {
+            scheduleLoupeUpdate(lastHoverClientY);
+          }
+        })
+      );
+
       let lastW = el.clientWidth;
       let lastH = el.clientHeight;
       let layoutRaf = 0;
@@ -1081,6 +1247,12 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       ro.observe(el);
 
       return () => {
+        if (hoverRaf) cancelAnimationFrame(hoverRaf);
+        el.removeEventListener("pointermove", onMinimapPointerMove);
+        el.removeEventListener("pointerdown", onMinimapPointerDown, true);
+        el.removeEventListener("pointerleave", hideMinimapLoupe);
+        window.removeEventListener("pointerup", onWindowPointerUp);
+        window.removeEventListener("pointercancel", onWindowPointerUp);
         if (layoutRaf) cancelAnimationFrame(layoutRaf);
         ro.disconnect();
         for (const d of disposables) d.dispose();
@@ -1155,7 +1327,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               )
             );
             if (!res.changed) return [];
-            latestRef.current.onNotify("success", "已完成格式化", res.formatter);
+            latestRef.current.onNotify("success", latestRef.current.tr("已完成格式化", "Formatted"), res.formatter);
             return [
               {
                 range: docModel.getFullModelRange(),
@@ -1165,7 +1337,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           } catch (err) {
             latestRef.current.onNotify(
               "warn",
-              "格式化失败",
+              latestRef.current.tr("格式化失败", "Format failed"),
               err instanceof Error ? err.message : String(err)
             );
             return [];
@@ -1381,9 +1553,9 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 type="button"
                 className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-ok)]"
                 onClick={() => reviewActions.open(true)}
-                title="查看 HEAD 与暂存区的差异"
+                title={tr("查看 HEAD 与暂存区的差异", "View diff between HEAD and staged")}
               >
-                已暂存
+                {tr("已暂存", "Staged")}
               </button>
             )}
             {reviewActions.working && (
@@ -1391,15 +1563,15 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 type="button"
                 className="rw-btn text-caption px-1.5 py-0.5 text-[var(--status-warn)]"
                 onClick={() => reviewActions.open(false)}
-                title="查看暂存区与工作区的差异"
+                title={tr("查看暂存区与工作区的差异", "View diff between staged and working tree")}
               >
-                工作区
+                {tr("工作区", "Working")}
               </button>
             )}
           </div>
         )}
         {isReadOnly && (
-          <span className="text-caption font-mono-code text-[var(--text-muted)] px-1">只读</span>
+          <span className="text-caption font-mono-code text-[var(--text-muted)] px-1">{tr("只读", "Read-only")}</span>
         )}
         {isDirty && !isReadOnly && (
           <button
@@ -1412,20 +1584,20 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               borderColor: "var(--accent-primary)",
               color: "var(--accent-primary)",
             }}
-            title="保存未保存的修改 (Ctrl+S)"
+            title={tr("保存未保存的修改 (Ctrl+S)", "Save changes (Ctrl+S)")}
           >
             <Save className="w-3 h-3" />
-            <span>{saving ? "保存中" : "保存"}</span>
+            <span>{saving ? tr("保存中", "Saving") : tr("保存", "Save")}</span>
           </button>
         )}
         <button
           type="button"
           onClick={triggerAskAi}
           className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
-          title="将选中代码发送到 AI Studio (Ctrl+L)"
+          title={tr("将选中代码发送到 AI Studio (Ctrl+L)", "Send selection to AI Studio (Ctrl+L)")}
         >
           <Sparkles className="w-3 h-3" />
-          <span className="hidden lg:inline">问 AI</span>
+          <span className="hidden lg:inline">{tr("问 AI", "Ask AI")}</span>
         </button>
 
         {/* Secondary Editor & Tab Actions Overflow Menu */}
@@ -1439,8 +1611,8 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 ? { backgroundColor: "var(--bg-hover)", color: "var(--text-primary)" }
                 : undefined
             }
-            title="更多操作（AI 编辑、格式化、自动换行、差异对比、标签管理）"
-            aria-label="更多编辑器操作"
+            title={tr("更多操作（AI 编辑、格式化、自动换行、差异对比、标签管理）", "More actions (AI edit, format, wrap, diff, tabs)")}
+            aria-label={tr("更多编辑器操作", "More editor actions")}
             aria-expanded={moreMenuOpen}
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
@@ -1449,7 +1621,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
           {moreMenuOpen && (
             <div
               role="menu"
-              aria-label="编辑器操作菜单"
+              aria-label={tr("编辑器操作菜单", "Editor actions")}
               className="absolute right-0 top-full mt-1 w-[224px] rounded-[var(--radius-md)] border py-1 z-50 rw-popover"
               style={{
                 backgroundColor: "var(--bg-elevated)",
@@ -1469,7 +1641,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 >
                   <span className="flex items-center gap-2">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>内联 AI 编辑</span>
+                    <span>{tr("内联 AI 编辑", "Inline AI Edit")}</span>
                   </span>
                   <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+I</span>
                 </button>
@@ -1487,7 +1659,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 >
                   <span className="flex items-center gap-2">
                     <Wand2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <span>格式化文档</span>
+                    <span>{tr("格式化文档", "Format Document")}</span>
                   </span>
                   <span className="text-micro font-mono-code text-[var(--text-muted)]">Shift+Alt+F</span>
                 </button>
@@ -1503,7 +1675,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               >
                 <span className="flex items-center gap-2">
                   <WrapText className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                  <span>自动换行</span>
+                  <span>{tr("自动换行", "Word Wrap")}</span>
                 </span>
                 {wordWrap && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)]" />}
               </button>
@@ -1518,7 +1690,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
               >
                 <GitCompareArrows className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                <span>与已保存版本对比</span>
+                <span>{tr("与已保存版本对比", "Compare with Saved")}</span>
               </button>
               <button
                 type="button"
@@ -1530,7 +1702,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
               >
                 <History className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                <span>与 Git HEAD 对比</span>
+                <span>{tr("与 Git HEAD 对比", "Compare with Git HEAD")}</span>
               </button>
               {extraMenuActions?.onNewDiffTab && (
                 <button
@@ -1543,7 +1715,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
                 >
                   <GitCompareArrows className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                  <span>新建差异比对标签</span>
+                  <span>{tr("新建差异比对标签", "New Diff Tab")}</span>
                 </button>
               )}
               {!isReadOnly && (
@@ -1561,7 +1733,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   >
                     <span className="flex items-center gap-2">
                       <Save className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>{saving ? "保存中…" : "保存文件"}</span>
+                      <span>{saving ? tr("保存中…", "Saving…") : tr("保存文件", "Save File")}</span>
                     </span>
                     <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+S</span>
                   </button>
@@ -1576,7 +1748,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                       className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--status-warn)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>还原为磁盘内容</span>
+                      <span>{tr("还原为磁盘内容", "Revert to Disk")}</span>
                     </button>
                   )}
                 </>
@@ -1598,7 +1770,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                     >
                       <span className="flex items-center gap-2">
                         <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                        <span>快速打开文件</span>
+                        <span>{tr("快速打开文件", "Quick Open File")}</span>
                       </span>
                       <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+P</span>
                     </button>
@@ -1614,7 +1786,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                       className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
                     >
                       <RotateCcw className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>重新打开已关闭标签</span>
+                      <span>{tr("重新打开已关闭标签", "Reopen Closed Tab")}</span>
                     </button>
                   )}
                   {extraMenuActions?.canCloseOthers && extraMenuActions.onCloseOtherTabs && (
@@ -1628,7 +1800,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                       className="w-full flex items-center gap-2 px-2.5 py-1.5 text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
                     >
                       <X className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      <span>关闭其他标签</span>
+                      <span>{tr("关闭其他标签", "Close Other Tabs")}</span>
                     </button>
                   )}
                 </>
@@ -1660,8 +1832,8 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   disabled={!canGoBack}
                   onClick={onGoBack}
                   className="rw-btn rw-btn-ghost p-1"
-                  title="后退到上一个位置 (Alt+← 或鼠标侧键)"
-                  aria-label="后退"
+                  title={tr("后退到上一个位置 (Alt+← 或鼠标侧键)", "Go back (Alt+← or mouse side button)")}
+                  aria-label={tr("后退", "Back")}
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                 </button>
@@ -1670,8 +1842,8 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   disabled={!canGoForward}
                   onClick={onGoForward}
                   className="rw-btn rw-btn-ghost p-1"
-                  title="前进到下一个位置 (Alt+→ 或鼠标侧键)"
-                  aria-label="前进"
+                  title={tr("前进到下一个位置 (Alt+→ 或鼠标侧键)", "Go forward (Alt+→ or mouse side button)")}
+                  aria-label={tr("前进", "Forward")}
                 >
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
@@ -1711,7 +1883,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   void submitInlineEdit();
                 }
               }}
-              placeholder="描述如何修改选中代码（Enter 生成，Esc 取消）…"
+              placeholder={tr("描述如何修改选中代码（Enter 生成，Esc 取消）…", "Describe how to edit the selection (Enter to generate, Esc to cancel)…")}
               className="flex-1 bg-transparent border-0 outline-none text-body-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             />
             <button
@@ -1720,7 +1892,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               onClick={() => void submitInlineEdit()}
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption shrink-0"
             >
-              {inlineBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "生成"}
+              {inlineBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : tr("生成", "Generate")}
             </button>
             <button
               type="button"
@@ -1729,7 +1901,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 editorRef.current?.focus();
               }}
               className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="关闭内联编辑"
+              aria-label={tr("关闭内联编辑", "Close inline edit")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1757,7 +1929,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             <div className="px-3 py-2 border-b flex items-center justify-between text-caption font-semibold text-[var(--text-secondary)]" style={{ borderColor: "var(--border-subtle)" }}>
               <span>{symbolResults.title}</span>
               <span className="flex items-center gap-2 text-micro font-normal text-[var(--text-muted)]">
-                <span>↑↓ 选择 · Enter 跳转 · Esc 关闭</span>
+                <span>{tr("↑↓ 选择 · Enter 跳转 · Esc 关闭", "↑↓ Select · Enter Jump · Esc Close")}</span>
                 <button type="button" onClick={() => setSymbolResults(null)} className="cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)]">
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1837,13 +2009,24 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 boxShadow: "var(--shadow-sm, 0 2px 8px rgba(0,0,0,0.08))",
               }}
               role="tablist"
-              aria-label="文档预览模式"
+              aria-label={tr("文档预览模式", "Document preview mode")}
             >
               {(
                 [
-                  { id: "code", label: "源码", Icon: Code2 },
-                  { id: "split", label: "分栏", Icon: Columns2 },
-                  { id: "preview", label: previewSpec.label, Icon: Eye },
+                  { id: "code", label: tr("源码", "Code"), Icon: Code2 },
+                  { id: "split", label: tr("分栏", "Split"), Icon: Columns2 },
+                  {
+                    id: "preview",
+                    label:
+                      previewSpec.kind === "sql"
+                        ? tr("结构/ER", "Schema/ER")
+                        : previewSpec.kind === "table"
+                          ? tr("表格", "Table")
+                          : previewSpec.kind === "tree"
+                            ? tr("结构树", "Tree")
+                            : tr("预览", "Preview"),
+                    Icon: Eye,
+                  },
                 ] as const
               ).map(({ id, label, Icon }) => {
                 const active = previewLayout === id;
@@ -1860,7 +2043,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                       color: active ? "var(--text-primary)" : "var(--text-muted)",
                       fontWeight: active ? 600 : 500,
                     }}
-                    title={`${label} (Ctrl+Shift+V 切换)`}
+                    title={tr(`${label} (Ctrl+Shift+V 切换)`, `${label} (Ctrl+Shift+V)`)}
                   >
                     <Icon className="w-3 h-3 shrink-0" />
                     <span>{label}</span>
@@ -1889,13 +2072,24 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                   boxShadow: "var(--shadow-sm, 0 2px 8px rgba(0,0,0,0.08))",
                 }}
                 role="tablist"
-                aria-label="文档预览模式"
+                aria-label={tr("文档预览模式", "Document preview mode")}
               >
                 {(
                   [
-                    { id: "code", label: "源码", Icon: Code2 },
-                    { id: "split", label: "分栏", Icon: Columns2 },
-                    { id: "preview", label: previewSpec.label, Icon: Eye },
+                    { id: "code", label: tr("源码", "Code"), Icon: Code2 },
+                    { id: "split", label: tr("分栏", "Split"), Icon: Columns2 },
+                    {
+                      id: "preview",
+                      label:
+                        previewSpec.kind === "sql"
+                          ? tr("结构/ER", "Schema/ER")
+                          : previewSpec.kind === "table"
+                            ? tr("表格", "Table")
+                            : previewSpec.kind === "tree"
+                              ? tr("结构树", "Tree")
+                              : tr("预览", "Preview"),
+                      Icon: Eye,
+                    },
                   ] as const
                 ).map(({ id, label, Icon }) => {
                   const active = previewLayout === id;
@@ -1912,7 +2106,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                         color: active ? "var(--text-primary)" : "var(--text-muted)",
                         fontWeight: active ? 600 : 500,
                       }}
-                      title={`${label} (Ctrl+Shift+V 切换)`}
+                      title={tr(`${label} (Ctrl+Shift+V 切换)`, `${label} (Ctrl+Shift+V)`)}
                     >
                       <Icon className="w-3 h-3 shrink-0" />
                       <span>{label}</span>
@@ -1922,6 +2116,20 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
               </div>
             )}
             <div ref={containerRef} className="w-full h-full" />
+            {minimapLoupe && isBufferLoaded && previewLayout !== "preview" && (
+              <MinimapLoupe
+                targetLine={minimapLoupe.targetLine}
+                startLine={minimapLoupe.startLine}
+                endLine={minimapLoupe.endLine}
+                lines={minimapLoupe.lines}
+                language={resolvedLang}
+                symbolName={minimapLoupe.symbolName}
+                anchorY={minimapLoupe.anchorY}
+                containerHeight={minimapLoupe.containerHeight}
+                minimapWidth={minimapLoupe.minimapWidth}
+                fontSize={preferences.codeFontSize}
+              />
+            )}
             {!isBufferLoaded && !buffer?.blockedReason && (
               <div
                 className="absolute inset-0 p-4 space-y-2.5 z-10"
@@ -2001,7 +2209,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析 SQL 结构...
+                    {tr("正在解析 SQL 结构...", "Parsing SQL schema...")}
                   </div>
                 )
               ) : previewSpec.kind === "table" ? (
@@ -2013,12 +2221,12 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                     totalRows={inspection.payload.totalRows}
                     truncated={inspection.payload.truncated}
                     delimiterLabel={inspection.payload.delimiter === "\t" ? "TAB" : inspection.payload.delimiter}
-                    onCopyCell={(v) => onNotify("info", "已复制单元格", v)}
+                    onCopyCell={(v) => onNotify("info", tr("已复制单元格", "Copied cell"), v)}
                   />
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析表格数据...
+                    {tr("正在解析表格数据...", "Parsing table data...")}
                   </div>
                 )
               ) : previewSpec.kind === "tree" ? (
@@ -2040,7 +2248,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                         editor.focus();
                       });
                     }}
-                    onCopyPath={(p) => onNotify("info", "已复制节点路径", p)}
+                    onCopyPath={(p) => onNotify("info", tr("已复制节点路径", "Copied path"), p)}
                   />
                 ) : inspection && !inspection.valid ? (
                   <div className="flex-1 flex items-center justify-center p-6">
@@ -2049,7 +2257,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                       style={{ backgroundColor: "var(--status-err-soft)", borderColor: "var(--status-err)" }}
                     >
                       <div className="text-body-sm font-semibold" style={{ color: "var(--status-err)" }}>
-                        {inspection.summary || "文档存在语法错误"}
+                        {inspection.summary || tr("文档存在语法错误", "Document contains syntax errors")}
                       </div>
                       {inspection.diagnostics.map((d, idx) => (
                         <button
@@ -2076,7 +2284,7 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 ) : (
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                     <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    正在解析文档结构...
+                    {tr("正在解析文档结构...", "Parsing document structure...")}
                   </div>
                 )
               ) : null}

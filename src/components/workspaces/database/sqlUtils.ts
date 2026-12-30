@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n-core";
 import type {
   DbConnectionProfileDto,
   DbEngine,
@@ -29,6 +30,14 @@ export function formatQualifiedTable(
   return quoteSqlIdent(engine, table);
 }
 
+export function escapeSqlString(str: string, engine: DbEngine): string {
+  const escapedQuotes = str.replace(/'/g, "''");
+  if (engine === "mysql" || engine === "mariadb" || engine === "clickhouse") {
+    return escapedQuotes.replace(/\\/g, "\\\\");
+  }
+  return escapedQuotes;
+}
+
 export function formatSqlLiteral(value: unknown, engine: DbEngine): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "boolean") {
@@ -41,7 +50,7 @@ export function formatSqlLiteral(value: unknown, engine: DbEngine): string {
     return Number.isFinite(value) ? String(value) : "NULL";
   }
   const str = typeof value === "object" ? JSON.stringify(value) : String(value);
-  return `'${str.replace(/'/g, "''")}'`;
+  return `'${escapeSqlString(str, engine)}'`;
 }
 
 /* ==================== SQL Statement Boundary Splitter ==================== */
@@ -663,7 +672,7 @@ export function parseDbeaverConnectionsJson(text: string): Partial<DbConnectionP
     out.push({
       id: `db-imp-${id.slice(0, 12)}-${Math.random().toString(36).slice(2, 6)}`,
       name: entry.name?.trim() || `${engine.toUpperCase()} (${cfg.host || cfg.database || "imported"})`,
-      group: entry.folder?.trim() || "DBeaver 导入",
+      group: entry.folder?.trim() || t("DBeaver 导入", "DBeaver Import"),
       engine,
       environment: mapDbeaverEnv(entry.folder || ""),
       host: engine === "sqlite" ? "" : cfg.host?.trim() || "127.0.0.1",
@@ -1111,7 +1120,8 @@ export function buildRenameTableSql(
   const fqOld = formatQualifiedTable(engine, schema, oldName);
   const qNew = quoteSqlIdent(engine, newName.trim());
   if (engine === "mssql") {
-    return `EXEC sp_rename '${oldName.replace(/'/g, "''")}', '${newName.trim().replace(/'/g, "''")}';`;
+    const qualifiedOld = schema?.trim() ? `${schema.trim()}.${oldName}` : oldName;
+    return `EXEC sp_rename '${escapeSqlString(qualifiedOld, engine)}', '${escapeSqlString(newName.trim(), engine)}';`;
   }
   return `ALTER TABLE ${fqOld} RENAME TO ${qNew};`;
 }
@@ -1152,7 +1162,7 @@ export function formatCompactCount(n?: number | null): string {
 }
 
 export function formatTtlShort(ttl: number): string {
-  if (ttl < 0) return "永久";
+  if (ttl < 0) return t("永久", "No expiry");
   if (ttl < 60) return `${ttl}s`;
   if (ttl < 3600) return `${Math.floor(ttl / 60)}m`;
   if (ttl < 86400) return `${Math.floor(ttl / 3600)}h`;
@@ -1205,7 +1215,7 @@ export function buildModifyColumnSql(
       parts.push(`DEFAULT ${nextCol.defaultValue.trim()}`);
     }
     if (nextCol.comment && nextCol.comment.trim()) {
-      parts.push(`COMMENT '${nextCol.comment.trim().replace(/'/g, "''")}'`);
+      parts.push(`COMMENT '${escapeSqlString(nextCol.comment.trim(), engine)}'`);
     }
     stmts.push(`${parts.join(" ")};`);
     return stmts;
@@ -1220,8 +1230,9 @@ export function buildModifyColumnSql(
 
   if (engine === "mssql") {
     if (newName !== prevCol.name) {
+      const qualCol = `${schema?.trim() ? `${schema.trim()}.` : ""}${table}.${prevCol.name}`;
       stmts.push(
-        `EXEC sp_rename '${(schema ? `${schema}.` : "") + table}.${prevCol.name}', '${newName.replace(/'/g, "''")}', 'COLUMN';`
+        `EXEC sp_rename '${escapeSqlString(qualCol, engine)}', '${escapeSqlString(newName, engine)}', 'COLUMN';`
       );
     }
     if (newType !== prevCol.dataType || nextCol.nullable !== prevCol.nullable) {
@@ -1241,7 +1252,7 @@ export function buildModifyColumnSql(
     }
     if ((nextCol.comment ?? "") !== (prevCol.comment ?? "")) {
       stmts.push(
-        `ALTER TABLE ${fq} COMMENT COLUMN ${newQ} '${(nextCol.comment ?? "").replace(/'/g, "''")}';`
+        `ALTER TABLE ${fq} COMMENT COLUMN ${newQ} '${escapeSqlString(nextCol.comment ?? "", engine)}';`
       );
     }
     return stmts;
@@ -1284,8 +1295,11 @@ export function buildTableCommentSql(
   table: string,
   comment: string
 ): string {
+  if (engine === "sqlite" || engine === "mssql") {
+    return "";
+  }
   const fq = formatQualifiedTable(engine, schema, table);
-  const esc = comment.replace(/'/g, "''");
+  const esc = escapeSqlString(comment, engine);
   if (engine === "mysql" || engine === "mariadb") {
     return `ALTER TABLE ${fq} COMMENT = '${esc}';`;
   }

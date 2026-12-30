@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Copy, FileText, FolderOpen } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { gitAbsolutePath } from "./gitTreeModel";
 import {
@@ -28,15 +29,31 @@ export function PathCopyActions({
   close: () => void;
 }) {
   const { gitStatus, workspacePath, notify } = useWorkbench();
+  const { tr } = useI18n();
   const root = gitStatus?.repoRoot || workspacePath;
   const actions = [
-    { label: "复制相对路径", value: path, Icon: Copy },
-    { label: "复制绝对路径", value: gitAbsolutePath(root, path), Icon: FolderOpen },
-    { label: folder ? "复制文件夹名" : "复制文件名", value: path.split(/[\\/]/).pop()!, Icon: FileText },
+    {
+      label: tr("复制相对路径", "Copy Relative Path"),
+      toast: tr("已复制相对路径", "Copied relative path"),
+      value: path,
+      Icon: Copy,
+    },
+    {
+      label: tr("复制绝对路径", "Copy Absolute Path"),
+      toast: tr("已复制绝对路径", "Copied absolute path"),
+      value: gitAbsolutePath(root, path),
+      Icon: FolderOpen,
+    },
+    {
+      label: folder ? tr("复制文件夹名", "Copy Folder Name") : tr("复制文件名", "Copy File Name"),
+      toast: folder ? tr("已复制文件夹名", "Copied folder name") : tr("已复制文件名", "Copied file name"),
+      value: path.split(/[\\/]/).pop()!,
+      Icon: FileText,
+    },
   ];
   return (
     <>
-      {actions.map(({ label, value, Icon }) => (
+      {actions.map(({ label, toast, value, Icon }) => (
         <button
           type="button"
           key={label}
@@ -45,9 +62,9 @@ export function PathCopyActions({
             close();
             try {
               await navigator.clipboard.writeText(value);
-              notify("info", "已" + label, value);
+              notify("info", toast, value);
             } catch {
-              notify("warn", "无法写入剪贴板", value);
+              notify("warn", tr("无法写入剪贴板", "Failed to write to clipboard"), value);
             }
           }}
         >

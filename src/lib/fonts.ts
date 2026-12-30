@@ -1,17 +1,25 @@
+import type { AppLanguage } from "@/lib/i18n-core";
+
 export interface FontPreset {
   id: string;
   label: string;
+  labelEn?: string;
   /** CSS font-family token value; null means follow theme preset, "custom" means user input. */
   family: string | null;
   /** Single primary family name used to probe OS installation. */
   probe?: string;
 }
 
+export function getFontPresetLabel(preset: FontPreset, lang: AppLanguage): string {
+  return lang === "en" ? (preset.labelEn ?? preset.label) : preset.label;
+}
+
 export const UI_FONT_PRESETS: FontPreset[] = [
-  { id: "theme", label: "跟随主题预设", family: null },
+  { id: "theme", label: "跟随主题预设", labelEn: "Follow Theme Preset", family: null },
   {
     id: "system",
     label: "系统原生（SF / Segoe UI Variable）",
+    labelEn: "System Native (SF / Segoe UI Variable)",
     family: `-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI"`,
   },
   { id: "Inter", label: "Inter", family: `"Inter"`, probe: "Inter" },
@@ -20,26 +28,27 @@ export const UI_FONT_PRESETS: FontPreset[] = [
   { id: "SF Pro Text", label: "SF Pro Text", family: `"SF Pro Text"`, probe: "SF Pro Text" },
   { id: "HarmonyOS Sans SC", label: "HarmonyOS Sans SC", family: `"HarmonyOS Sans SC"`, probe: "HarmonyOS Sans SC" },
   { id: "MiSans", label: "MiSans", family: `"MiSans"`, probe: "MiSans" },
-  { id: "custom", label: "自定义字体...", family: "custom" },
+  { id: "custom", label: "自定义字体...", labelEn: "Custom Font...", family: "custom" },
 ];
 
 export const CJK_FONT_PRESETS: FontPreset[] = [
   {
     id: "system",
     label: "系统默认中文（苹方 / 雅黑）",
+    labelEn: "System Default CJK (PingFang / YaHei)",
     family: `"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei"`,
   },
-  { id: "PingFang SC", label: "苹方 (PingFang SC)", family: `"PingFang SC"`, probe: "PingFang SC" },
-  { id: "HarmonyOS Sans SC", label: "鸿蒙黑体 (HarmonyOS Sans SC)", family: `"HarmonyOS Sans SC"`, probe: "HarmonyOS Sans SC" },
+  { id: "PingFang SC", label: "苹方 (PingFang SC)", labelEn: "PingFang SC", family: `"PingFang SC"`, probe: "PingFang SC" },
+  { id: "HarmonyOS Sans SC", label: "鸿蒙黑体 (HarmonyOS Sans SC)", labelEn: "HarmonyOS Sans SC", family: `"HarmonyOS Sans SC"`, probe: "HarmonyOS Sans SC" },
   { id: "MiSans", label: "MiSans", family: `"MiSans"`, probe: "MiSans" },
-  { id: "Source Han Sans SC", label: "思源黑体 (Source Han Sans SC)", family: `"Source Han Sans SC"`, probe: "Source Han Sans SC" },
+  { id: "Source Han Sans SC", label: "思源黑体 (Source Han Sans SC)", labelEn: "Source Han Sans SC", family: `"Source Han Sans SC"`, probe: "Source Han Sans SC" },
   { id: "Noto Sans SC", label: "Noto Sans SC", family: `"Noto Sans SC"`, probe: "Noto Sans SC" },
-  { id: "Microsoft YaHei UI", label: "微软雅黑 UI (Microsoft YaHei UI)", family: `"Microsoft YaHei UI"`, probe: "Microsoft YaHei UI" },
-  { id: "custom", label: "自定义中文字体...", family: "custom" },
+  { id: "Microsoft YaHei UI", label: "微软雅黑 UI (Microsoft YaHei UI)", labelEn: "Microsoft YaHei UI", family: `"Microsoft YaHei UI"`, probe: "Microsoft YaHei UI" },
+  { id: "custom", label: "自定义中文字体...", labelEn: "Custom CJK Font...", family: "custom" },
 ];
 
 export const CODE_FONT_PRESETS: FontPreset[] = [
-  { id: "theme", label: "跟随主题预设", family: null },
+  { id: "theme", label: "跟随主题预设", labelEn: "Follow Theme Preset", family: null },
   { id: "JetBrains Mono", label: "JetBrains Mono", family: `"JetBrains Mono"`, probe: "JetBrains Mono" },
   { id: "Cascadia Code", label: "Cascadia Code", family: `"Cascadia Code"`, probe: "Cascadia Code" },
   { id: "Fira Code", label: "Fira Code", family: `"Fira Code"`, probe: "Fira Code" },
@@ -49,7 +58,7 @@ export const CODE_FONT_PRESETS: FontPreset[] = [
   { id: "Consolas", label: "Consolas", family: `"Consolas"`, probe: "Consolas" },
   { id: "IBM Plex Mono", label: "IBM Plex Mono", family: `"IBM Plex Mono"`, probe: "IBM Plex Mono" },
   { id: "Geist Mono", label: "Geist Mono", family: `"Geist Mono"`, probe: "Geist Mono" },
-  { id: "custom", label: "自定义等宽字体...", family: "custom" },
+  { id: "custom", label: "自定义等宽字体...", labelEn: "Custom Monospace Font...", family: "custom" },
 ];
 
 export const DENSITY_SCALE = {

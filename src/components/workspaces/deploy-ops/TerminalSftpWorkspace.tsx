@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "@/lib/i18n";
 import type {
   FileTreeNode,
   HostProfileDto,
@@ -120,6 +121,7 @@ export function TerminalSftpWorkspace({
   onTailRemoteFile,
   onGoToDeploy,
 }: TerminalSftpWorkspaceProps) {
+  const { tr } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<SshTerminalPaneHandle | null>(null);
   const lastSftpSentCdRef = useRef<{ path: string; ts: number } | null>(null);
@@ -251,7 +253,7 @@ export function TerminalSftpWorkspace({
         <div
           role="separator"
           aria-orientation="horizontal"
-          aria-label="调整 SFTP 文件管理面板高度"
+          aria-label={tr("调整 SFTP 文件管理面板高度", "Resize SFTP file manager panel")}
           onPointerDown={handleDividerPointerDown}
           onPointerMove={handleDividerPointerMove}
           onPointerUp={handleDividerPointerUp}

@@ -75,14 +75,6 @@ interface GitToolbarProps {
   isVisible?: boolean;
 }
 
-const OP_LABELS: Record<string, string> = {
-  merging: "正在合并 (Merge)",
-  rebasing: "正在变基 (Rebase)",
-  cherry_picking: "正在拣选 (Cherry-Pick)",
-  reverting: "正在回滚 (Revert)",
-  bisecting: "正在二分查找 (Bisect)",
-};
-
 export function GitToolbar({
   gitStatus,
   gitRepositories = [],
@@ -115,13 +107,28 @@ export function GitToolbar({
   isVisible = true,
 }: GitToolbarProps) {
   const { tr } = useI18n();
+  const opLabels = useMemo<Record<string, string>>(
+    () => ({
+      merging: tr("正在合并 (Merge)", "Merging"),
+      rebasing: tr("正在变基 (Rebase)", "Rebasing"),
+      cherry_picking: tr("正在拣选 (Cherry-Pick)", "Cherry-picking"),
+      reverting: tr("正在回滚 (Revert)", "Reverting"),
+      bisecting: tr("正在二分查找 (Bisect)", "Bisecting"),
+    }),
+    [tr]
+  );
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
   const [branchSubmitting, setBranchSubmitting] = useState(false);
   const [remoteOptionsOpen, setRemoteOptionsOpen] = useState<"pull" | "push" | null>(null);
+  const [confirmForcePush, setConfirmForcePush] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmAbort, setConfirmAbort] = useState(false);
+
+  useEffect(() => {
+    if (remoteOptionsOpen !== "push") setConfirmForcePush(false);
+  }, [remoteOptionsOpen]);
 
   const branchPopoverRef = useRef<HTMLDivElement>(null);
   const remotePopoverRef = useRef<HTMLDivElement>(null);
@@ -161,34 +168,38 @@ export function GitToolbar({
     () => [
       {
         id: "stash" as GitSubView,
-        label: "临时贮藏 (Stash)",
-        desc: "暂存未提交改动，方便切分支或拉取代码",
+        label: tr("临时贮藏 (Stash)", "Stash"),
+        shortLabel: tr("临时贮藏", "Stash"),
+        desc: tr("暂存未提交改动，方便切分支或拉取代码", "Shelve uncommitted changes before switching branches"),
         icon: Archive,
         badge: stashCount,
       },
       {
         id: "checkpoints" as GitSubView,
-        label: "安全存档 / Reflog",
-        desc: "查看历史操作快照，随时回溯防止误操作",
+        label: tr("安全存档 / Reflog", "Checkpoints / Reflog"),
+        shortLabel: tr("安全存档", "Checkpoints"),
+        desc: tr("查看历史操作快照，随时回溯防止误操作", "Browse snapshots and reflog to recover from mistakes"),
         icon: History,
         badge: checkpointsCount,
       },
       {
         id: "rebase" as GitSubView,
-        label: "整理提交 (Rebase)",
-        desc: "合并、改写或重排最近几次提交记录",
+        label: tr("整理提交 (Rebase)", "Interactive Rebase"),
+        shortLabel: tr("整理提交", "Rebase"),
+        desc: tr("合并、改写或重排最近几次提交记录", "Squash, reword, or reorder recent commits"),
         icon: ListOrdered,
         badge: 0,
       },
       {
         id: "worktrees" as GitSubView,
-        label: "多工作树 (Worktrees)",
-        desc: "同一仓库多目录并行开发不同分支",
+        label: tr("多工作树 (Worktrees)", "Worktrees"),
+        shortLabel: tr("多工作树", "Worktrees"),
+        desc: tr("同一仓库多目录并行开发不同分支", "Work on multiple branches in parallel directories"),
         icon: FolderGit2,
         badge: worktreesCount > 1 ? worktreesCount : 0,
       },
     ],
-    [checkpointsCount, stashCount, worktreesCount]
+    [checkpointsCount, stashCount, tr, worktreesCount]
   );
 
   const activeAdvancedTool = advancedTools.find((t) => t.id === subView) ?? null;
@@ -307,7 +318,7 @@ export function GitToolbar({
   const behind = gitStatus?.behind ?? 0;
   const opState = gitStatus?.operationState ?? "clean";
   const hasActiveOp = hasRepo && opState !== "clean";
-  const noRepoTooltip = "请先在 Tauri 桌面端打开本地 Git 仓库";
+  const noRepoTooltip = tr("请先在 Tauri 桌面端打开本地 Git 仓库", "Open a local Git repository in the desktop app first");
 
   return (
     <>
@@ -343,12 +354,12 @@ export function GitToolbar({
               !hasRepo
                 ? noRepoTooltip
                 : !showLeftToggle
-                  ? "当前视图无左侧栏"
+                  ? tr("当前视图无左侧栏", "No sidebar in current view")
                   : leftPaneOpen
-                    ? "收起左侧栏"
-                    : "展开左侧栏"
+                    ? tr("收起左侧栏", "Collapse sidebar")
+                    : tr("展开左侧栏", "Expand sidebar")
             }
-            aria-label="切换左侧栏"
+            aria-label={tr("切换左侧栏", "Toggle sidebar")}
           >
             <PanelLeft className="w-3.5 h-3.5" />
           </button>
@@ -384,13 +395,13 @@ export function GitToolbar({
                 borderColor: branchMenuOpen ? "var(--border-strong)" : "var(--border-default)",
                 color: "var(--text-primary)",
               }}
-              title={hasRepo ? `当前分支：${gitStatus?.branch}` : noRepoTooltip}
+              title={hasRepo ? tr(`当前分支：${gitStatus?.branch}`, `Current branch: ${gitStatus?.branch}`) : noRepoTooltip}
               aria-expanded={branchMenuOpen}
-              aria-label="切换或新建 Git 分支"
+              aria-label={tr("切换或新建 Git 分支", "Switch or create Git branch")}
             >
               <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
               <span className="font-mono-code max-w-[136px] truncate">
-                {gitStatus ? gitStatus.branch : "未连接仓库"}
+                {gitStatus ? gitStatus.branch : tr("未连接仓库", "No repository")}
               </span>
               {gitStatus?.detached && (
                 <span
@@ -423,16 +434,16 @@ export function GitToolbar({
                     type="text"
                     value={branchQuery}
                     onChange={(e) => setBranchQuery(e.target.value)}
-                    placeholder="搜索本地/远端分支..."
+                    placeholder={tr("搜索本地/远端分支...", "Search local/remote branches...")}
                     className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
-                    aria-label="搜索 Git 分支"
+                    aria-label={tr("搜索 Git 分支", "Search Git branches")}
                   />
                   {branchQuery && (
                     <button
                       type="button"
                       onClick={() => setBranchQuery("")}
                       className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      aria-label="清空分支搜索"
+                      aria-label={tr("清空分支搜索", "Clear branch search")}
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -442,12 +453,12 @@ export function GitToolbar({
                 <div className="max-h-[240px] overflow-y-auto rw-scroll space-y-2">
                   <div className="space-y-0.5">
                     <div className="px-2 py-0.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                      <span>本地分支</span>
+                      <span>{tr("本地分支", "Local branches")}</span>
                       <span className="font-mono-code tabular-nums">{localBranches.length}</span>
                     </div>
                     {localBranches.length === 0 ? (
                       <div className="px-2 py-3 text-center text-footnote text-[var(--text-muted)]">
-                        未找到匹配的本地分支
+                        {tr("未找到匹配的本地分支", "No matching local branches")}
                       </div>
                     ) : (
                       localBranches.map((b) => {
@@ -504,7 +515,7 @@ export function GitToolbar({
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
                       <div className="px-2 py-0.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                        <span>远端分支（点击检出为本地分支）</span>
+                        <span>{tr("远端分支（点击检出为本地分支）", "Remote branches (click to checkout)")}</span>
                         <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
                       </div>
                       {remoteBranches.slice(0, 16).map((b) => (
@@ -535,7 +546,7 @@ export function GitToolbar({
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
                   <div className="text-caption font-medium text-[var(--text-muted)] px-0.5">
-                    基于当前 HEAD 创建新分支
+                    {tr("基于当前 HEAD 创建新分支", "Create new branch from HEAD")}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <input
@@ -544,7 +555,7 @@ export function GitToolbar({
                       onChange={(e) => setNewBranchName(e.target.value)}
                       placeholder="feat/new-branch"
                       className="rw-input flex-1 py-1 font-mono-code text-footnote"
-                      aria-label="新分支名称"
+                      aria-label={tr("新分支名称", "New branch name")}
                     />
                     <button
                       type="submit"
@@ -552,7 +563,7 @@ export function GitToolbar({
                       className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
                     >
                       <Plus className="w-3 h-3" />
-                      创建
+                      {tr("创建", "Create")}
                     </button>
                   </div>
                 </form>
@@ -571,7 +582,7 @@ export function GitToolbar({
               borderColor: "var(--border-subtle)",
             }}
             role="tablist"
-            aria-label="Git 工作台视图切换"
+            aria-label={tr("Git 工作台视图切换", "Git workspace views")}
           >
             {pillStyle.ready && (
               <span
@@ -659,17 +670,17 @@ export function GitToolbar({
                       color: "var(--text-secondary)",
                     }
               }
-              title="高级 Git 工具（临时贮藏、安全存档、整理提交、多工作树、仓库设置）"
+              title={tr("高级 Git 工具（临时贮藏、安全存档、整理提交、多工作树、仓库设置）", "More Git tools (Stash, Checkpoints, Rebase, Worktrees, Settings)")}
             >
               {activeAdvancedTool ? (
                 <>
                   <activeAdvancedTool.icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate max-w-[120px]">{activeAdvancedTool.label.split(" ")[0]}</span>
+                  <span className="truncate max-w-[120px]">{activeAdvancedTool.shortLabel}</span>
                 </>
               ) : (
                 <>
                   <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span>更多工具</span>
+                  <span>{tr("更多工具", "More")}</span>
                 </>
               )}
               <ChevronDown
@@ -687,7 +698,7 @@ export function GitToolbar({
                 }}
               >
                 <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
-                  进阶版本管理工具
+                  {tr("进阶版本管理工具", "Advanced Git tools")}
                 </div>
                 {advancedTools.map((tool) => {
                   const Icon = tool.icon;
@@ -743,10 +754,10 @@ export function GitToolbar({
                   <Settings2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
                   <div className="min-w-0">
                     <div className="text-footnote font-medium text-[var(--text-primary)]">
-                      仓库设置与补丁
+                      {tr("仓库设置与补丁", "Repository settings & patches")}
                     </div>
                     <div className="text-caption text-[var(--text-muted)]">
-                      远端地址、Git 配置、批量清理分支与 .patch 导入
+                      {tr("远端地址、Git 配置、批量清理分支与 .patch 导入", "Remotes, Git config, branch cleanup & .patch import")}
                     </div>
                   </div>
                 </button>
@@ -766,7 +777,10 @@ export function GitToolbar({
             }}
             title={
               hasRepo
-                ? `远端同步：领先 ↑${ahead} · 落后 ↓${behind}${gitStatus?.upstream ? ` (${gitStatus.upstream})` : ""}`
+                ? tr(
+                    `远端同步：领先 ↑${ahead} · 落后 ↓${behind}${gitStatus?.upstream ? ` (${gitStatus.upstream})` : ""}`,
+                    `Remote sync: ↑${ahead} ahead · ↓${behind} behind${gitStatus?.upstream ? ` (${gitStatus.upstream})` : ""}`
+                  )
                 : noRepoTooltip
             }
           >
@@ -775,7 +789,7 @@ export function GitToolbar({
               disabled={!hasRepo || remoteBusy !== null}
               onClick={() => void onRemoteAction({ action: "fetch" })}
               className="flex items-center gap-1 h-7 px-2 text-footnote font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:cursor-not-allowed"
-              title={hasRepo ? "Fetch --all --prune 拉取远端最新引用" : noRepoTooltip}
+              title={hasRepo ? tr("Fetch --all --prune 拉取远端最新引用", "Fetch --all --prune from remotes") : noRepoTooltip}
             >
               <RefreshCw className={`w-3 h-3 ${remoteBusy === "fetch" ? "animate-spin" : ""}`} />
               <span className="hidden xl:inline">Fetch</span>
@@ -787,7 +801,7 @@ export function GitToolbar({
                 disabled={!hasRepo || remoteBusy !== null}
                 onClick={() => void onRemoteAction({ action: "pull" })}
                 className="flex items-center gap-1 h-7 pl-2 pr-1 text-footnote font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:cursor-not-allowed"
-                title={hasRepo ? `Pull 拉取并合并（落后 ${behind}）` : noRepoTooltip}
+                title={hasRepo ? tr(`Pull 拉取并合并（落后 ${behind}）`, `Pull and merge (${behind} behind)`) : noRepoTooltip}
               >
                 <CloudDownload className="w-3 h-3 text-[var(--accent-cyan)]" />
                 <span>Pull</span>
@@ -803,7 +817,7 @@ export function GitToolbar({
                 disabled={!hasRepo || remoteBusy !== null}
                 onClick={() => setRemoteOptionsOpen((v) => (v === "pull" ? null : "pull"))}
                 className="h-7 px-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:cursor-not-allowed"
-                aria-label="更多 Pull 选项"
+                aria-label={tr("更多 Pull 选项", "More Pull options")}
               >
                 <ChevronDown className="w-3 h-3" />
               </button>
@@ -820,7 +834,7 @@ export function GitToolbar({
                   })
                 }
                 className="flex items-center gap-1 h-7 pl-2 pr-1 text-footnote font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer disabled:cursor-not-allowed"
-                title={hasRepo ? `Push 推送本地提交（领先 ${ahead}）` : noRepoTooltip}
+                title={hasRepo ? tr(`Push 推送本地提交（领先 ${ahead}）`, `Push local commits (${ahead} ahead)`) : noRepoTooltip}
               >
                 <CloudUpload className="w-3 h-3 text-[var(--accent-primary)]" />
                 <span>Push</span>
@@ -836,7 +850,7 @@ export function GitToolbar({
                 disabled={!hasRepo || remoteBusy !== null}
                 onClick={() => setRemoteOptionsOpen((v) => (v === "push" ? null : "push"))}
                 className="h-7 px-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:cursor-not-allowed"
-                aria-label="更多 Push 选项"
+                aria-label={tr("更多 Push 选项", "More Push options")}
               >
                 <ChevronDown className="w-3 h-3" />
               </button>
@@ -862,7 +876,7 @@ export function GitToolbar({
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    Pull (默认合并 Merge)
+                    {tr("Pull (默认合并 Merge)", "Pull (Merge)")}
                   </button>
                   <button
                     type="button"
@@ -872,7 +886,7 @@ export function GitToolbar({
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    Pull --rebase (线性变基)
+                    {tr("Pull --rebase (线性变基)", "Pull --rebase")}
                   </button>
                 </>
               ) : (
@@ -885,7 +899,7 @@ export function GitToolbar({
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    Push 常规推送
+                    {tr("Push 常规推送", "Push")}
                   </button>
                   <button
                     type="button"
@@ -895,17 +909,28 @@ export function GitToolbar({
                     }}
                     className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    Push -u (绑定上游分支)
+                    {tr("Push -u (绑定上游分支)", "Push -u (Set upstream)")}
                   </button>
                   <button
                     type="button"
                     onClick={() => {
+                      if (!confirmForcePush) {
+                        setConfirmForcePush(true);
+                        return;
+                      }
+                      setConfirmForcePush(false);
                       setRemoteOptionsOpen(null);
                       void onRemoteAction({ action: "push", forceWithLease: true });
                     }}
-                    className="w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote text-[var(--status-warn)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className={`w-full text-left px-2.5 py-1.5 rounded-[var(--radius-xs)] text-footnote cursor-pointer ${
+                      confirmForcePush
+                        ? "bg-[var(--status-err-soft)] text-[var(--status-err)] font-semibold"
+                        : "text-[var(--status-warn)] hover:bg-[var(--bg-hover)]"
+                    }`}
                   >
-                    Push --force-with-lease (安全强推)
+                    {confirmForcePush
+                      ? tr("再次点击确认执行 --force-with-lease", "Click again to confirm --force-with-lease")
+                      : tr("Push --force-with-lease (安全强推)", "Push --force-with-lease")}
                   </button>
                 </>
               )}
@@ -917,8 +942,8 @@ export function GitToolbar({
             disabled={!hasRepo}
             onClick={() => onOpenRepoSettings("remotes")}
             className="rw-btn p-1.5"
-            title={hasRepo ? "仓库设置（远端管理 / Git 配置 / 清理分支 / 应用补丁）" : noRepoTooltip}
-            aria-label="打开仓库管理中心"
+            title={hasRepo ? tr("仓库设置（远端管理 / Git 配置 / 清理分支 / 应用补丁）", "Repository settings (Remotes / Config / Cleanup / Patch)") : noRepoTooltip}
+            aria-label={tr("打开仓库管理中心", "Open repository settings")}
           >
             <Settings2 className="w-3.5 h-3.5" />
           </button>
@@ -928,8 +953,8 @@ export function GitToolbar({
             onClick={onRefresh}
             disabled={refreshing}
             className="rw-btn p-1.5"
-            title="刷新仓库状态与视图数据"
-            aria-label="刷新 Git 状态"
+            title={tr("刷新仓库状态与视图数据", "Refresh repository status")}
+            aria-label={tr("刷新 Git 状态", "Refresh Git status")}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
           </button>
@@ -947,13 +972,16 @@ export function GitToolbar({
         >
           <div className="flex items-center gap-2 text-footnote font-medium text-[var(--status-warn)]">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{OP_LABELS[opState] ?? opState}</span>
+            <span>{opLabels[opState] ?? opState}</span>
             {(gitStatus?.conflictCount ?? 0) > 0 && (
               <span
                 className="rw-badge text-caption"
                 style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
               >
-                {gitStatus?.conflictCount} 个文件存在冲突
+                {tr(
+                  `${gitStatus?.conflictCount} 个文件存在冲突`,
+                  `${gitStatus?.conflictCount} conflicted ${gitStatus?.conflictCount === 1 ? "file" : "files"}`
+                )}
               </span>
             )}
           </div>
@@ -966,7 +994,7 @@ export function GitToolbar({
                 className="rw-btn py-1 px-2.5 text-footnote"
               >
                 <GitMerge className="w-3 h-3" />
-                <span>3-Way 解决冲突</span>
+                <span>{tr("3-Way 解决冲突", "Resolve conflicts")}</span>
               </button>
             )}
 
@@ -977,12 +1005,12 @@ export function GitToolbar({
               className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
               title={
                 (gitStatus?.conflictCount ?? 0) > 0
-                  ? "请先解决全部冲突并暂存，再点击继续"
-                  : "继续完成当前 Git 操作"
+                  ? tr("请先解决全部冲突并暂存，再点击继续", "Resolve and stage all conflicts before continuing")
+                  : tr("继续完成当前 Git 操作", "Continue current Git operation")
               }
             >
               <Play className="w-3 h-3" />
-              <span>继续 Continue</span>
+              <span>{tr("继续 Continue", "Continue")}</span>
             </button>
 
             {opState === "rebasing" && (
@@ -993,7 +1021,7 @@ export function GitToolbar({
                 className="rw-btn py-1 px-2.5 text-footnote"
               >
                 <FastForward className="w-3 h-3" />
-                <span>跳过 Skip</span>
+                <span>{tr("跳过 Skip", "Skip")}</span>
               </button>
             )}
 
@@ -1008,14 +1036,14 @@ export function GitToolbar({
                   }}
                   className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
                 >
-                  确认中止
+                  {tr("确认中止", "Confirm abort")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmAbort(false)}
                   className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
             ) : (
@@ -1026,7 +1054,7 @@ export function GitToolbar({
                 className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
               >
                 <XCircle className="w-3 h-3" />
-                <span>中止 Abort</span>
+                <span>{tr("中止 Abort", "Abort")}</span>
               </button>
             )}
           </div>

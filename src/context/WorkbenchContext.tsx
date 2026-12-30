@@ -12,10 +12,14 @@ import {
   type AppIconId,
 } from "@/lib/app-icons";
 import {
-  DEFAULT_LANGUAGE,
-  isValidAppLanguage,
-  type AppLanguage,
-} from "@/lib/i18n";
+  DEFAULT_LANGUAGE_PREFERENCE,
+  isValidLanguagePreference,
+  resolveAppLanguage,
+  setActiveLanguage,
+  t,
+  type LanguagePreference,
+  type ResolvedAppLanguage,
+} from "@/lib/i18n-core";
 import {
   applyAppearancePreferences,
   type AutoSaveMode,
@@ -96,7 +100,7 @@ import { useActiveEditorPath, setActiveEditorStatus as publishActiveEditorStatus
 export type { ActiveEditorStatus };
 
 export interface WorkbenchPreferences {
-  language: AppLanguage;
+  language: LanguagePreference;
   startupSplashEnabled: boolean;
   appIcon: AppIconId;
   uiFont: string;
@@ -124,7 +128,7 @@ export interface WorkbenchPreferences {
 }
 
 export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
-  language: DEFAULT_LANGUAGE,
+  language: DEFAULT_LANGUAGE_PREFERENCE,
   startupSplashEnabled: true,
   appIcon: DEFAULT_APP_ICON,
   uiFont: "theme",
@@ -306,7 +310,7 @@ function loadPreferences(): WorkbenchPreferences {
         ? parsed.openProjectBehavior
         : DEFAULT_PREFERENCES.openProjectBehavior;
     return {
-      language: isValidAppLanguage(parsed.language)
+      language: isValidLanguagePreference(parsed.language)
         ? parsed.language
         : DEFAULT_PREFERENCES.language,
       startupSplashEnabled:
@@ -527,6 +531,7 @@ interface WorkbenchContextValue {
   openSettings: (tab?: SettingsTabId, focusSection?: SettingsFocusSection) => void;
   closeSettings: () => void;
   preferences: WorkbenchPreferences;
+  resolvedLanguage: ResolvedAppLanguage;
   updatePreferences: (patch: Partial<WorkbenchPreferences>) => void;
   resetPreferences: () => void;
   splashReplayNonce: number;
@@ -626,6 +631,18 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [preferences, setPreferences] = useState<WorkbenchPreferences>(() => loadPreferences());
+  const [systemLanguageTick, setSystemLanguageTick] = useState(0);
+  const resolvedLanguage = useMemo<ResolvedAppLanguage>(() => {
+    void systemLanguageTick;
+    return resolveAppLanguage(preferences.language);
+  }, [preferences.language, systemLanguageTick]);
+  setActiveLanguage(resolvedLanguage);
+
+  useEffect(() => {
+    const onLanguageChange = () => setSystemLanguageTick((n) => n + 1);
+    window.addEventListener("languagechange", onLanguageChange);
+    return () => window.removeEventListener("languagechange", onLanguageChange);
+  }, []);
   const [settingsFocusSection, setSettingsFocusSection] = useState<SettingsFocusSection>(null);
   const [settingsSessionInitialModules, setSettingsSessionInitialModules] = useState<RailModuleId[]>(
     () => loadPreferences().enabledModules
@@ -796,6 +813,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   const hasStandaloneFiles = standaloneFiles.length > 0;
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
+  const extensionsReqSeqRef = useRef(0);
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
   const themeMeta = THEME_PRESETS.find((p) => p.id === themePreset) ?? THEME_PRESETS[0];
@@ -803,7 +821,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
 
   useLayoutEffect(() => {
     const mode = applyThemeToDocument(themePreset);
-    localStorage.setItem(KEY_THEME_PRESET, themePreset);
+    try {
+      localStorage.setItem(KEY_THEME_PRESET, themePreset);
+    } catch {
+      // ignore storage quota / privacy errors
+    }
     window.dispatchEvent(
       new CustomEvent("riffwave:theme-applied", {
         detail: { preset: themePreset, mode },
@@ -848,28 +870,38 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       if (!isTabEnabled(tab, currentEnabled)) {
         const railId = workspaceToRailModule(tab);
         const meta = getRailModuleMeta(railId);
+        const metaName = resolveAppLanguage(preferencesRef.current.language) === "en" ? meta.nameEn : meta.nameZh;
         if (opts?.autoEnable) {
           const nextEnabled = normalizeEnabledModules([...currentEnabled, railId]);
           setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
           emitImmediateModuleAdd(railId, currentEnabled);
           setActiveTabState(tab);
           setLaunchpadOpen(false);
-          notify("info", `已自动开启「${meta.nameZh}」`, "可在设置中心随时调整显示的模块");
+          notify(
+            "info",
+            t(`已自动开启「${metaName}」`, `Enabled "${metaName}"`),
+            t("可在设置中心随时调整显示的模块", "You can customize visible modules anytime in Settings")
+          );
           return;
         }
-        notify("info", `「${meta.nameZh}」模块当前已隐藏`, "点击右侧按钮立即重新开启并切换。", {
-          action: {
-            label: "立即开启",
-            run: () => {
-              const latest = preferencesRef.current.enabledModules;
-              const nextEnabled = normalizeEnabledModules([...latest, railId]);
-              setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
-              emitImmediateModuleAdd(railId, latest);
-              setActiveTabState(tab);
-              setLaunchpadOpen(false);
+        notify(
+          "info",
+          t(`「${metaName}」模块当前已隐藏`, `"${metaName}" is currently hidden`),
+          t("点击右侧按钮立即重新开启并切换。", "Click the button to re-enable and switch now."),
+          {
+            action: {
+              label: t("立即开启", "Enable Now"),
+              run: () => {
+                const latest = preferencesRef.current.enabledModules;
+                const nextEnabled = normalizeEnabledModules([...latest, railId]);
+                setPreferences((prev) => ({ ...prev, enabledModules: nextEnabled }));
+                emitImmediateModuleAdd(railId, latest);
+                setActiveTabState(tab);
+                setLaunchpadOpen(false);
+              },
             },
-          },
-        });
+          }
+        );
         return;
       }
       setActiveTabState(tab);
@@ -992,13 +1024,18 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       if (cur !== trimmed) {
         setActiveDiagnostic(null);
         setPendingPatch(null);
+        setPendingReview(null);
       }
       setWorkspacePathState(trimmed);
       setLaunchpadOpen(false);
-      localStorage.setItem(KEY_WORKSPACE, trimmed);
+      try {
+        localStorage.setItem(KEY_WORKSPACE, trimmed);
+      } catch {
+        // ignore storage errors
+      }
       recordRecentWorkspace(trimmed);
       if (!opts?.silent) {
-        notify("success", "已打开项目工作区", trimmed);
+        notify("success", t("已打开项目工作区", "Workspace opened"), trimmed);
       }
     },
     [notify, recordRecentWorkspace]
@@ -1019,7 +1056,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       try {
         await riffwaveApi.openWorkspaceWindow(trimmed, initialFile);
       } catch (err) {
-        notify("error", "打开新窗口失败", err instanceof Error ? err.message : String(err));
+        notify("error", t("打开新窗口失败", "Failed to open new window"), err instanceof Error ? err.message : String(err));
       }
     },
     [notify, recordRecentWorkspace]
@@ -1090,7 +1127,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       try {
         await riffwaveApi.openWorkspaceWindow("", trimmed);
       } catch (err) {
-        notify("error", "在新窗口打开文件失败", err instanceof Error ? err.message : String(err));
+        notify("error", t("在新窗口打开文件失败", "Failed to open file in new window"), err instanceof Error ? err.message : String(err));
       }
     },
     [notify]
@@ -1150,17 +1187,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       if (opts?.notifyOpened) {
         if (rawAbsoluteList.length === 1) {
           const firstAbs = rawAbsoluteList[0];
-          notify("success", "已打开文件", getPathBasename(firstAbs), {
+          notify("success", t("已打开文件", "File opened"), getPathBasename(firstAbs), {
             action: {
-              label: "在新窗口打开",
+              label: t("在新窗口打开", "Open in New Window"),
               run: () => void openFileInNewWindow(firstAbs),
             },
           });
         } else {
           notify(
             "success",
-            `已打开 ${rawAbsoluteList.length} 个文件`,
-            rawAbsoluteList.map(getPathBasename).join("、")
+            t(`已打开 ${rawAbsoluteList.length} 个文件`, `Opened ${rawAbsoluteList.length} files`),
+            rawAbsoluteList.map(getPathBasename).join(t("、", ", "))
           );
         }
       }
@@ -1199,7 +1236,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       }
       return false;
     } catch (err) {
-      notify("error", "打开文件失败", err instanceof Error ? err.message : String(err));
+      notify("error", t("打开文件失败", "Failed to open file"), err instanceof Error ? err.message : String(err));
       return false;
     }
   }, [notify, openExternalFiles]);
@@ -1290,7 +1327,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         setAcpOptionsMap((prev) => ({ ...prev, [agentId]: opts }));
         return opts;
       } catch (err) {
-        notify("warn", "探测 ACP 模型列表失败", err instanceof Error ? err.message : String(err));
+        notify("warn", t("探测 ACP 模型列表失败", "Failed to probe ACP models"), err instanceof Error ? err.message : String(err));
         return null;
       } finally {
         setProbingAcpId((cur) => (cur === agentId ? null : cur));
@@ -1484,7 +1521,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         if (!chosen) return false;
         const resolved = await riffwaveApi.gitResolveRepoRoot(chosen);
         if (!resolved) {
-          notify("warn", "所选目录不是 Git 仓库", "请选择包含 .git 目录或文件的仓库路径。");
+          notify(
+            "warn",
+            t("所选目录不是 Git 仓库", "Selected folder is not a Git repository"),
+            t("请选择包含 .git 目录或文件的仓库路径。", "Choose a folder containing a .git directory or file.")
+          );
           return false;
         }
         const resolvedKey = normalizeRepoKey(resolved);
@@ -1499,10 +1540,10 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         activeGitRepoPathRef.current = resolved;
         setSavedActiveGitRepo(workspacePath, resolved);
         await refreshGitRepositories();
-        notify("success", "已添加 Git 仓库", getPathBasename(resolved) || resolved);
+        notify("success", t("已添加 Git 仓库", "Git repository added"), getPathBasename(resolved) || resolved);
         return true;
       } catch (err) {
-        notify("error", "添加 Git 仓库失败", err instanceof Error ? err.message : String(err));
+        notify("error", t("添加 Git 仓库失败", "Failed to add Git repository"), err instanceof Error ? err.message : String(err));
         return false;
       }
     },
@@ -1582,12 +1623,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   }, [workspacePath, gitStatus?.repoRoot, fetchCheckpointsForRepo]);
 
   const refreshExtensions = useCallback(async () => {
+    const reqSeq = ++extensionsReqSeqRef.current;
     const ws = workspacePath.trim() || undefined;
     const [mList, sList, pList] = await Promise.all([
       riffwaveApi.listMcpServers(ws).catch(() => []),
       riffwaveApi.listSkills(ws).catch(() => []),
       riffwaveApi.listPlugins(ws).catch(() => []),
     ]);
+    if (reqSeq !== extensionsReqSeqRef.current) return;
     setMcpServers(mList);
     setSkills(sList);
     setPlugins(pList);
@@ -1616,21 +1659,26 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    setActiveLanguage(resolvedLanguage);
     if (typeof document !== "undefined") {
-      document.documentElement.lang = preferences.language;
+      document.documentElement.lang = resolvedLanguage;
+      document.title =
+        resolvedLanguage === "en"
+          ? "RiffWave — AI-Native Desktop Dev Workbench"
+          : "RiffWave — AI 原生桌面开发工作台";
       window.dispatchEvent(
         new CustomEvent("riffwave:language-applied", {
-          detail: { language: preferences.language },
+          detail: { language: resolvedLanguage },
         })
       );
     }
     applyAppearancePreferences(preferences);
     void applyAppIcon(preferences.appIcon);
     if (isTauriRuntime()) {
-      void riffwaveApi.setTrayLanguage(preferences.language).catch(() => undefined);
+      void riffwaveApi.setTrayLanguage(resolvedLanguage).catch(() => undefined);
       void riffwaveApi.setStartupSplash(preferences.startupSplashEnabled).catch(() => undefined);
     }
-  }, [preferences]);
+  }, [preferences, resolvedLanguage]);
 
   const openSettings = useCallback(
     (tab: SettingsTabId = "appearance", focusSection: SettingsFocusSection = null) => {
@@ -1663,21 +1711,23 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
           if (snap.phase === "up_to_date") {
             notify(
               "success",
-              preferencesRef.current.language === "en" ? "You're up to date" : "当前已是最新版本",
+              t("当前已是最新版本", "You're up to date"),
               `v${snap.currentVersion}`
             );
           } else if (snap.phase === "available" && snap.availableRelease) {
             notify(
               "info",
-              preferencesRef.current.language === "en"
-                ? `New version v${snap.availableRelease.version} available`
-                : `发现新版本 v${snap.availableRelease.version}`,
-              preferencesRef.current.language === "en"
-                ? "Open About & Updates to download and install."
-                : "前往「关于与更新」即可查看说明并下载升级。",
+              t(
+                `发现新版本 v${snap.availableRelease.version}`,
+                `New version v${snap.availableRelease.version} available`
+              ),
+              t(
+                "前往「关于与更新」即可查看说明并下载升级。",
+                "Open About & Updates to download and install."
+              ),
               {
                 action: {
-                  label: preferencesRef.current.language === "en" ? "View Update" : "查看更新",
+                  label: t("查看更新", "View Update"),
                   run: () => openSettings("about"),
                 },
               }
@@ -1685,7 +1735,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
           } else if (snap.phase === "error" && snap.error) {
             notify(
               "warn",
-              preferencesRef.current.language === "en" ? "Update check failed" : "检查更新失败",
+              t("检查更新失败", "Update check failed"),
               snap.error
             );
           }
@@ -1695,7 +1745,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         if (manual) {
           notify(
             "error",
-            preferencesRef.current.language === "en" ? "Update check failed" : "检查更新失败",
+            t("检查更新失败", "Update check failed"),
             err instanceof Error ? err.message : String(err)
           );
         }
@@ -1712,15 +1762,17 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       if (snap.phase === "ready" && snap.availableRelease) {
         notify(
           "success",
-          preferencesRef.current.language === "en"
-            ? `v${snap.availableRelease.version} is ready to install`
-            : `v${snap.availableRelease.version} 下载并校验完成`,
-          preferencesRef.current.language === "en"
-            ? "Click Install & Restart when ready."
-            : "保存当前工作后，点击「立即安装并重启」即可升级。",
+          t(
+            `v${snap.availableRelease.version} 下载并校验完成`,
+            `v${snap.availableRelease.version} is ready to install`
+          ),
+          t(
+            "保存当前工作后，点击「立即安装并重启」即可升级。",
+            "Click Install & Restart when ready."
+          ),
           {
             action: {
-              label: preferencesRef.current.language === "en" ? "Install Now" : "立即升级",
+              label: t("立即升级", "Install Now"),
               run: () => openSettings("about"),
             },
           }
@@ -1728,14 +1780,14 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       } else if (snap.phase === "error" && snap.error) {
         notify(
           "error",
-          preferencesRef.current.language === "en" ? "Download failed" : "下载更新失败",
+          t("下载更新失败", "Download failed"),
           snap.error
         );
       }
     } catch (err) {
       notify(
         "error",
-        preferencesRef.current.language === "en" ? "Download failed" : "下载更新失败",
+        t("下载更新失败", "Download failed"),
         err instanceof Error ? err.message : String(err)
       );
     }
@@ -1756,7 +1808,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       notify(
         "error",
-        preferencesRef.current.language === "en" ? "Failed to launch updater" : "启动升级失败",
+        t("启动升级失败", "Failed to launch updater"),
         err instanceof Error ? err.message : String(err)
       );
     }
@@ -1791,9 +1843,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         if (snap.lastInstallError) {
           notify(
             "error",
-            preferencesRef.current.language === "en"
-              ? "Previous update did not finish"
-              : "上次自动升级未完成",
+            t("上次自动升级未完成", "Previous update did not finish"),
             snap.lastInstallError
           );
         }
@@ -1820,15 +1870,11 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
                     notifiedUpdateVersionRef.current = foundVer;
                     notify(
                       "info",
-                      preferencesRef.current.language === "en"
-                        ? `RiffWave v${foundVer} is available`
-                        : `发现 RiffWave 新版本 v${foundVer}`,
-                      preferencesRef.current.language === "en"
-                        ? "Click to view release notes and upgrade."
-                        : "点击查看更新日志并一键升级。",
+                      t(`发现 RiffWave 新版本 v${foundVer}`, `RiffWave v${foundVer} is available`),
+                      t("点击查看更新日志并一键升级。", "Click to view release notes and upgrade."),
                       {
                         action: {
-                          label: preferencesRef.current.language === "en" ? "View Update" : "查看更新",
+                          label: t("查看更新", "View Update"),
                           run: () => openSettings("about"),
                         },
                       }
@@ -1914,6 +1960,9 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     const unsubs = [
       subscribeAction("workbench.commandPalette", () => {
         setCommandPaletteOpen((v) => !v);
+      }),
+      subscribeAction("workbench.settings", () => {
+        openSettings("appearance");
       }),
       subscribeAction("workbench.toggleSidebar", () => {
         setSidebarOpen((v) => !v);
@@ -2092,7 +2141,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       }
       return false;
     } catch (err) {
-      notify("error", "打开文件夹失败", String(err));
+      notify("error", t("打开文件夹失败", "Failed to open folder"), String(err));
       return false;
     }
   }, [notify, requestOpenWorkspace]);
@@ -2101,18 +2150,29 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     async (label?: string) => {
       const targetRepo = activeGitRepoPathRef.current || gitStatus?.repoRoot || workspacePath;
       if (!targetRepo.trim()) {
-        notify("warn", "当前未打开本地项目", "请先在项目启动台打开本地 Git 项目后再创建安全存档。");
+        notify(
+          "warn",
+          t("当前未打开本地项目", "No local project open"),
+          t(
+            "请先在项目启动台打开本地 Git 项目后再创建安全存档。",
+            "Open a local Git project from the Launchpad before creating a checkpoint."
+          )
+        );
         return;
       }
       try {
         const created = await riffwaveApi.gitCreateCheckpoint(
           targetRepo,
-          label || `安全存档 (${new Date().toLocaleTimeString()})`
+          label || t(`安全存档 (${new Date().toLocaleTimeString()})`, `Checkpoint (${new Date().toLocaleTimeString()})`)
         );
         setCheckpoints((prev) => [created, ...prev]);
-        notify("success", "Shadow Checkpoint 已保存", `${created.label} · 零污染 Git 提交历史`);
+        notify(
+          "success",
+          t("Shadow Checkpoint 已保存", "Shadow Checkpoint saved"),
+          `${created.label} · ${t("零污染 Git 提交历史", "Zero Git history pollution")}`
+        );
       } catch (err) {
-        notify("error", "创建安全存档失败", err instanceof Error ? err.message : String(err));
+        notify("error", t("创建安全存档失败", "Failed to create checkpoint"), err instanceof Error ? err.message : String(err));
       }
     },
     [notify, workspacePath, gitStatus?.repoRoot]
@@ -2130,7 +2190,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       }
       setLaunchpadOpen(false);
       setActiveTabState("ai");
-      notify("info", "诊断上下文已移交 AI Studio", diagnostic.title);
+      notify("info", t("诊断上下文已移交 AI Studio", "Diagnostic context sent to AI Studio"), diagnostic.title);
     },
     [emitImmediateModuleAdd, notify]
   );
@@ -2224,6 +2284,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       openSettings,
       closeSettings,
       preferences,
+      resolvedLanguage,
       updatePreferences,
       resetPreferences,
       splashReplayNonce,
@@ -2359,6 +2420,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       openSettings,
       closeSettings,
       preferences,
+      resolvedLanguage,
       updatePreferences,
       resetPreferences,
       splashReplayNonce,

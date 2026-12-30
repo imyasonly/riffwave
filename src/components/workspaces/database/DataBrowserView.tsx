@@ -27,6 +27,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -180,6 +181,7 @@ function SqlTableBrowserView({
   onOpenQueryWithSql,
   hideInternalTabs = false,
 }: DataBrowserViewProps) {
+  const { tr } = useI18n();
   const [subMode, setSubMode] = useState<"data" | "structure">(initialSubMode);
   const [pageSize, setPageSize] = useState(100);
   const [offset, setOffset] = useState(0);
@@ -417,13 +419,13 @@ function SqlTableBrowserView({
       setConfirmDeleteRowIdx(null);
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
-      onNotify("error", "加载表数据失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("加载表数据失败", "Failed to load table data"), err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === loadSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [activeFilter, connection.database, connection.id, offset, onNotify, onStructureLoaded, orderBy, orderDir, pageSize, selectedObject]);
+  }, [activeFilter, connection.database, connection.id, offset, onNotify, onStructureLoaded, orderBy, orderDir, pageSize, selectedObject, tr]);
 
   useEffect(() => {
     void loadTable();
@@ -619,7 +621,7 @@ function SqlTableBrowserView({
     try {
       for (const [rIdx, changes] of editsByRow.entries()) {
         const pk = rowPkObject(rIdx);
-        if (!pk) throw new Error("当前表无主键，无法执行安全行级更新，请改用 SQL 控制台。");
+        if (!pk) throw new Error(tr("当前表无主键，无法执行安全行级更新，请改用 SQL 控制台。", "This table has no primary key for safe row updates. Use the SQL Console instead."));
         await riffwaveApi.dbMutateRow(
           connection.id,
           selectedObject.name,
@@ -628,10 +630,10 @@ function SqlTableBrowserView({
         );
       }
       setShowSqlPreview(false);
-      onNotify("success", `已保存 ${editsByRow.size} 行修改`);
+      onNotify("success", tr(`已保存 ${editsByRow.size} 行修改`, `Saved changes to ${editsByRow.size} row(s)`));
       await loadTable();
     } catch (err) {
-      onNotify("error", "保存修改失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存修改失败", "Failed to save changes"), err instanceof Error ? err.message : String(err));
     } finally {
       setSavingEdits(false);
     }
@@ -641,7 +643,7 @@ function SqlTableBrowserView({
     if (!selectedObject) return;
     const pk = rowPkObject(rowIdx);
     if (!pk) {
-      onNotify("warn", "当前表无主键，请改用 SQL 控制台删除");
+      onNotify("warn", tr("当前表无主键，请改用 SQL 控制台删除", "No primary key on this table; delete via SQL Console"));
       return;
     }
     try {
@@ -651,10 +653,10 @@ function SqlTableBrowserView({
         { op: "delete", primary_key: pk },
         { database: selectedObject.database ?? null, schema: selectedObject.schema ?? null }
       );
-      onNotify("info", "已删除 1 行记录");
+      onNotify("info", tr("已删除 1 行记录", "Deleted 1 row"));
       await loadTable();
     } catch (err) {
-      onNotify("error", "删除行失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("删除行失败", "Failed to delete row"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -676,10 +678,10 @@ function SqlTableBrowserView({
       }
       setBatchDeletePreview(null);
       setSelectedRows(new Set());
-      onNotify("info", `已批量删除 ${okCount} 行记录`);
+      onNotify("info", tr(`已批量删除 ${okCount} 行记录`, `Deleted ${okCount} rows`));
       await loadTable();
     } catch (err) {
-      onNotify("error", "批量删除失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("批量删除失败", "Batch delete failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setSavingEdits(false);
     }
@@ -717,10 +719,10 @@ function SqlTableBrowserView({
       );
       setAddingRow(false);
       setNewRowDraft({});
-      onNotify("success", "已新增 1 行记录");
+      onNotify("success", tr("已新增 1 行记录", "Inserted 1 row"));
       await loadTable();
     } catch (err) {
-      onNotify("error", "新增行失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("新增行失败", "Failed to insert row"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -730,11 +732,11 @@ function SqlTableBrowserView({
     const text = await riffwaveApi.dbExportResult(data, format, connection.engine, selectedObject.name);
     if (mode === "copy") {
       await navigator.clipboard.writeText(text);
-      onNotify("success", `已导出 ${selectedObject.name} 为 ${format.toUpperCase()} 并复制到剪贴板`);
+      onNotify("success", tr(`已导出 ${selectedObject.name} 为 ${format.toUpperCase()} 并复制到剪贴板`, `Exported ${selectedObject.name} as ${format.toUpperCase()} and copied`));
     } else {
       const ext = format === "sql_insert" ? "sql" : format === "markdown" ? "md" : format;
       downloadTextFile(`${selectedObject.name}.${ext}`, text);
-      onNotify("success", `已下载 ${selectedObject.name}.${ext}`);
+      onNotify("success", tr(`已下载 ${selectedObject.name}.${ext}`, `Downloaded ${selectedObject.name}.${ext}`));
     }
   };
 
@@ -763,7 +765,7 @@ function SqlTableBrowserView({
         .join("\n");
     }
     void navigator.clipboard.writeText(out);
-    onNotify("success", `已复制 ${indices.length} 行 (${format.toUpperCase()})`);
+    onNotify("success", tr(`已复制 ${indices.length} 行 (${format.toUpperCase()})`, `Copied ${indices.length} rows (${format.toUpperCase()})`));
   };
 
   const applyQuickFilter = (col: string, operator: FilterOperator, rawVal: string) => {
@@ -813,7 +815,7 @@ function SqlTableBrowserView({
         database: selectedObject.database ?? connection.database ?? null,
         maxRows: 1,
       });
-      onNotify("success", `已执行：${pendingDdl.label}`);
+      onNotify("success", tr(`已执行：${pendingDdl.label}`, `Executed: ${pendingDdl.label}`));
       const kind = pendingDdl.kind;
       setPendingDdl(null);
       setShowAddCol(false);
@@ -831,7 +833,7 @@ function SqlTableBrowserView({
         await loadTable();
       }
     } catch (err) {
-      onNotify("error", "执行结构变更失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("执行结构变更失败", "Schema change failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setRunningDdl(false);
     }
@@ -939,7 +941,7 @@ function SqlTableBrowserView({
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && activeCell) {
       const val = data.rows[activeCell.rowIdx]?.[activeCell.colIdx];
       void navigator.clipboard.writeText(formatCellPreview(val));
-      onNotify("info", "已复制单元格值");
+      onNotify("info", tr("已复制单元格值", "Cell value copied"));
       return;
     }
     if (e.key === "Escape") {
@@ -1007,15 +1009,18 @@ function SqlTableBrowserView({
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
         <Table2 className="w-7 h-7 text-[var(--text-muted)]" />
         <div className="text-body-sm font-medium text-[var(--text-primary)]">
-          从左侧对象浏览器选择一张表或视图
+          {tr("从左侧对象浏览器选择一张表或视图", "Select a table or view from the Object Explorer")}
         </div>
         <div className="text-caption text-[var(--text-muted)]">
-          支持多标签切换、键盘导航、外键一键跳转、整行表单检视、批量删除与可视化建表
+          {tr(
+            "支持多标签切换、键盘导航、外键一键跳转、整行表单检视、批量删除与可视化建表",
+            "Multi-tab browsing, keyboard navigation, FK jump, row form inspector, batch delete & visual table creation"
+          )}
         </div>
         {!connection.readOnly && onOpenCreateTable && (
           <button type="button" onClick={onOpenCreateTable} className="rw-btn rw-btn-primary py-1.5 px-3 text-footnote">
             <Plus className="w-3.5 h-3.5" />
-            可视化新建表
+            {tr("可视化新建表", "Create Table")}
           </button>
         )}
       </div>
@@ -1056,7 +1061,7 @@ function SqlTableBrowserView({
                   e.preventDefault();
                   onCloseOtherTabs(t.key);
                 }}
-                title={`${t.obj.schema ? `${t.obj.schema}.` : ""}${t.obj.name}（中键关闭，右键仅保留此标签）`}
+                title={tr(`${t.obj.schema ? `${t.obj.schema}.` : ""}${t.obj.name}（中键关闭，右键仅保留此标签）`, `${t.obj.schema ? `${t.obj.schema}.` : ""}${t.obj.name} (middle-click to close, right-click to close others)`)}
                 className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-[var(--radius-xs)] border text-caption shrink-0"
                 style={{
                   backgroundColor: active ? "var(--bg-selected)" : "transparent",
@@ -1085,7 +1090,7 @@ function SqlTableBrowserView({
                     type="button"
                     onClick={() => onCloseTab(t.key)}
                     className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                    aria-label={`关闭 ${t.obj.name}`}
+                    aria-label={tr(`关闭 ${t.obj.name}`, `Close ${t.obj.name}`)}
                   >
                     <X className="w-2.5 h-2.5" />
                   </button>
@@ -1116,7 +1121,7 @@ function SqlTableBrowserView({
                 fontWeight: subMode === "data" ? 600 : 500,
               }}
             >
-              数据
+              {tr("数据", "Data")}
             </button>
             <button
               type="button"
@@ -1128,7 +1133,7 @@ function SqlTableBrowserView({
                 fontWeight: subMode === "structure" ? 600 : 500,
               }}
             >
-              结构与 DDL
+              {tr("结构与 DDL", "Structure & DDL")}
             </button>
           </div>
 
@@ -1146,7 +1151,7 @@ function SqlTableBrowserView({
                   type="text"
                   value={filterDraft}
                   onChange={(e) => setFilterDraft(e.target.value)}
-                  placeholder="WHERE 条件，如 status = 'active' AND id > 10"
+                  placeholder={tr("WHERE 条件，如 status = 'active' AND id > 10", "WHERE clause, e.g. status = 'active' AND id > 10")}
                   className="rw-input py-1 pl-2.5 pr-6 text-caption font-mono-code w-[240px] md:w-[300px]"
                 />
                 {filterDraft && (
@@ -1158,14 +1163,14 @@ function SqlTableBrowserView({
                       setOffset(0);
                     }}
                     className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    aria-label="清空筛选"
+                    aria-label={tr("清空筛选", "Clear filter")}
                   >
                     <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
               <button type="submit" className="rw-btn py-1 px-2 text-caption">
-                筛选
+                {tr("筛选", "Filter")}
               </button>
             </form>
           )}
@@ -1179,10 +1184,10 @@ function SqlTableBrowserView({
                   type="button"
                   onClick={() => onOpenDesignTable(selectedObject)}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="打开可视化表设计器"
+                  title={tr("打开可视化表设计器", "Open visual table designer")}
                 >
                   <Wrench className="w-3 h-3" />
-                  设计表
+                  {tr("设计表", "Design")}
                 </button>
               )}
               <button
@@ -1190,7 +1195,7 @@ function SqlTableBrowserView({
                 onClick={() => setShowLiveSql((v) => !v)}
                 className="rw-btn py-1 px-2 text-caption"
                 style={showLiveSql ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-cyan)" } : undefined}
-                title="查看当前执行的 SQL 语句"
+                title={tr("查看当前执行的 SQL 语句", "Show current SQL query")}
               >
                 SQL
               </button>
@@ -1218,7 +1223,7 @@ function SqlTableBrowserView({
                 }
               >
                 <Filter className="w-3 h-3" />
-                构建
+                {tr("构建", "Builder")}
               </button>
 
               <div className="relative" ref={colsPopoverRef}>
@@ -1226,10 +1231,10 @@ function SqlTableBrowserView({
                   type="button"
                   onClick={() => setShowColsPopover((v) => !v)}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="显示 / 隐藏列"
+                  title={tr("显示 / 隐藏列", "Show / hide columns")}
                 >
                   <Columns3 className="w-3 h-3" />
-                  列{hiddenCount > 0 ? ` (-${hiddenCount})` : ""}
+                  {tr("列", "Cols")}{hiddenCount > 0 ? ` (-${hiddenCount})` : ""}
                 </button>
                 {showColsPopover && displayColumns.length > 0 && (
                   <div
@@ -1237,9 +1242,9 @@ function SqlTableBrowserView({
                     style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
                   >
                     <div className="flex items-center justify-between px-1 pb-1 border-b text-micro text-[var(--text-muted)]" style={{ borderColor: "var(--border-subtle)" }}>
-                      <span>可见列 ({visibleColIndices.length}/{displayColumns.length})</span>
+                      <span>{tr(`可见列 (${visibleColIndices.length}/${displayColumns.length})`, `Columns (${visibleColIndices.length}/${displayColumns.length})`)}</span>
                       <button type="button" onClick={() => setHiddenCols({})} className="text-[var(--accent-primary)] cursor-pointer">
-                        全部显示
+                        {tr("全部显示", "Show All")}
                       </button>
                     </div>
                     {displayColumns.map((c) => {
@@ -1282,11 +1287,11 @@ function SqlTableBrowserView({
                     className="rw-btn py-1 px-2 text-caption"
                   >
                     <Plus className="w-3 h-3" />
-                    新增
+                    {tr("新增", "Add Row")}
                   </button>
                   <button type="button" onClick={() => setShowImport(true)} className="rw-btn py-1 px-2 text-caption">
                     <Upload className="w-3 h-3" />
-                    导入
+                    {tr("导入", "Import")}
                   </button>
                 </>
               )}
@@ -1295,7 +1300,7 @@ function SqlTableBrowserView({
                 <div className="relative" ref={exportMenuRef}>
                   <button type="button" onClick={() => setShowExportMenu((v) => !v)} className="rw-btn py-1 px-2 text-caption">
                     <Download className="w-3 h-3" />
-                    导出
+                    {tr("导出", "Export")}
                   </button>
                   {showExportMenu && (
                     <div
@@ -1309,10 +1314,10 @@ function SqlTableBrowserView({
                             <span className="font-mono-code text-micro">{label}</span>
                             <div className="flex items-center gap-1">
                               <button type="button" onClick={() => void handleExport(fmt, "copy")} className="px-1.5 py-0.5 rounded text-micro hover:bg-[var(--bg-active)] cursor-pointer">
-                                复制
+                                {tr("复制", "Copy")}
                               </button>
                               <button type="button" onClick={() => void handleExport(fmt, "download")} className="px-1.5 py-0.5 rounded text-micro text-[var(--accent-primary)] hover:bg-[var(--bg-active)] cursor-pointer">
-                                下载
+                                {tr("下载", "Save")}
                               </button>
                             </div>
                           </div>
@@ -1327,9 +1332,9 @@ function SqlTableBrowserView({
                 value={autoRefreshSec}
                 onChange={(e) => setAutoRefreshSec(Number(e.target.value))}
                 className="rw-input py-1 px-1.5 text-micro font-mono-code"
-                title="定时自动刷新"
+                title={tr("定时自动刷新", "Auto-refresh interval")}
               >
-                <option value={0}>手动</option>
+                <option value={0}>{tr("手动", "Manual")}</option>
                 <option value={5}>5s</option>
                 <option value={10}>10s</option>
                 <option value={30}>30s</option>
@@ -1338,7 +1343,7 @@ function SqlTableBrowserView({
             </>
           )}
 
-          <button type="button" onClick={() => void loadTable()} disabled={loading} className="rw-btn py-1 px-2 text-caption" aria-label="刷新表">
+          <button type="button" onClick={() => void loadTable()} disabled={loading} className="rw-btn py-1 px-2 text-caption" aria-label={tr("刷新表", "Refresh Table")}>
             <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
@@ -1364,7 +1369,7 @@ function SqlTableBrowserView({
               }
               className="rw-btn py-0.5 px-2 text-micro shrink-0"
             >
-              在查询台打开
+              {tr("在查询台打开", "Open in Console")}
             </button>
           )}
         </div>
@@ -1390,7 +1395,7 @@ function SqlTableBrowserView({
                   setOffset(0);
                 }}
                 className="cursor-pointer hover:opacity-75"
-                aria-label="移除筛选条件"
+                aria-label={tr("移除筛选条件", "Remove filter")}
               >
                 <X className="w-2.5 h-2.5" />
               </button>
@@ -1409,7 +1414,7 @@ function SqlTableBrowserView({
                   setOffset(0);
                 }}
                 className="cursor-pointer hover:opacity-75"
-                aria-label="清除排序"
+                aria-label={tr("清除排序", "Clear sort")}
               >
                 <X className="w-2.5 h-2.5" />
               </button>
@@ -1426,14 +1431,14 @@ function SqlTableBrowserView({
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 text-caption">
-              <span className="font-semibold text-[var(--text-primary)]">可视化筛选构建器</span>
+              <span className="font-semibold text-[var(--text-primary)]">{tr("可视化筛选构建器", "Visual Filter Builder")}</span>
               <select
                 value={filterCombinator}
                 onChange={(e) => setFilterCombinator(e.target.value as "AND" | "OR")}
                 className="rw-input py-0.5 px-1.5 text-micro font-mono-code"
               >
-                <option value="AND">满足全部 (AND)</option>
-                <option value="OR">满足任一 (OR)</option>
+                <option value="AND">{tr("满足全部 (AND)", "Match ALL (AND)")}</option>
+                <option value="OR">{tr("满足任一 (OR)", "Match ANY (OR)")}</option>
               </select>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1454,7 +1459,7 @@ function SqlTableBrowserView({
                 className="rw-btn py-0.5 px-2 text-micro"
               >
                 <Plus className="w-3 h-3" />
-                添加条件
+                {tr("添加条件", "Add Rule")}
               </button>
               <button
                 type="button"
@@ -1466,7 +1471,7 @@ function SqlTableBrowserView({
                 }}
                 className="rw-btn rw-btn-primary py-0.5 px-2.5 text-micro"
               >
-                应用筛选
+                {tr("应用筛选", "Apply")}
               </button>
               <button
                 type="button"
@@ -1478,7 +1483,7 @@ function SqlTableBrowserView({
                 }}
                 className="rw-btn py-0.5 px-2 text-micro"
               >
-                清空
+                {tr("清空", "Clear")}
               </button>
             </div>
           </div>
@@ -1539,7 +1544,7 @@ function SqlTableBrowserView({
                           prev.map((r) => (r.id === rule.id ? { ...r, value: e.target.value } : r))
                         )
                       }
-                      placeholder={rule.operator === "IN" ? "a, b, c" : "值"}
+                      placeholder={rule.operator === "IN" ? "a, b, c" : tr("值", "Value")}
                       className="rw-input py-0.5 px-2 text-caption font-mono-code flex-1 min-w-[140px]"
                     />
                   )}
@@ -1547,7 +1552,7 @@ function SqlTableBrowserView({
                     type="button"
                     onClick={() => setFilterRules((prev) => prev.filter((r) => r.id !== rule.id))}
                     className="p-1 text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                    aria-label="删除条件"
+                    aria-label={tr("删除条件", "Remove rule")}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -1565,7 +1570,7 @@ function SqlTableBrowserView({
           style={{ backgroundColor: "var(--accent-cyan-soft)", borderColor: "var(--accent-cyan)" }}
         >
           <span className="text-caption font-medium text-[var(--text-primary)]">
-            已选中 {selectedRows.size} 行
+            {tr(`已选中 ${selectedRows.size} 行`, `${selectedRows.size} row(s) selected`)}
           </span>
           <div className="flex items-center gap-1.5 flex-wrap">
             {selectedRows.size === 1 && !connection.readOnly && (
@@ -1575,17 +1580,17 @@ function SqlTableBrowserView({
                 className="rw-btn py-0.5 px-2 text-micro"
               >
                 <Copy className="w-3 h-3" />
-                克隆为新行
+                {tr("克隆为新行", "Clone Row")}
               </button>
             )}
             <button type="button" onClick={() => handleCopySelectedRows("json")} className="rw-btn py-0.5 px-2 text-micro">
-              复制 JSON
+              {tr("复制 JSON", "Copy JSON")}
             </button>
             <button type="button" onClick={() => handleCopySelectedRows("csv")} className="rw-btn py-0.5 px-2 text-micro">
-              复制 CSV
+              {tr("复制 CSV", "Copy CSV")}
             </button>
             <button type="button" onClick={() => handleCopySelectedRows("insert")} className="rw-btn py-0.5 px-2 text-micro">
-              复制 INSERT
+              {tr("复制 INSERT", "Copy INSERT")}
             </button>
             {!connection.readOnly && pkCols.length > 0 && (
               <button
@@ -1594,11 +1599,11 @@ function SqlTableBrowserView({
                 className="rw-btn rw-btn-danger py-0.5 px-2 text-micro"
               >
                 <Trash2 className="w-3 h-3" />
-                批量删除 ({selectedRows.size})
+                {tr(`批量删除 (${selectedRows.size})`, `Delete (${selectedRows.size})`)}
               </button>
             )}
             <button type="button" onClick={() => setSelectedRows(new Set())} className="rw-btn py-0.5 px-2 text-micro">
-              取消选择
+              {tr("取消选择", "Deselect")}
             </button>
           </div>
         </div>
@@ -1611,12 +1616,12 @@ function SqlTableBrowserView({
           style={{ backgroundColor: "var(--accent-primary-soft)", borderColor: "var(--accent-primary)" }}
         >
           <span className="text-footnote font-medium text-[var(--text-primary)]">
-            已暂存 {editCount} 处单元格修改（Ctrl+S 预览提交 · Ctrl+Z 撤销）
+            {tr(`已暂存 ${editCount} 处单元格修改（Ctrl+S 预览提交 · Ctrl+Z 撤销）`, `${editCount} staged cell edit(s) (Ctrl+S to preview · Ctrl+Z to undo)`)}
           </span>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setShowSqlPreview(true)} className="rw-btn py-1 px-2.5 text-caption">
               <Eye className="w-3 h-3" />
-              预览 SQL
+              {tr("预览 SQL", "Preview SQL")}
             </button>
             <button
               type="button"
@@ -1625,7 +1630,7 @@ function SqlTableBrowserView({
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
             >
               {savingEdits ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-              提交修改
+              {tr("提交修改", "Commit")}
             </button>
             <button
               type="button"
@@ -1635,7 +1640,7 @@ function SqlTableBrowserView({
               }}
               className="rw-btn py-1 px-2 text-caption"
             >
-              放弃
+              {tr("放弃", "Discard")}
             </button>
           </div>
         </div>
@@ -1657,7 +1662,7 @@ function SqlTableBrowserView({
                   type="text"
                   value={newRowDraft[c.name] ?? ""}
                   onChange={(e) => setNewRowDraft((prev) => ({ ...prev, [c.name]: e.target.value }))}
-                  placeholder={c.defaultValue ?? (c.nullable ? "NULL" : "必填")}
+                  placeholder={c.defaultValue ?? (c.nullable ? "NULL" : tr("必填", "Required"))}
                   className="rw-input w-full py-1 px-2 text-caption font-mono-code"
                 />
               </label>
@@ -1665,10 +1670,10 @@ function SqlTableBrowserView({
           </div>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => void handleInsertRow()} className="rw-btn rw-btn-primary py-1 px-2.5 text-caption">
-              确认插入
+              {tr("确认插入", "Insert Row")}
             </button>
             <button type="button" onClick={() => setAddingRow(false)} className="rw-btn py-1 px-2 text-caption">
-              取消
+              {tr("取消", "Cancel")}
             </button>
           </div>
         </div>
@@ -1686,11 +1691,11 @@ function SqlTableBrowserView({
             >
               {!data ? (
                 <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                  {loading ? "正在加载表数据..." : "暂无数据"}
+                  {loading ? tr("正在加载表数据...", "Loading table data...") : tr("暂无数据", "No data")}
                 </div>
               ) : (
                 <table className="w-full border-collapse text-left min-w-max">
-                  <caption className="sr-only">{selectedObject.name} 表数据</caption>
+                  <caption className="sr-only">{tr(`${selectedObject.name} 表数据`, `${selectedObject.name} table data`)}</caption>
                   <thead>
                     <tr
                       className="border-b text-caption text-[var(--text-muted)] sticky top-0 z-10"
@@ -1700,7 +1705,7 @@ function SqlTableBrowserView({
                         <input
                           type="checkbox"
                           checked={allPageSelected}
-                          aria-label="全选当前页"
+                          aria-label={tr("全选当前页", "Select all on page")}
                           onChange={(e) => {
                             if (e.target.checked) {
                               setSelectedRows(new Set(filteredRowEntries.map((r) => r.origIdx)));
@@ -1786,14 +1791,14 @@ function SqlTableBrowserView({
                                 })
                               }
                               className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[var(--accent-primary)] opacity-0 hover:opacity-100"
-                              title="拖拽调整列宽（双击重置）"
+                              title={tr("拖拽调整列宽（双击重置）", "Drag to resize column (double-click to reset)")}
                             />
                           </th>
                         );
                       })}
                       {!connection.readOnly && pkCols.length > 0 && (
                         <th scope="col" className="py-1.5 px-2.5 border-l font-medium w-[76px]" style={{ borderColor: "var(--border-subtle)" }}>
-                          操作
+                          {tr("操作", "Actions")}
                         </th>
                       )}
                     </tr>
@@ -1808,10 +1813,10 @@ function SqlTableBrowserView({
                           <div className="space-y-2.5 text-footnote text-[var(--text-muted)]">
                             <div>
                               {activeFilter
-                                ? "当前筛选条件下没有匹配记录"
+                                ? tr("当前筛选条件下没有匹配记录", "No rows match the current filter")
                                 : localSearch
-                                  ? "当前页搜索无匹配结果"
-                                  : "该表暂无数据记录"}
+                                  ? tr("当前页搜索无匹配结果", "No matches on current page")
+                                  : tr("该表暂无数据记录", "This table is empty")}
                             </div>
                             <div className="flex items-center justify-center gap-2 flex-wrap">
                               {activeFilter && (
@@ -1824,18 +1829,18 @@ function SqlTableBrowserView({
                                   }}
                                   className="rw-btn py-1 px-2.5 text-caption"
                                 >
-                                  清空筛选
+                                  {tr("清空筛选", "Clear Filter")}
                                 </button>
                               )}
                               {!connection.readOnly && (
                                 <>
                                   <button type="button" onClick={() => setAddingRow(true)} className="rw-btn rw-btn-primary py-1 px-2.5 text-caption">
                                     <Plus className="w-3 h-3" />
-                                    新增第一行
+                                    {tr("新增第一行", "Insert First Row")}
                                   </button>
                                   <button type="button" onClick={() => setShowImport(true)} className="rw-btn py-1 px-2.5 text-caption">
                                     <Upload className="w-3 h-3" />
-                                    导入 CSV / JSON
+                                    {tr("导入 CSV / JSON", "Import CSV / JSON")}
                                   </button>
                                 </>
                               )}
@@ -1882,7 +1887,7 @@ function SqlTableBrowserView({
                                     return next;
                                   });
                                 }}
-                                aria-label={`选中第 ${offset + rIdx + 1} 行`}
+                                aria-label={tr(`选中第 ${offset + rIdx + 1} 行`, `Select row ${offset + rIdx + 1}`)}
                               />
                             </td>
                             <td
@@ -2000,7 +2005,7 @@ function SqlTableBrowserView({
                                           borderColor: editingCell.isNull ? "var(--accent-primary)" : "var(--border-default)",
                                           color: editingCell.isNull ? "var(--accent-primary)" : "var(--text-muted)",
                                         }}
-                                        title="切换 NULL"
+                                        title={tr("切换 NULL", "Toggle NULL")}
                                       >
                                         N
                                       </button>
@@ -2024,7 +2029,7 @@ function SqlTableBrowserView({
                                             jumpForeignKey(colName, cell);
                                           }}
                                           className="opacity-0 group-hover/cell:opacity-100 p-0.5 rounded text-[var(--accent-cyan)] hover:bg-[var(--bg-active)] shrink-0 cursor-pointer"
-                                          title={`跳转到 ${fkRef.table}.${fkRef.column} = ${displayVal}`}
+                                          title={tr(`跳转到 ${fkRef.table}.${fkRef.column} = ${displayVal}`, `Jump to ${fkRef.table}.${fkRef.column} = ${displayVal}`)}
                                         >
                                           <ArrowUpRight className="w-3 h-3" />
                                         </button>
@@ -2044,14 +2049,14 @@ function SqlTableBrowserView({
                                       className="px-1.5 py-0.5 rounded text-micro cursor-pointer"
                                       style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
                                     >
-                                      确认
+                                      {tr("确认", "Confirm")}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteRowIdx(null)}
                                       className="px-1 text-micro text-[var(--text-muted)] cursor-pointer"
                                     >
-                                      取消
+                                      {tr("取消", "Cancel")}
                                     </button>
                                   </span>
                                 ) : (
@@ -2060,8 +2065,8 @@ function SqlTableBrowserView({
                                       type="button"
                                       onClick={() => openInspectorForCell(rIdx, visibleColIndices[0] ?? 0)}
                                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                                      aria-label="检视整行详情"
-                                      title="整行表单检视"
+                                      aria-label={tr("检视整行详情", "Inspect row")}
+                                      title={tr("整行表单检视", "Row Form Inspector")}
                                     >
                                       <PanelRightOpen className="w-3 h-3" />
                                     </button>
@@ -2069,8 +2074,8 @@ function SqlTableBrowserView({
                                       type="button"
                                       onClick={() => handleCloneRowToDraft(rIdx)}
                                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--accent-cyan)] cursor-pointer"
-                                      aria-label="克隆当前行"
-                                      title="克隆为新行"
+                                      aria-label={tr("克隆当前行", "Clone row")}
+                                      title={tr("克隆为新行", "Clone as New Row")}
                                     >
                                       <Copy className="w-3 h-3" />
                                     </button>
@@ -2078,8 +2083,8 @@ function SqlTableBrowserView({
                                       type="button"
                                       onClick={() => setConfirmDeleteRowIdx(rIdx)}
                                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                                      aria-label="删除当前行"
-                                      title="删除行"
+                                      aria-label={tr("删除当前行", "Delete row")}
+                                      title={tr("删除行", "Delete Row")}
                                     >
                                       <Trash2 className="w-3 h-3" />
                                     </button>
@@ -2118,8 +2123,10 @@ function SqlTableBrowserView({
           >
             <div className="flex items-center gap-2.5 font-mono-code tabular-nums text-[var(--text-muted)] flex-wrap min-w-0">
               <span>
-                第 {data?.rows.length ? offset + 1 : 0}–{offset + (data?.rows.length ?? 0)} 行
-                {typeof totalCount === "number" ? ` / 共 ${formatCompactCount(totalCount) || totalCount}` : ""}
+                {tr(
+                  `第 ${data?.rows.length ? offset + 1 : 0}–${offset + (data?.rows.length ?? 0)} 行${typeof totalCount === "number" ? ` / 共 ${formatCompactCount(totalCount) || totalCount}` : ""}`,
+                  `Rows ${data?.rows.length ? offset + 1 : 0}–${offset + (data?.rows.length ?? 0)}${typeof totalCount === "number" ? ` / ${formatCompactCount(totalCount) || totalCount}` : ""}`
+                )}
               </span>
               {data && <span>· {data.durationMs} ms</span>}
               {selectedObject.comment && (
@@ -2132,15 +2139,18 @@ function SqlTableBrowserView({
               )}
               {activeColStats && (
                 <span className="hidden xl:inline text-micro px-1.5 py-0.5 rounded" style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }}>
-                  {activeColStats.label}: 非空 {activeColStats.nonNull}
+                  {activeColStats.label}: {tr("非空", "non-null")} {activeColStats.nonNull}
                   {"sum" in activeColStats
-                    ? ` · 合计 ${activeColStats.sum} · 均值 ${activeColStats.avg} · [${activeColStats.min}, ${activeColStats.max}]`
+                    ? tr(
+                        ` · 合计 ${activeColStats.sum} · 均值 ${activeColStats.avg} · [${activeColStats.min}, ${activeColStats.max}]`,
+                        ` · sum ${activeColStats.sum} · avg ${activeColStats.avg} · [${activeColStats.min}, ${activeColStats.max}]`
+                      )
                     : ""}
                 </span>
               )}
               <label className="inline-flex items-center gap-1 font-sans cursor-pointer">
                 <input type="checkbox" checked={zebra} onChange={(e) => setZebra(e.target.checked)} />
-                <span className="text-micro">斑马纹</span>
+                <span className="text-micro">{tr("斑马纹", "Zebra")}</span>
               </label>
             </div>
 
@@ -2151,7 +2161,7 @@ function SqlTableBrowserView({
                   type="text"
                   value={localSearch}
                   onChange={(e) => setLocalSearch(e.target.value)}
-                  placeholder="当前页搜索..."
+                  placeholder={tr("当前页搜索...", "Search page...")}
                   className="rw-input py-0.5 pl-6 pr-5 text-caption w-[130px]"
                 />
                 {localSearch && (
@@ -2174,11 +2184,11 @@ function SqlTableBrowserView({
               >
                 {[50, 100, 200, 500].map((n) => (
                   <option key={n} value={n}>
-                    {n}/页
+                    {tr(`${n}/页`, `${n}/pg`)}
                   </option>
                 ))}
               </select>
-              <button type="button" disabled={offset === 0} onClick={() => setOffset(0)} className="rw-btn py-0.5 px-1.5 text-caption" aria-label="首页">
+              <button type="button" disabled={offset === 0} onClick={() => setOffset(0)} className="rw-btn py-0.5 px-1.5 text-caption" aria-label={tr("首页", "First page")}>
                 <ChevronsLeft className="w-3.5 h-3.5" />
               </button>
               <button
@@ -2186,7 +2196,7 @@ function SqlTableBrowserView({
                 disabled={offset === 0}
                 onClick={() => setOffset((o) => Math.max(0, o - pageSize))}
                 className="rw-btn py-0.5 px-1.5 text-caption"
-                aria-label="上一页"
+                aria-label={tr("上一页", "Previous page")}
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
@@ -2206,7 +2216,7 @@ function SqlTableBrowserView({
                   value={pageInput}
                   onChange={(e) => setPageInput(e.target.value)}
                   className="rw-input py-0.5 px-1 text-center w-9 text-micro font-mono-code"
-                  aria-label="当前页码"
+                  aria-label={tr("当前页码", "Current page")}
                 />
                 <span className="text-[var(--text-muted)]">/ {totalPages ?? "?"}</span>
               </form>
@@ -2215,7 +2225,7 @@ function SqlTableBrowserView({
                 disabled={!data?.truncated}
                 onClick={() => setOffset((o) => o + pageSize)}
                 className="rw-btn py-0.5 px-1.5 text-caption"
-                aria-label="下一页"
+                aria-label={tr("下一页", "Next page")}
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -2225,7 +2235,7 @@ function SqlTableBrowserView({
                   disabled={currentPage >= totalPages}
                   onClick={() => setOffset((totalPages - 1) * pageSize)}
                   className="rw-btn py-0.5 px-1.5 text-caption"
-                  aria-label="末页"
+                  aria-label={tr("末页", "Last page")}
                 >
                   <ChevronsRight className="w-3.5 h-3.5" />
                 </button>
@@ -2237,7 +2247,7 @@ function SqlTableBrowserView({
         /* ==================== STRUCTURE & VISUAL DDL EDITOR ==================== */
         <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-4 space-y-4">
           {!structure ? (
-            <div className="py-10 text-center text-footnote text-[var(--text-muted)]">暂无结构信息</div>
+            <div className="py-10 text-center text-footnote text-[var(--text-muted)]">{tr("暂无结构信息", "No structure metadata")}</div>
           ) : (
             <>
               {/* Pending DDL Confirm Banner */}
@@ -2251,7 +2261,7 @@ function SqlTableBrowserView({
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-footnote font-semibold text-[var(--text-primary)]">
-                      确认执行结构变更：{pendingDdl.label}
+                      {tr(`确认执行结构变更：${pendingDdl.label}`, `Confirm Schema Change: ${pendingDdl.label}`)}
                     </span>
                     <div className="flex items-center gap-2">
                       {pendingDdl.kind === "drop" && connection.environment === "production" && (
@@ -2259,7 +2269,7 @@ function SqlTableBrowserView({
                           type="text"
                           value={dropConfirmText}
                           onChange={(e) => setDropConfirmText(e.target.value)}
-                          placeholder={`输入 ${selectedObject.name} 确认`}
+                          placeholder={tr(`输入 ${selectedObject.name} 确认`, `Type ${selectedObject.name} to confirm`)}
                           className="rw-input py-1 px-2 text-caption font-mono-code w-[170px]"
                         />
                       )}
@@ -2275,10 +2285,10 @@ function SqlTableBrowserView({
                         className={`rw-btn py-1 px-2.5 text-caption ${pendingDdl.kind === "drop" ? "rw-btn-danger" : "rw-btn-primary"}`}
                       >
                         {runningDdl && <Loader2 className="w-3 h-3 animate-spin" />}
-                        确认执行 DDL
+                        {tr("确认执行 DDL", "Execute DDL")}
                       </button>
                       <button type="button" onClick={() => setPendingDdl(null)} className="rw-btn py-1 px-2 text-caption">
-                        取消
+                        {tr("取消", "Cancel")}
                       </button>
                     </div>
                   </div>
@@ -2297,7 +2307,7 @@ function SqlTableBrowserView({
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
                 <div className="px-4 py-2 border-b flex items-center justify-between gap-2 flex-wrap" style={{ borderColor: "var(--border-subtle)" }}>
-                  <span className="text-body-sm font-semibold">字段定义 ({structure.columns.length})</span>
+                  <span className="text-body-sm font-semibold">{tr(`字段定义 (${structure.columns.length})`, `Columns (${structure.columns.length})`)}</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -2309,12 +2319,12 @@ function SqlTableBrowserView({
                       className="rw-btn py-1 px-2 text-caption"
                     >
                       {copiedKey === "cols" ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                      复制全部列名
+                      {tr("复制全部列名", "Copy All Columns")}
                     </button>
                     {!connection.readOnly && (
                       <button type="button" onClick={() => setShowAddCol((v) => !v)} className="rw-btn py-1 px-2.5 text-caption">
                         <Plus className="w-3 h-3" />
-                        添加字段
+                        {tr("添加字段", "Add Column")}
                       </button>
                     )}
                   </div>
@@ -2327,14 +2337,14 @@ function SqlTableBrowserView({
                         type="text"
                         value={colDraft.name}
                         onChange={(e) => setColDraft((d) => ({ ...d, name: e.target.value }))}
-                        placeholder="字段名，如 status"
+                        placeholder={tr("字段名，如 status", "Column name, e.g. status")}
                         className="rw-input py-1 px-2 text-caption font-mono-code"
                       />
                       <input
                         list="rw-db-col-types"
                         value={colDraft.dataType}
                         onChange={(e) => setColDraft((d) => ({ ...d, dataType: e.target.value }))}
-                        placeholder="数据类型"
+                        placeholder={tr("数据类型", "Data type")}
                         className="rw-input py-1 px-2 text-caption font-mono-code"
                       />
                       <datalist id="rw-db-col-types">
@@ -2346,7 +2356,7 @@ function SqlTableBrowserView({
                         type="text"
                         value={colDraft.defaultValue}
                         onChange={(e) => setColDraft((d) => ({ ...d, defaultValue: e.target.value }))}
-                        placeholder="默认值（可选）"
+                        placeholder={tr("默认值（可选）", "Default value (optional)")}
                         className="rw-input py-1 px-2 text-caption font-mono-code"
                       />
                       <div className="flex items-center justify-between gap-2">
@@ -2356,21 +2366,21 @@ function SqlTableBrowserView({
                             checked={colDraft.nullable}
                             onChange={(e) => setColDraft((d) => ({ ...d, nullable: e.target.checked }))}
                           />
-                          可空
+                          {tr("可空", "Nullable")}
                         </label>
                         <button
                           type="button"
                           disabled={!colDraft.name.trim()}
                           onClick={() =>
                             setPendingDdl({
-                              label: `添加字段 ${colDraft.name.trim()}`,
+                              label: tr(`添加字段 ${colDraft.name.trim()}`, `Add column ${colDraft.name.trim()}`),
                               sql: buildAddColumnSql(connection.engine, selectedObject.schema, selectedObject.name, colDraft),
                               kind: "ddl",
                             })
                           }
                           className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                         >
-                          预览 DDL
+                          {tr("预览 DDL", "Preview DDL")}
                         </button>
                       </div>
                     </div>
@@ -2380,13 +2390,13 @@ function SqlTableBrowserView({
                 <table className="w-full border-collapse text-left text-caption">
                   <thead>
                     <tr className="border-b text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
-                      <th scope="col" className="py-2 px-3">字段名</th>
-                      <th scope="col" className="py-2 px-3">类型</th>
-                      <th scope="col" className="py-2 px-3">键 / 约束</th>
-                      <th scope="col" className="py-2 px-3">可空</th>
-                      <th scope="col" className="py-2 px-3">默认值</th>
-                      <th scope="col" className="py-2 px-3">注释</th>
-                      {!connection.readOnly && <th scope="col" className="py-2 px-3 w-12">操作</th>}
+                      <th scope="col" className="py-2 px-3">{tr("字段名", "Column")}</th>
+                      <th scope="col" className="py-2 px-3">{tr("类型", "Type")}</th>
+                      <th scope="col" className="py-2 px-3">{tr("键 / 约束", "Key / Constraint")}</th>
+                      <th scope="col" className="py-2 px-3">{tr("可空", "Nullable")}</th>
+                      <th scope="col" className="py-2 px-3">{tr("默认值", "Default")}</th>
+                      <th scope="col" className="py-2 px-3">{tr("注释", "Comment")}</th>
+                      {!connection.readOnly && <th scope="col" className="py-2 px-3 w-12">{tr("操作", "Action")}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -2412,13 +2422,13 @@ function SqlTableBrowserView({
                                 type="button"
                                 onClick={() =>
                                   setPendingDdl({
-                                    label: `删除字段 ${c.name}`,
+                                    label: tr(`删除字段 ${c.name}`, `Drop column ${c.name}`),
                                     sql: buildDropColumnSql(connection.engine, selectedObject.schema, selectedObject.name, c.name),
                                     kind: "ddl",
                                   })
                                 }
                                 className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                                aria-label={`删除字段 ${c.name}`}
+                                aria-label={tr(`删除字段 ${c.name}`, `Drop column ${c.name}`)}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -2437,11 +2447,11 @@ function SqlTableBrowserView({
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
                 <div className="px-4 py-2 border-b flex items-center justify-between gap-2" style={{ borderColor: "var(--border-subtle)" }}>
-                  <span className="text-body-sm font-semibold">索引 ({structure.indexes.length})</span>
+                  <span className="text-body-sm font-semibold">{tr(`索引 (${structure.indexes.length})`, `Indexes (${structure.indexes.length})`)}</span>
                   {!connection.readOnly && (
                     <button type="button" onClick={() => setShowAddIdx((v) => !v)} className="rw-btn py-1 px-2.5 text-caption">
                       <Plus className="w-3 h-3" />
-                      新建索引
+                      {tr("新建索引", "New Index")}
                     </button>
                   )}
                 </div>
@@ -2453,7 +2463,7 @@ function SqlTableBrowserView({
                         type="text"
                         value={idxDraft.name}
                         onChange={(e) => setIdxDraft((d) => ({ ...d, name: e.target.value }))}
-                        placeholder={`索引名，如 idx_${selectedObject.name}_col`}
+                        placeholder={tr(`索引名，如 idx_${selectedObject.name}_col`, `Index name, e.g. idx_${selectedObject.name}_col`)}
                         className="rw-input py-1 px-2 text-caption font-mono-code flex-1 min-w-[200px]"
                       />
                       <label className="inline-flex items-center gap-1.5 text-caption cursor-pointer">
@@ -2462,21 +2472,21 @@ function SqlTableBrowserView({
                           checked={idxDraft.unique}
                           onChange={(e) => setIdxDraft((d) => ({ ...d, unique: e.target.checked }))}
                         />
-                        唯一索引 (UNIQUE)
+                        {tr("唯一索引 (UNIQUE)", "Unique Index")}
                       </label>
                       <button
                         type="button"
                         disabled={!idxDraft.name.trim() || idxDraft.columns.length === 0}
                         onClick={() =>
                           setPendingDdl({
-                            label: `创建索引 ${idxDraft.name.trim()}`,
+                            label: tr(`创建索引 ${idxDraft.name.trim()}`, `Create index ${idxDraft.name.trim()}`),
                             sql: buildCreateIndexSql(connection.engine, selectedObject.schema, selectedObject.name, idxDraft),
                             kind: "ddl",
                           })
                         }
                         className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                       >
-                        预览 DDL
+                        {tr("预览 DDL", "Preview DDL")}
                       </button>
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
@@ -2512,7 +2522,7 @@ function SqlTableBrowserView({
                 )}
 
                 {structure.indexes.length === 0 ? (
-                  <div className="px-4 py-4 text-caption text-[var(--text-muted)]">暂无索引</div>
+                  <div className="px-4 py-4 text-caption text-[var(--text-muted)]">{tr("暂无索引", "No indexes")}</div>
                 ) : (
                   <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
                     {structure.indexes.map((idx) => (
@@ -2527,13 +2537,13 @@ function SqlTableBrowserView({
                               type="button"
                               onClick={() =>
                                 setPendingDdl({
-                                  label: `删除索引 ${idx.name}`,
+                                  label: tr(`删除索引 ${idx.name}`, `Drop index ${idx.name}`),
                                   sql: buildDropIndexSql(connection.engine, selectedObject.schema, selectedObject.name, idx.name),
                                   kind: "ddl",
                                 })
                               }
                               className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                              aria-label={`删除索引 ${idx.name}`}
+                              aria-label={tr(`删除索引 ${idx.name}`, `Drop index ${idx.name}`)}
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -2551,7 +2561,7 @@ function SqlTableBrowserView({
                   style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                 >
                   <div className="px-4 py-2 border-b text-body-sm font-semibold" style={{ borderColor: "var(--border-subtle)" }}>
-                    外键 ({structure.foreignKeys.length})
+                    {tr(`外键 (${structure.foreignKeys.length})`, `Foreign Keys (${structure.foreignKeys.length})`)}
                   </div>
                   <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
                     {structure.foreignKeys.map((fk) => (
@@ -2587,7 +2597,7 @@ function SqlTableBrowserView({
                   style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-body-sm font-semibold">建表 DDL</span>
+                    <span className="text-body-sm font-semibold">{tr("建表 DDL", "Table DDL")}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -2598,7 +2608,7 @@ function SqlTableBrowserView({
                       className="rw-btn py-1 px-2 text-caption"
                     >
                       {copiedKey === "ddl" ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                      复制 DDL
+                      {tr("复制 DDL", "Copy DDL")}
                     </button>
                   </div>
                   <pre
@@ -2616,13 +2626,13 @@ function SqlTableBrowserView({
                   className="rounded-[var(--radius-md)] border p-4 space-y-3"
                   style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--status-err-soft)" }}
                 >
-                  <div className="text-body-sm font-semibold text-[var(--status-err)]">表维护与危险操作</div>
+                  <div className="text-body-sm font-semibold text-[var(--status-err)]">{tr("表维护与危险操作", "Table Maintenance & Danger Zone")}</div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <input
                       type="text"
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
-                      placeholder="新表名"
+                      placeholder={tr("新表名", "New table name")}
                       className="rw-input py-1 px-2.5 text-caption font-mono-code w-[200px]"
                     />
                     <button
@@ -2630,40 +2640,40 @@ function SqlTableBrowserView({
                       disabled={!renameDraft.trim() || renameDraft.trim() === selectedObject.name}
                       onClick={() =>
                         setPendingDdl({
-                          label: `重命名表 ${selectedObject.name} → ${renameDraft.trim()}`,
+                          label: tr(`重命名表 ${selectedObject.name} → ${renameDraft.trim()}`, `Rename table ${selectedObject.name} → ${renameDraft.trim()}`),
                           sql: buildRenameTableSql(connection.engine, selectedObject.schema, selectedObject.name, renameDraft),
                           kind: "rename",
                         })
                       }
                       className="rw-btn py-1 px-2.5 text-caption"
                     >
-                      重命名表
+                      {tr("重命名表", "Rename Table")}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         setPendingDdl({
-                          label: `清空表 ${selectedObject.name}`,
+                          label: tr(`清空表 ${selectedObject.name}`, `Truncate table ${selectedObject.name}`),
                           sql: buildTruncateTableSql(connection.engine, selectedObject.schema, selectedObject.name),
                           kind: "ddl",
                         })
                       }
                       className="rw-btn py-1 px-2.5 text-caption text-[var(--status-warn)]"
                     >
-                      清空表 (TRUNCATE)
+                      {tr("清空表 (TRUNCATE)", "Truncate Table")}
                     </button>
                     <button
                       type="button"
                       onClick={() =>
                         setPendingDdl({
-                          label: `删除表 ${selectedObject.name}`,
+                          label: tr(`删除表 ${selectedObject.name}`, `Drop table ${selectedObject.name}`),
                           sql: buildDropTableSql(connection.engine, selectedObject.schema, selectedObject.name),
                           kind: "drop",
                         })
                       }
                       className="rw-btn rw-btn-danger py-1 px-2.5 text-caption"
                     >
-                      删除表 (DROP TABLE)
+                      {tr("删除表 (DROP TABLE)", "Drop Table")}
                     </button>
                   </div>
                 </section>
@@ -2695,7 +2705,7 @@ function SqlTableBrowserView({
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
           >
             <PanelRightOpen className="w-3 h-3 text-[var(--accent-primary)]" />
-            查看单元格 / 整行详情
+            {tr("查看单元格 / 整行详情", "Inspect Cell / Row")}
           </button>
           {fkMap.has(contextMenu.colName) && contextMenu.value !== null && contextMenu.value !== undefined && (
             <button
@@ -2707,7 +2717,7 @@ function SqlTableBrowserView({
               className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] text-[var(--accent-cyan)] cursor-pointer flex items-center gap-2"
             >
               <ArrowUpRight className="w-3 h-3" />
-              跳转关联外键行
+              {tr("跳转关联外键行", "Jump to Referenced Row")}
             </button>
           )}
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
@@ -2717,7 +2727,7 @@ function SqlTableBrowserView({
               onClick={() => applyQuickFilter(contextMenu.colName, "IS NULL", "")}
               className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              筛选 {contextMenu.colName} IS NULL
+              {tr(`筛选 ${contextMenu.colName} IS NULL`, `Filter ${contextMenu.colName} IS NULL`)}
             </button>
           ) : (
             <>
@@ -2726,21 +2736,21 @@ function SqlTableBrowserView({
                 onClick={() => applyQuickFilter(contextMenu.colName, "=", String(contextMenu.value))}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer truncate"
               >
-                筛选 = {formatCellPreview(contextMenu.value)}
+                {tr("筛选", "Filter")} = {formatCellPreview(contextMenu.value)}
               </button>
               <button
                 type="button"
                 onClick={() => applyQuickFilter(contextMenu.colName, "!=", String(contextMenu.value))}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer truncate"
               >
-                筛选 != {formatCellPreview(contextMenu.value)}
+                {tr("筛选", "Filter")} != {formatCellPreview(contextMenu.value)}
               </button>
               <button
                 type="button"
                 onClick={() => applyQuickFilter(contextMenu.colName, "LIKE", String(contextMenu.value))}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer truncate"
               >
-                筛选 LIKE %{formatCellPreview(contextMenu.value)}%
+                {tr("筛选", "Filter")} LIKE %{formatCellPreview(contextMenu.value)}%
               </button>
             </>
           )}
@@ -2753,7 +2763,7 @@ function SqlTableBrowserView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制单元格值
+            {tr("复制单元格值", "Copy Cell Value")}
           </button>
           <button
             type="button"
@@ -2763,7 +2773,7 @@ function SqlTableBrowserView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制整行 (JSON)
+            {tr("复制整行 (JSON)", "Copy Row (JSON)")}
           </button>
           <button
             type="button"
@@ -2775,7 +2785,7 @@ function SqlTableBrowserView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制整行 (SQL INSERT)
+            {tr("复制整行 (SQL INSERT)", "Copy Row (SQL INSERT)")}
           </button>
           <button
             type="button"
@@ -2785,7 +2795,7 @@ function SqlTableBrowserView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制整行 (CSV)
+            {tr("复制整行 (CSV)", "Copy Row (CSV)")}
           </button>
           <button
             type="button"
@@ -2795,7 +2805,7 @@ function SqlTableBrowserView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制全部列名
+            {tr("复制全部列名", "Copy All Columns")}
           </button>
           {!connection.readOnly && pkCols.length > 0 && (
             <>
@@ -2808,7 +2818,7 @@ function SqlTableBrowserView({
                 }}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                克隆为新行
+                {tr("克隆为新行", "Clone as New Row")}
               </button>
               <button
                 type="button"
@@ -2818,7 +2828,7 @@ function SqlTableBrowserView({
                 }}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--status-warn-soft)] text-[var(--status-warn)] cursor-pointer"
               >
-                设为 NULL
+                {tr("设为 NULL", "Set NULL")}
               </button>
             </>
           )}
@@ -2837,7 +2847,7 @@ function SqlTableBrowserView({
       {/* Batch Delete Confirmation Modal */}
       <SqlPreviewModal
         open={Boolean(batchDeletePreview)}
-        title={`确认批量删除 ${batchDeletePreview?.length ?? 0} 行记录`}
+        title={tr(`确认批量删除 ${batchDeletePreview?.length ?? 0} 行记录`, `Confirm Delete ${batchDeletePreview?.length ?? 0} Rows`)}
         statements={batchDeleteStatements}
         busy={savingEdits}
         onClose={() => setBatchDeletePreview(null)}

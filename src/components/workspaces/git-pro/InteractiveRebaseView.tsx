@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Wand2,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   CommitFileChange,
@@ -41,14 +42,15 @@ const ACTION_OPTIONS: Array<{
   id: RebaseAction;
   label: string;
   desc: string;
+  descEn: string;
   bg: string;
   fg: string;
 }> = [
-  { id: "pick", label: "pick", desc: "保留提交", bg: "var(--bg-selected)", fg: "var(--text-primary)" },
-  { id: "reword", label: "reword", desc: "改写提交说明", bg: "var(--accent-cyan-soft)", fg: "var(--accent-cyan)" },
-  { id: "squash", label: "squash", desc: "合并至上一条并编辑说明", bg: "var(--accent-violet-soft)", fg: "var(--accent-violet)" },
-  { id: "fixup", label: "fixup", desc: "静默合入上一条提交", bg: "var(--status-warn-soft)", fg: "var(--status-warn)" },
-  { id: "drop", label: "drop", desc: "丢弃此提交", bg: "var(--status-err-soft)", fg: "var(--status-err)" },
+  { id: "pick", label: "pick", desc: "保留提交", descEn: "Keep commit", bg: "var(--bg-selected)", fg: "var(--text-primary)" },
+  { id: "reword", label: "reword", desc: "改写提交说明", descEn: "Edit commit message", bg: "var(--accent-cyan-soft)", fg: "var(--accent-cyan)" },
+  { id: "squash", label: "squash", desc: "合并至上一条并编辑说明", descEn: "Meld into previous & edit message", bg: "var(--accent-violet-soft)", fg: "var(--accent-violet)" },
+  { id: "fixup", label: "fixup", desc: "静默合入上一条提交", descEn: "Meld into previous (discard message)", bg: "var(--status-warn-soft)", fg: "var(--status-warn)" },
+  { id: "drop", label: "drop", desc: "丢弃此提交", descEn: "Drop commit", bg: "var(--status-err-soft)", fg: "var(--status-err)" },
 ];
 
 export function InteractiveRebaseView({
@@ -62,6 +64,7 @@ export function InteractiveRebaseView({
   onReloadPlan,
   onExecuteRebase,
 }: InteractiveRebaseViewProps) {
+  const { tr } = useI18n();
   const [confirmExecute, setConfirmExecute] = useState(false);
   const [executing, setExecuting] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -274,18 +277,23 @@ export function InteractiveRebaseView({
               <div className="flex items-center gap-2 flex-wrap">
                 <ListOrdered className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
                 <h3 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                  交互式 Rebase 编排器
+                  {tr("交互式 Rebase 编排器", "Interactive Rebase Planner")}
                 </h3>
                 <span
                   className="rw-badge text-caption"
                   style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
                 >
                   <ShieldCheck className="w-3 h-3" />
-                  执行前自动创建安全存档
+                  {tr("执行前自动创建安全存档", "Auto-checkpoint before rebase")}
                 </span>
               </div>
               <p className="text-footnote text-[var(--text-muted)] m-0">
-                支持拖拽重排提交顺序、点击展开预览每次提交的变更 Diff、以及一键 Autosquash 归并 <code className="font-mono-code">fixup!</code> / <code className="font-mono-code">squash!</code> 提交。
+                {tr(
+                  "支持拖拽重排提交顺序、点击展开预览每次提交的变更 Diff、以及一键 Autosquash 归并 ",
+                  "Drag to reorder commits, click any row to preview its diff, or autosquash "
+                )}
+                <code className="font-mono-code">fixup!</code> / <code className="font-mono-code">squash!</code>
+                {tr(" 提交。", " commits in one click.")}
               </p>
             </div>
 
@@ -295,7 +303,10 @@ export function InteractiveRebaseView({
                   type="button"
                   onClick={handleAutosquash}
                   className="rw-btn rw-btn-teal"
-                  title="自动将 fixup!/squash! 提交归位到目标提交下方"
+                  title={tr(
+                    "自动将 fixup!/squash! 提交归位到目标提交下方",
+                    "Move fixup!/squash! commits directly after their target commits"
+                  )}
                 >
                   <Wand2 className="w-3.5 h-3.5" />
                   <span>Autosquash</span>
@@ -311,7 +322,7 @@ export function InteractiveRebaseView({
                   }}
                 >
                   <span className="text-footnote font-medium text-[var(--status-warn)]">
-                    确认重写 {items.length} 条提交？
+                    {tr(`确认重写 ${items.length} 条提交？`, `Rewrite ${items.length} commits?`)}
                   </span>
                   <button
                     type="button"
@@ -319,7 +330,7 @@ export function InteractiveRebaseView({
                     onClick={() => void handleRunConfirmed()}
                     className="rw-btn rw-btn-primary py-0.5 px-2.5 text-footnote"
                   >
-                    {executing ? "变基中..." : "确认执行"}
+                    {executing ? tr("变基中...", "Rebasing...") : tr("确认执行", "Confirm Rebase")}
                   </button>
                   <button
                     type="button"
@@ -327,7 +338,7 @@ export function InteractiveRebaseView({
                     onClick={() => setConfirmExecute(false)}
                     className="rw-btn rw-btn-ghost py-0.5 px-2 text-footnote"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -338,7 +349,7 @@ export function InteractiveRebaseView({
                   className="rw-btn rw-btn-primary"
                 >
                   <Play className="w-3.5 h-3.5" />
-                  <span>执行交互式 Rebase</span>
+                  <span>{tr("执行交互式 Rebase", "Start Interactive Rebase")}</span>
                 </button>
               )}
             </div>
@@ -358,7 +369,7 @@ export function InteractiveRebaseView({
             >
               <span className="text-footnote text-[var(--text-secondary)] flex items-center gap-1.5 shrink-0">
                 <GitBranch className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                目标基线 Ref
+                {tr("目标基线 Ref", "Onto Ref")}
               </span>
               <input
                 type="text"
@@ -367,17 +378,19 @@ export function InteractiveRebaseView({
                   onOntoRefChange(e.target.value);
                   setConfirmExecute(false);
                 }}
-                placeholder="main 或 HEAD~5"
+                placeholder={tr("main 或 HEAD~5", "main or HEAD~5")}
                 className="rw-input w-44 py-1 font-mono-code text-footnote"
               />
               <button type="submit" disabled={loading} className="rw-btn py-1 px-2.5 text-footnote">
                 <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
-                加载提交计划
+                {tr("加载提交计划", "Load Plan")}
               </button>
             </form>
 
             <div className="flex items-center gap-1 flex-wrap">
-              <span className="text-caption text-[var(--text-muted)] mr-0.5">快捷选择：</span>
+              <span className="text-caption text-[var(--text-muted)] mr-0.5">
+                {tr("快捷选择：", "Quick pick:")}
+              </span>
               {suggestedRefs.map((ref) => {
                 const active = ontoRef === ref;
                 return (
@@ -416,7 +429,10 @@ export function InteractiveRebaseView({
                 >
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    当前工作区存在 {gitStatus.files.length} 个未提交变更；建议先提交或贮藏工作区再执行 Rebase。
+                    {tr(
+                      `当前工作区存在 ${gitStatus.files.length} 个未提交变更；建议先提交或贮藏工作区再执行 Rebase。`,
+                      `Working tree has ${gitStatus.files.length} uncommitted ${gitStatus.files.length === 1 ? "change" : "changes"}; commit or stash before rebasing.`
+                    )}
                   </span>
                 </div>
               )}
@@ -431,7 +447,10 @@ export function InteractiveRebaseView({
                 >
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    首条有效提交（#{firstActiveIdx + 1}）无法设为 squash 或 fixup，请先调整顺序或设为 pick / reword。
+                    {tr(
+                      `首条有效提交（#${firstActiveIdx + 1}）无法设为 squash 或 fixup，请先调整顺序或设为 pick / reword。`,
+                      `First active commit (#${firstActiveIdx + 1}) cannot be squash or fixup; reorder it or set to pick / reword.`
+                    )}
                   </span>
                 </div>
               )}
@@ -441,7 +460,12 @@ export function InteractiveRebaseView({
 
         {items.length > 0 && (
           <div className="flex items-center justify-between gap-2 px-1 text-footnote text-[var(--text-muted)]">
-            <span>按时间从早到晚依次重放（可拖拽左侧手柄重排，点击提交行可预览 Diff）</span>
+            <span>
+              {tr(
+                "按时间从早到晚依次重放（可拖拽左侧手柄重排，点击提交行可预览 Diff）",
+                "Commits replay oldest-to-newest (drag handle to reorder, click row to preview diff)"
+              )}
+            </span>
             <div className="flex items-center gap-2 font-mono-code tabular-nums">
               {ACTION_OPTIONS.filter((opt) => stats[opt.id] > 0).map((opt) => (
                 <span
@@ -458,7 +482,7 @@ export function InteractiveRebaseView({
 
         {loading ? (
           <div className="py-12 text-center text-body-sm text-[var(--text-muted)]">
-            正在计算相对 {ontoRef} 的提交队列...
+            {tr(`正在计算相对 ${ontoRef} 的提交队列...`, `Computing commit plan onto ${ontoRef}...`)}
           </div>
         ) : items.length === 0 ? (
           <div
@@ -466,10 +490,14 @@ export function InteractiveRebaseView({
             style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
           >
             <div className="text-body-sm font-medium text-[var(--text-primary)]">
-              当前基线 <code className="font-mono-code text-[var(--accent-cyan)]">{ontoRef || "(空)"}</code> 下没有可编排提交
+              {tr("当前基线 ", "No commits to rebase onto ")}
+              <code className="font-mono-code text-[var(--accent-cyan)]">{ontoRef || tr("(空)", "(empty)")}</code>
+              {tr(" 下没有可编排提交", "")}
             </div>
             <div className="text-footnote text-[var(--text-muted)]">
-              可以点击上方快捷基线（如 <code className="font-mono-code">HEAD~5</code>）或从提交图谱右键任意提交发起交互式 Rebase。
+              {tr("可以点击上方快捷基线（如 ", "Pick a quick ref above (such as ")}
+              <code className="font-mono-code">HEAD~5</code>
+              {tr("）或从提交图谱右键任意提交发起交互式 Rebase。", ") or right-click a commit in the graph to start an interactive rebase.")}
             </div>
           </div>
         ) : (
@@ -518,7 +546,7 @@ export function InteractiveRebaseView({
                     <div className="flex items-center gap-1 shrink-0">
                       <span
                         className="cursor-grab active:cursor-grabbing text-[var(--text-muted)] hover:text-[var(--text-secondary)] p-0.5"
-                        title="拖拽调整提交顺序"
+                        title={tr("拖拽调整提交顺序", "Drag to reorder commit")}
                       >
                         <GripVertical className="w-3.5 h-3.5" />
                       </span>
@@ -531,7 +559,7 @@ export function InteractiveRebaseView({
                           onClick={() => moveItem(idx, idx - 1)}
                           disabled={idx === 0}
                           className="rw-btn rw-btn-ghost p-0.5"
-                          title="上移（更早应用）"
+                          title={tr("上移（更早应用）", "Move up (apply earlier)")}
                         >
                           <ArrowUp className="w-3 h-3" />
                         </button>
@@ -540,7 +568,7 @@ export function InteractiveRebaseView({
                           onClick={() => moveItem(idx, idx + 1)}
                           disabled={idx === items.length - 1}
                           className="rw-btn rw-btn-ghost p-0.5"
-                          title="下移（更晚应用）"
+                          title={tr("下移（更晚应用）", "Move down (apply later)")}
                         >
                           <ArrowDown className="w-3 h-3" />
                         </button>
@@ -568,7 +596,7 @@ export function InteractiveRebaseView({
                                 ? { backgroundColor: opt.bg, color: opt.fg, fontWeight: 600 }
                                 : { backgroundColor: "transparent", color: "var(--text-muted)" }
                             }
-                            title={opt.desc}
+                            title={tr(opt.desc, opt.descEn)}
                           >
                             {opt.label}
                           </button>
@@ -581,7 +609,7 @@ export function InteractiveRebaseView({
                       type="button"
                       onClick={() => setPreviewOid((cur) => (cur === item.oid ? null : item.oid))}
                       className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer hover:opacity-90"
-                      title="点击展开/收起该提交的变更文件与 Diff 预览"
+                      title={tr("点击展开/收起该提交的变更文件与 Diff 预览", "Toggle changed files and diff preview")}
                     >
                       {isPreviewOpen ? (
                         <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
@@ -602,7 +630,7 @@ export function InteractiveRebaseView({
                       </span>
                       {isSquashOrFixup && (
                         <span className="text-caption text-[var(--text-muted)] shrink-0 hidden lg:inline">
-                          ↑ 合并至上一条
+                          {tr("↑ 合并至上一条", "↑ meld into previous")}
                         </span>
                       )}
                     </button>
@@ -617,8 +645,8 @@ export function InteractiveRebaseView({
                         onChange={(e) => updateReword(idx, e.target.value)}
                         placeholder={
                           item.action === "reword"
-                            ? "输入改写后的提交说明..."
-                            : "输入合并 (Squash) 后的新提交说明（可选）..."
+                            ? tr("输入改写后的提交说明...", "Enter new commit message...")
+                            : tr("输入合并 (Squash) 后的新提交说明（可选）...", "Enter squashed commit message (optional)...")
                         }
                         className="rw-input w-full py-1.5 text-footnote"
                       />
@@ -636,7 +664,7 @@ export function InteractiveRebaseView({
                     >
                       {loadingPreview ? (
                         <div className="py-4 text-center text-footnote text-[var(--text-muted)]">
-                          正在加载提交差异...
+                          {tr("正在加载提交差异...", "Loading commit diff...")}
                         </div>
                       ) : (
                         <>

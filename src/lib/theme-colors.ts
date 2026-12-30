@@ -170,17 +170,19 @@ export function buildXtermTheme(mode: "dark" | "light", preset?: ThemePresetId):
     cursor = fg;
   }
 
-  // Guard selection contrast on dark terminal surface under light chrome presets
+  // Guard selection contrast on both light and dark terminal surfaces
   const selLum = hexLuminance(rawSelection);
   const selAlpha = hexAlpha(rawSelection);
   let selection = rawSelection;
-  if (effectivePreset === "porcelain" || (surfaceIsDark && selLum !== null && selLum < 0.2 && selAlpha < 0.35)) {
+  if (effectivePreset === "porcelain") {
+    selection = surfaceIsDark ? "#60a5fa44" : "#0070f32b";
+  } else if (surfaceIsDark && selLum !== null && selLum < 0.2 && selAlpha < 0.35) {
     selection = "#60a5fa44";
   } else if (!surfaceIsDark && selLum !== null && selLum > 0.85 && selAlpha < 0.35) {
     selection = "#2a6ea630";
   }
 
-  const brightBlack = effectivePreset === "porcelain" ? "#9ca3af" : muted;
+  const brightBlack = effectivePreset === "porcelain" && surfaceIsDark ? "#9ca3af" : muted;
 
   return {
     background: bg,

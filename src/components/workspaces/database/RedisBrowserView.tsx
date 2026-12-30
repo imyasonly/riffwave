@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -31,11 +32,11 @@ interface RedisBrowserViewProps {
 
 const KEY_TYPES = ["all", "string", "hash", "list", "set", "zset", "stream"] as const;
 const TTL_PRESETS = [
-  { label: "永久", value: -1 },
-  { label: "60s", value: 60 },
-  { label: "5m", value: 300 },
-  { label: "1h", value: 3600 },
-  { label: "24h", value: 86400 },
+  { label: "永久", labelEn: "No expiry", value: -1 },
+  { label: "60s", labelEn: "60s", value: 60 },
+  { label: "5m", labelEn: "5m", value: 300 },
+  { label: "1h", labelEn: "1h", value: 3600 },
+  { label: "24h", labelEn: "24h", value: 86400 },
 ];
 const QUICK_CMDS = ["PING", "DBSIZE", "INFO memory", "INFO clients"];
 
@@ -45,6 +46,7 @@ interface TreeGroup {
 }
 
 export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps) {
+  const { tr } = useI18n();
   const [dbIndex, setDbIndex] = useState(0);
   const [pattern, setPattern] = useState("*");
   const [typeFilter, setTypeFilter] = useState<string>("all");
@@ -103,14 +105,14 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
         );
       } catch (err) {
         if (seq !== scanSeqRef.current) return;
-        onNotify("error", "Redis SCAN 失败", err instanceof Error ? err.message : String(err));
+        onNotify("error", tr("Redis SCAN 失败", "Redis SCAN failed"), err instanceof Error ? err.message : String(err));
       } finally {
         if (seq === scanSeqRef.current) {
           setLoading(false);
         }
       }
     },
-    [connection.id, dbIndex, onNotify, pattern]
+    [connection.id, dbIndex, onNotify, pattern, tr]
   );
 
   useEffect(() => {
@@ -156,7 +158,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
       hydrateDetailEditors(detail);
     } catch (err) {
       if (seq !== keySeqRef.current) return;
-      onNotify("error", "读取 Key 详情失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("读取 Key 详情失败", "Failed to load key details"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -190,10 +192,10 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
         value: valueToSave,
         ttl: Number.isFinite(ttlNum) && ttlNum > 0 ? ttlNum : null,
       });
-      onNotify("success", `已保存 Redis Key: ${selectedKey.key}`);
+      onNotify("success", tr(`已保存 Redis Key: ${selectedKey.key}`, `Saved Redis key: ${selectedKey.key}`));
       await openKey(selectedKey.key);
     } catch (err) {
-      onNotify("error", "保存 Redis Key 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存 Redis Key 失败", "Failed to save Redis key"), err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -223,11 +225,11 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
       setNewKeyName("");
       setNewKeyVal("");
       setNewKeyTtl("-1");
-      onNotify("success", `已创建 Key：${k}`);
+      onNotify("success", tr(`已创建 Key：${k}`, `Created key: ${k}`));
       await scan("0", false);
       await openKey(k);
     } catch (err) {
-      onNotify("error", "创建 Key 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("创建 Key 失败", "Failed to create key"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -255,7 +257,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
     const map = new Map<string, RedisKeySummaryDto[]>();
     for (const k of filteredKeys) {
       const sep = k.key.indexOf(":");
-      const prefix = sep > 0 ? k.key.slice(0, sep) : "(根级)";
+      const prefix = sep > 0 ? k.key.slice(0, sep) : tr("(根级)", "(root)");
       const arr = map.get(prefix) ?? [];
       arr.push(k);
       map.set(prefix, arr);
@@ -263,7 +265,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
     return Array.from(map.entries())
       .map(([prefix, keys]) => ({ prefix, keys }))
       .sort((a, b) => b.keys.length - a.keys.length || a.prefix.localeCompare(b.prefix));
-  }, [filteredKeys]);
+  }, [filteredKeys, tr]);
 
   const isStringJson = useMemo(() => {
     if (selectedKey?.keyType !== "string") return false;
@@ -336,7 +338,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
               type="text"
               value={pattern}
               onChange={(e) => setPattern(e.target.value)}
-              placeholder="MATCH 模式，如 user:*"
+              placeholder={tr("MATCH 模式，如 user:*", "MATCH pattern, e.g., user:*")}
               className="rw-input flex-1 py-1 px-2 text-caption font-mono-code"
             />
             <button type="submit" disabled={loading} className="rw-btn py-1 px-2.5 text-caption">
@@ -348,17 +350,17 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="rw-input py-1 px-2 text-caption font-mono-code"
-            aria-label="按类型过滤"
+            aria-label={tr("按类型过滤", "Filter by key type")}
           >
             {KEY_TYPES.map((t) => (
               <option key={t} value={t}>
-                {t === "all" ? "全部类型" : t.toUpperCase()}
+                {t === "all" ? tr("全部类型", "All Types") : t.toUpperCase()}
               </option>
             ))}
           </select>
           {typeof scanRes?.totalDbKeys === "number" && (
             <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
-              已加载 {filteredKeys.length} / 共 {scanRes.totalDbKeys} 个 Key
+              {tr(`已加载 ${filteredKeys.length} / 共 ${scanRes.totalDbKeys} 个 Key`, `Loaded ${filteredKeys.length} / ${scanRes.totalDbKeys} keys`)}
             </span>
           )}
         </div>
@@ -378,7 +380,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
               }}
             >
               <Folder className="w-3 h-3" />
-              前缀树
+              {tr("前缀树", "Tree")}
             </button>
             <button
               type="button"
@@ -390,7 +392,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
               }}
             >
               <List className="w-3 h-3" />
-              列表
+              {tr("列表", "List")}
             </button>
           </div>
           {!connection.readOnly && (
@@ -400,7 +402,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
             >
               <Plus className="w-3 h-3" />
-              新增 Key
+              {tr("新增 Key", "New Key")}
             </button>
           )}
         </div>
@@ -417,7 +419,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
             type="text"
             value={newKeyName}
             onChange={(e) => setNewKeyName(e.target.value)}
-            placeholder="Key 名称，如 user:1001"
+            placeholder={tr("Key 名称，如 user:1001", "Key name, e.g., user:1001")}
             className="rw-input py-1 px-2 text-caption font-mono-code w-[200px]"
           />
           <select
@@ -427,15 +429,15 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
           >
             <option value="string">STRING</option>
             <option value="hash">HASH (JSON)</option>
-            <option value="list">LIST (JSON 数组)</option>
-            <option value="set">SET (JSON 数组)</option>
-            <option value="zset">ZSET (JSON 数组)</option>
+            <option value="list">{tr("LIST (JSON 数组)", "LIST (JSON array)")}</option>
+            <option value="set">{tr("SET (JSON 数组)", "SET (JSON array)")}</option>
+            <option value="zset">{tr("ZSET (JSON 数组)", "ZSET (JSON array)")}</option>
           </select>
           <input
             type="text"
             value={newKeyVal}
             onChange={(e) => setNewKeyVal(e.target.value)}
-            placeholder={newKeyType === "string" ? "字符串值" : newKeyType === "hash" ? '{"k":"v"}' : '["a","b"]'}
+            placeholder={newKeyType === "string" ? tr("字符串值", "String value") : newKeyType === "hash" ? '{"k":"v"}' : '["a","b"]'}
             className="rw-input py-1 px-2 text-caption font-mono-code flex-1 min-w-[160px]"
           />
           <input
@@ -443,13 +445,13 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
             value={newKeyTtl}
             onChange={(e) => setNewKeyTtl(e.target.value)}
             className="rw-input py-1 px-2 text-caption font-mono-code w-[84px]"
-            title="TTL 秒（-1 永久）"
+            title={tr("TTL 秒（-1 永久）", "TTL in seconds (-1 for no expiry)")}
           />
           <button type="submit" className="rw-btn rw-btn-primary py-1 px-3 text-caption">
-            创建
+            {tr("创建", "Create")}
           </button>
           <button type="button" onClick={() => setShowAddKey(false)} className="rw-btn py-1 px-2 text-caption">
-            取消
+            {tr("取消", "Cancel")}
           </button>
         </form>
       )}
@@ -462,7 +464,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
         >
           {filteredKeys.length === 0 ? (
             <div className="py-10 text-center text-caption text-[var(--text-muted)]">
-              {loading ? "正在扫描 Keys..." : "暂无匹配的 Key"}
+              {loading ? tr("正在扫描 Keys...", "Scanning keys...") : tr("暂无匹配的 Key", "No matching keys")}
             </div>
           ) : listMode === "flat" ? (
             filteredKeys.map(renderKeyRow)
@@ -498,7 +500,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
               onClick={() => void scan(scanRes.cursor, true)}
               className="rw-btn w-full justify-center py-1 text-caption mt-2"
             >
-              继续加载更多
+              {tr("继续加载更多", "Load More")}
             </button>
           )}
         </div>
@@ -508,7 +510,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
           <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-4 space-y-3" style={{ overscrollBehavior: "contain" }}>
             {!selectedKey ? (
               <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                选择左侧 Key 查看或编辑内容
+                {tr("选择左侧 Key 查看或编辑内容", "Select a key on the left to inspect or edit")}
               </div>
             ) : (
               <>
@@ -526,7 +528,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                           window.setTimeout(() => setCopiedKey(false), 1200);
                         }}
                         className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                        title="复制 Key 名称"
+                        title={tr("复制 Key 名称", "Copy key name")}
                       >
                         {copiedKey ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
                       </button>
@@ -543,7 +545,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                       value={ttlDraft}
                       onChange={(e) => setTtlDraft(e.target.value)}
                       className="rw-input w-[84px] py-1 px-2 text-caption font-mono-code tabular-nums"
-                      title="TTL 秒（-1 永不过期）"
+                      title={tr("TTL 秒（-1 永不过期）", "TTL in seconds (-1 = no expiry)")}
                     />
                     {selectedKey.keyType !== "string" && (
                       <button
@@ -552,7 +554,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                         className="rw-btn py-1 px-2 text-micro"
                       >
                         <Braces className="w-3 h-3" />
-                        {rawMode ? "结构视图" : "Raw JSON"}
+                        {rawMode ? tr("结构视图", "Structured") : "Raw JSON"}
                       </button>
                     )}
                     {!connection.readOnly && (
@@ -564,7 +566,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                           className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                         >
                           {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-                          保存
+                          {tr("保存", "Save")}
                         </button>
                         {confirmDel ? (
                           <button
@@ -579,7 +581,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                             }}
                             className="rw-btn rw-btn-danger py-1 px-2 text-caption"
                           >
-                            确认删除
+                            {tr("确认删除", "Confirm Delete")}
                           </button>
                         ) : (
                           <button
@@ -597,7 +599,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
 
                 {/* TTL preset pills */}
                 <div className="flex items-center gap-1.5 flex-wrap text-micro">
-                  <span className="text-[var(--text-muted)]">TTL 快捷设置：</span>
+                  <span className="text-[var(--text-muted)]">{tr("TTL 快捷设置：", "TTL Presets:")}</span>
                   {TTL_PRESETS.map((p) => (
                     <button
                       key={p.label}
@@ -609,7 +611,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                         color: ttlDraft === String(p.value) ? "var(--accent-primary)" : "var(--text-secondary)",
                       }}
                     >
-                      {p.label}
+                      {tr(p.label, p.labelEn)}
                     </button>
                   ))}
                   {isStringJson && (
@@ -621,12 +623,12 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                           try {
                             setEditorVal(JSON.stringify(JSON.parse(editorVal), null, 2));
                           } catch {
-                            onNotify("warn", "JSON 语法无效，无法格式化");
+                            onNotify("warn", tr("JSON 语法无效，无法格式化", "Invalid JSON syntax; cannot format"));
                           }
                         }}
                         className="rw-btn py-0.5 px-2 text-micro"
                       >
-                        格式化 JSON
+                        {tr("格式化 JSON", "Format JSON")}
                       </button>
                       <button
                         type="button"
@@ -634,12 +636,12 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                           try {
                             setEditorVal(JSON.stringify(JSON.parse(editorVal)));
                           } catch {
-                            onNotify("warn", "JSON 语法无效，无法压缩");
+                            onNotify("warn", tr("JSON 语法无效，无法压缩", "Invalid JSON syntax; cannot minify"));
                           }
                         }}
                         className="rw-btn py-0.5 px-2 text-micro"
                       >
-                        压缩 JSON
+                        {tr("压缩 JSON", "Minify JSON")}
                       </button>
                     </>
                   )}
@@ -692,7 +694,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                         className="rw-btn py-1 px-2.5 text-caption"
                       >
                         <Plus className="w-3 h-3" />
-                        添加字段
+                        {tr("添加字段", "Add Field")}
                       </button>
                     )}
                   </div>
@@ -730,7 +732,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                         className="rw-btn py-1 px-2.5 text-caption"
                       >
                         <Plus className="w-3 h-3" />
-                        添加成员
+                        {tr("添加成员", "Add Member")}
                       </button>
                     )}
                   </div>
@@ -781,7 +783,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                         className="rw-btn py-1 px-2.5 text-caption"
                       >
                         <Plus className="w-3 h-3" />
-                        添加成员
+                        {tr("添加成员", "Add Member")}
                       </button>
                     )}
                   </div>
@@ -820,7 +822,7 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                   className="text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] inline-flex items-center gap-0.5 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
-                  清空输出
+                  {tr("清空输出", "Clear")}
                 </button>
               )}
             </div>
@@ -853,12 +855,12 @@ export function RedisBrowserView({ connection, onNotify }: RedisBrowserViewProps
                     }
                   }
                 }}
-                placeholder="输入 Redis 命令（↑/↓ 切换历史），如 GET mykey 或 PING"
+                placeholder={tr("输入 Redis 命令（↑/↓ 切换历史），如 GET mykey 或 PING", "Enter Redis command (↑/↓ for history), e.g., GET mykey or PING")}
                 className="rw-input flex-1 py-1.5 px-2.5 text-caption font-mono-code"
               />
               <button type="submit" className="rw-btn rw-btn-primary py-1.5 px-3 text-caption">
                 <Play className="w-3 h-3" />
-                执行
+                {tr("执行", "Run")}
               </button>
             </form>
             {cmdOutput && (

@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { SegmentedTabs, WebPreviewNoticeCard, type SegmentedTabItem } from "@/components/workspaces/deploy-ops/OpsEmptyStates";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -75,7 +76,9 @@ function buildMcpToolTemplate(
   }
 }
 
-function CopyBtn({ text, label = "复制" }: { text: string; label?: string }) {
+function CopyBtn({ text, label }: { text: string; label?: string }) {
+  const { tr } = useI18n();
+  const displayLabel = label ?? tr("复制", "Copy");
   const [ok, setOk] = useState(false);
   const timerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -99,7 +102,7 @@ function CopyBtn({ text, label = "复制" }: { text: string; label?: string }) {
       className="rw-btn py-1 px-2 text-caption shrink-0"
     >
       {ok ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Copy className="w-3.5 h-3.5" />}
-      {ok ? "已复制" : label}
+      {ok ? tr("已复制", "Copied") : displayLabel}
     </button>
   );
 }
@@ -153,6 +156,7 @@ export function DbMcpServerView({
   onOpenAuditLog,
   onNotify,
 }: DbMcpServerViewProps) {
+  const { tr } = useI18n();
   const [status, setStatus] = useState<DbMcpStatusDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -173,11 +177,11 @@ export function DbMcpServerView({
       setStatus(st);
       setBindDraft(st.settings.httpBind || "127.0.0.1:28766");
     } catch (err) {
-      onNotify("warn", "读取 DB MCP 状态失败", err instanceof Error ? err.message : String(err));
+      onNotify("warn", tr("读取 DB MCP 状态失败", "Failed to load DB MCP status"), err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [onNotify, tr]);
 
   useEffect(() => {
     void loadStatus();
@@ -191,7 +195,7 @@ export function DbMcpServerView({
       setBindDraft(updated.settings.httpBind);
       if (msg) onNotify("success", msg);
     } catch (err) {
-      onNotify("error", "保存 DB MCP 设置失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存 DB MCP 设置失败", "Failed to save DB MCP settings"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -207,11 +211,11 @@ export function DbMcpServerView({
       setStatus(updated);
       onNotify(
         "success",
-        updated.running ? "DB MCP Streamable HTTP 服务已启动" : "DB MCP 服务已停止",
+        updated.running ? tr("DB MCP Streamable HTTP 服务已启动", "DB MCP Streamable HTTP server started") : tr("DB MCP 服务已停止", "DB MCP server stopped"),
         updated.running ? updated.endpointUrl : undefined
       );
     } catch (err) {
-      onNotify("error", status.running ? "停止失败" : "启动失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", status.running ? tr("停止失败", "Failed to stop") : tr("启动失败", "Failed to start"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -243,12 +247,12 @@ export function DbMcpServerView({
       });
       const probed = await riffwaveApi.probeMcpServer("riffwave-db-mcp").catch(() => null);
       if (probed?.state === "connected") {
-        onNotify("success", "已接入 AI Studio 并验证连通", `已发现 ${probed.tools.length} 个数据库工具`);
+        onNotify("success", tr("已接入 AI Studio 并验证连通", "Connected to AI Studio & verified"), tr(`已发现 ${probed.tools.length} 个数据库工具`, `Discovered ${probed.tools.length} database tools`));
       } else {
-        onNotify("success", "已写入 AI Studio MCP 配置", current.endpointUrl);
+        onNotify("success", tr("已写入 AI Studio MCP 配置", "Saved AI Studio MCP config"), current.endpointUrl);
       }
     } catch (err) {
-      onNotify("error", "接入 AI Studio 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("接入 AI Studio 失败", "Failed to connect to AI Studio"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -261,7 +265,7 @@ export function DbMcpServerView({
     try {
       parsed = toolArgsDraft.trim() ? (JSON.parse(toolArgsDraft) as Record<string, unknown>) : {};
     } catch (err) {
-      setToolResult({ ok: false, text: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}` });
+      setToolResult({ ok: false, text: tr(`JSON 解析失败：${err instanceof Error ? err.message : String(err)}`, `JSON parse error: ${err instanceof Error ? err.message : String(err)}`) });
       setToolRunning(false);
       return;
     }
@@ -291,7 +295,7 @@ export function DbMcpServerView({
     return (
       <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
         <Loader2 className="w-4 h-4 animate-spin mr-2" />
-        正在加载 DB MCP 服务控制台...
+        {tr("正在加载 DB MCP 服务控制台...", "Loading DB MCP server console...")}
       </div>
     );
   }
@@ -323,7 +327,7 @@ export function DbMcpServerView({
       ),
     },
     stdio: {
-      title: "Codex / 桌面端 (Stdio 模式)",
+      title: tr("Codex / 桌面端 (Stdio 模式)", "Codex / Desktop (Stdio)"),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -338,16 +342,16 @@ export function DbMcpServerView({
       ),
     },
     curl: {
-      title: "cURL 自检",
+      title: tr("cURL 自检", "cURL Check"),
       code: `curl -i -X POST ${endpointUrl} \\\n  -H "Authorization: Bearer ${tokenSnippet}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
     },
   };
 
   const panelTabs: ReadonlyArray<SegmentedTabItem<McpSubPanel>> = [
-    { id: "server", label: "服务与认证", icon: PlugZap },
-    { id: "policy", label: "安全闸门与授权", icon: Shield },
-    { id: "clients", label: "客户端接入", icon: Terminal },
-    { id: "tools", label: "工具与调试台", icon: Wrench, badge: status?.tools?.length ?? 14 },
+    { id: "server", label: tr("服务与认证", "Server & Auth"), icon: PlugZap },
+    { id: "policy", label: tr("安全闸门与授权", "Safety & Access"), icon: Shield },
+    { id: "clients", label: tr("客户端接入", "Client Setup"), icon: Terminal },
+    { id: "tools", label: tr("工具与调试台", "Tools & Playground"), icon: Wrench, badge: status?.tools?.length ?? 14 },
   ];
 
   return (
@@ -355,8 +359,11 @@ export function DbMcpServerView({
       {!isTauri && (
         <WebPreviewNoticeCard
           compact
-          featureTitle="DB MCP 服务控制中心"
-          featureDescription="嵌入式 Streamable HTTP 服务（默认端口 28766）、AES 令牌轮换与 14 项数据库 MCP 工具调试台需在 Tauri 桌面端启用。"
+          featureTitle={tr("DB MCP 服务控制中心", "DB MCP Control Center")}
+          featureDescription={tr(
+            "嵌入式 Streamable HTTP 服务（默认端口 28766）、AES 令牌轮换与 14 项数据库 MCP 工具调试台需在 Tauri 桌面端启用。",
+            "The embedded Streamable HTTP server (default port 28766), AES token rotation, and 14-tool DB MCP playground require the Tauri desktop app."
+          )}
         />
       )}
 
@@ -386,7 +393,7 @@ export function DbMcpServerView({
                   color: status?.running ? "var(--status-ok)" : "var(--text-muted)",
                 }}
               >
-                {status?.running ? "运行中" : "已停止"}
+                {status?.running ? tr("运行中", "Running") : tr("已停止", "Stopped")}
               </span>
               {settings?.readOnlyMode && (
                 <span
@@ -394,7 +401,7 @@ export function DbMcpServerView({
                   style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
                 >
                   <ShieldAlert className="w-3 h-3" />
-                  默认只读模式
+                  {tr("默认只读模式", "Read-Only by Default")}
                 </span>
               )}
             </div>
@@ -411,20 +418,22 @@ export function DbMcpServerView({
                 onClick={() =>
                   void saveSettings(
                     { ...settings, readOnlyMode: !settings.readOnlyMode },
-                    !settings.readOnlyMode ? "已开启只读保护" : "已解除只读保护（仍受写入/DDL 策略约束）"
+                    !settings.readOnlyMode
+                      ? tr("已开启只读保护", "Read-only protection enabled")
+                      : tr("已解除只读保护（仍受写入/DDL 策略约束）", "Read-only protection lifted (write/DDL policies still apply)")
                   )
                 }
                 className="rw-btn text-footnote"
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
-                {settings.readOnlyMode ? "解除只读" : "只读熔断"}
+                {settings.readOnlyMode ? tr("解除只读", "Unlock Writes") : tr("只读熔断", "Force Read-Only")}
               </button>
             )}
             {isTauri && (
               <>
                 <button type="button" disabled={busy} onClick={() => void handleConnectAiStudio()} className="rw-btn text-footnote">
                   <PlugZap className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                  一键接入 AI Studio
+                  {tr("一键接入 AI Studio", "Connect AI Studio")}
                 </button>
                 <button
                   type="button"
@@ -433,7 +442,7 @@ export function DbMcpServerView({
                   className={`rw-btn text-footnote ${status?.running ? "rw-btn-danger" : "rw-btn-primary"}`}
                 >
                   {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : status?.running ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                  {status?.running ? "停止服务" : "启动 HTTP 服务"}
+                  {status?.running ? tr("停止服务", "Stop Server") : tr("启动 HTTP 服务", "Start HTTP Server")}
                 </button>
               </>
             )}
@@ -442,10 +451,10 @@ export function DbMcpServerView({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
           {[
-            { label: "活跃会话", value: String(status?.activeSessions ?? 0) },
-            { label: "累计调用", value: String(status?.totalToolCalls ?? 0) },
-            { label: "已授权连接", value: `${status?.exposedConnectionsCount ?? 0} / ${status?.connectionsCount ?? connections.length}` },
-            { label: "可用工具", value: `${(status?.tools ?? []).filter((t) => t.enabled).length} / ${status?.tools?.length ?? 14}` },
+            { label: tr("活跃会话", "Active Sessions"), value: String(status?.activeSessions ?? 0) },
+            { label: tr("累计调用", "Total Calls"), value: String(status?.totalToolCalls ?? 0) },
+            { label: tr("已授权连接", "Exposed Connections"), value: `${status?.exposedConnectionsCount ?? 0} / ${status?.connectionsCount ?? connections.length}` },
+            { label: tr("可用工具", "Enabled Tools"), value: `${(status?.tools ?? []).filter((t) => t.enabled).length} / ${status?.tools?.length ?? 14}` },
           ].map((m) => (
             <div key={m.label} className="rounded-[var(--radius-sm)] border px-3 py-2" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
               <div className="text-micro text-[var(--text-muted)]">{m.label}</div>
@@ -456,17 +465,17 @@ export function DbMcpServerView({
       </section>
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <SegmentedTabs items={panelTabs} activeId={subPanel} onChange={setSubPanel} ariaLabel="DB MCP 分区切换" />
+        <SegmentedTabs items={panelTabs} activeId={subPanel} onChange={setSubPanel} ariaLabel={tr("DB MCP 分区切换", "DB MCP sections")} />
         <div className="flex items-center gap-1.5">
           {onOpenAuditLog && (
             <button type="button" onClick={onOpenAuditLog} className="rw-btn py-1 px-2.5 text-footnote">
               <Shield className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-              完整审计日志
+              {tr("完整审计日志", "Full Audit Log")}
             </button>
           )}
           <button type="button" onClick={() => void loadStatus()} className="rw-btn py-1 px-2.5 text-footnote">
             <RefreshCw className="w-3.5 h-3.5" />
-            刷新状态
+            {tr("刷新状态", "Refresh")}
           </button>
         </div>
       </div>
@@ -475,15 +484,15 @@ export function DbMcpServerView({
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <SwitchRow
-              title="启用 RiffWave DB MCP"
-              description="总开关。关闭后立即拒绝所有外部与内部 DB MCP 请求。"
+              title={tr("启用 RiffWave DB MCP", "Enable RiffWave DB MCP")}
+              description={tr("总开关。关闭后立即拒绝所有外部与内部 DB MCP 请求。", "Master switch. Rejects all external and internal DB MCP requests immediately when off.")}
               checked={settings.enabled}
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, enabled: v })}
             />
             <SwitchRow
-              title="随桌面端自动启动 HTTP 服务"
-              description="每次启动 RiffWave 时自动监听本地回环地址。"
+              title={tr("随桌面端自动启动 HTTP 服务", "Auto-start HTTP Server")}
+              description={tr("每次启动 RiffWave 时自动监听本地回环地址。", "Automatically listen on localhost when RiffWave starts.")}
               checked={settings.autoStartHttp}
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, autoStartHttp: v })}
@@ -493,7 +502,7 @@ export function DbMcpServerView({
           <div className="rounded-[var(--radius-md)] border p-4 space-y-3" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="space-y-1.5 block">
-                <span className="text-footnote font-medium text-[var(--text-secondary)] block">监听地址</span>
+                <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("监听地址", "Bind Address")}</span>
                 <input
                   type="text"
                   value={bindDraft}
@@ -502,15 +511,15 @@ export function DbMcpServerView({
                 />
               </label>
               <label className="space-y-1.5 block">
-                <span className="text-footnote font-medium text-[var(--text-secondary)] block">鉴权模式</span>
+                <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("鉴权模式", "Auth Mode")}</span>
                 <select
                   value={settings.authMode}
                   onChange={(e) => void saveSettings({ ...settings, authMode: e.target.value as DbMcpAuthMode })}
                   disabled={!isTauri || busy}
                   className="rw-input w-full"
                 >
-                  <option value="bearer_token">本地 Bearer Token（常量时间比对）</option>
-                  <option value="oauth_jwks">外部 OAuth 2.1 RS256 JWKS</option>
+                  <option value="bearer_token">{tr("本地 Bearer Token（常量时间比对）", "Local Bearer Token (constant-time)")}</option>
+                  <option value="oauth_jwks">{tr("外部 OAuth 2.1 RS256 JWKS", "External OAuth 2.1 RS256 JWKS")}</option>
                 </select>
               </label>
             </div>
@@ -518,7 +527,7 @@ export function DbMcpServerView({
             {settings.authMode === "bearer_token" && (
               <div className="rounded-[var(--radius-sm)] border p-3 space-y-2" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-caption text-[var(--text-secondary)]">Bearer Token（AES-256-GCM 加密持久化）</span>
+                  <span className="text-caption text-[var(--text-secondary)]">{tr("Bearer Token（AES-256-GCM 加密持久化）", "Bearer Token (AES-256-GCM encrypted)")}</span>
                   <div className="flex items-center gap-1.5">
                     {isTauri && (
                       <button
@@ -530,7 +539,7 @@ export function DbMcpServerView({
                         className="rw-btn py-1 px-2 text-caption"
                       >
                         {revealedToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        {revealedToken ? "隐藏" : "显示"}
+                        {revealedToken ? tr("隐藏", "Hide") : tr("显示", "Reveal")}
                       </button>
                     )}
                     {revealedToken && <CopyBtn text={revealedToken} />}
@@ -543,24 +552,24 @@ export function DbMcpServerView({
                               setStatus(u);
                               setRevealedToken(null);
                               setConfirmRotate(false);
-                              onNotify("success", "已轮换 DB MCP Bearer Token");
+                              onNotify("success", tr("已轮换 DB MCP Bearer Token", "Rotated DB MCP Bearer Token"));
                             });
                           }}
                           className="rw-btn rw-btn-danger py-1 px-2 text-caption"
                         >
-                          确认轮换
+                          {tr("确认轮换", "Confirm Rotate")}
                         </button>
                       ) : (
                         <button type="button" onClick={() => setConfirmRotate(true)} className="rw-btn py-1 px-2 text-caption">
                           <RotateCcw className="w-3.5 h-3.5" />
-                          轮换
+                          {tr("轮换", "Rotate")}
                         </button>
                       )
                     )}
                   </div>
                 </div>
                 <div className="font-mono-code text-caption text-[var(--text-primary)] break-all selectable">
-                  {revealedToken || settings.bearerTokenPreview || "未生成"}
+                  {revealedToken || settings.bearerTokenPreview || tr("未生成", "Not generated")}
                 </div>
               </div>
             )}
@@ -570,10 +579,10 @@ export function DbMcpServerView({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void saveSettings({ ...settings, httpBind: bindDraft.trim() }, "已保存监听配置")}
+                  onClick={() => void saveSettings({ ...settings, httpBind: bindDraft.trim() }, tr("已保存监听配置", "Saved bind configuration"))}
                   className="rw-btn rw-btn-primary text-footnote"
                 >
-                  保存配置
+                  {tr("保存配置", "Save Config")}
                 </button>
               </div>
             )}
@@ -585,32 +594,32 @@ export function DbMcpServerView({
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <SwitchRow
-              title="只读安全模式（默认开启）"
-              description="开启后仅允许只读 SELECT / SCAN / find / EXPLAIN，阻断一切写操作。"
+              title={tr("只读安全模式（默认开启）", "Read-Only Safety Mode (Default On)")}
+              description={tr("开启后仅允许只读 SELECT / SCAN / find / EXPLAIN，阻断一切写操作。", "Allows only read-only SELECT / SCAN / find / EXPLAIN; blocks all writes.")}
               checked={settings.readOnlyMode}
               danger
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, readOnlyMode: v })}
             />
             <SwitchRow
-              title="允许写入 DML (INSERT / UPDATE / DELETE)"
-              description="需先关闭只读安全模式且目标连接未加只读锁。"
+              title={tr("允许写入 DML (INSERT / UPDATE / DELETE)", "Allow DML Writes (INSERT / UPDATE / DELETE)")}
+              description={tr("需先关闭只读安全模式且目标连接未加只读锁。", "Requires disabling read-only mode and an unlocked connection.")}
               checked={settings.allowWriteQueries}
               danger
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, allowWriteQueries: v })}
             />
             <SwitchRow
-              title="允许非破坏性 DDL (CREATE / ALTER)"
-              description="DROP / TRUNCATE / FLUSHALL 等高危命令始终被 MCP 强制拦截。"
+              title={tr("允许非破坏性 DDL (CREATE / ALTER)", "Allow Non-Destructive DDL (CREATE / ALTER)")}
+              description={tr("DROP / TRUNCATE / FLUSHALL 等高危命令始终被 MCP 强制拦截。", "Destructive commands like DROP / TRUNCATE / FLUSHALL are always blocked.")}
               checked={settings.allowDdl}
               danger
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, allowDdl: v })}
             />
             <SwitchRow
-              title="启用 SQL / 命令护栏与审计链"
-              description="记录全部 MCP 调用至 SHA-256 哈希链日志 db-audit.jsonl。"
+              title={tr("启用 SQL / 命令护栏与审计链", "Enable Guardrails & Audit Chain")}
+              description={tr("记录全部 MCP 调用至 SHA-256 哈希链日志 db-audit.jsonl。", "Logs all MCP calls to the SHA-256 hash-chained db-audit.jsonl.")}
               checked={settings.auditEnabled}
               disabled={!isTauri || busy}
               onChange={(v) => void saveSettings({ ...settings, auditEnabled: v })}
@@ -618,9 +627,9 @@ export function DbMcpServerView({
           </div>
 
           <section className="rounded-[var(--radius-md)] border p-4 space-y-2.5" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
-            <h3 className="text-body-sm font-semibold m-0">按连接授权 MCP 访问</h3>
+            <h3 className="text-body-sm font-semibold m-0">{tr("按连接授权 MCP 访问", "Per-Connection MCP Access")}</h3>
             {connections.length === 0 ? (
-              <div className="text-caption text-[var(--text-muted)]">暂无数据库连接配置。</div>
+              <div className="text-caption text-[var(--text-muted)]">{tr("暂无数据库连接配置。", "No database connections configured.")}</div>
             ) : (
               <div className="space-y-1.5">
                 {connections.map((c) => (
@@ -632,7 +641,7 @@ export function DbMcpServerView({
                     <div className="min-w-0">
                       <div className="text-footnote font-medium text-[var(--text-primary)] truncate">{c.name}</div>
                       <div className="text-micro font-mono-code text-[var(--text-muted)]">
-                        {c.engine} · {c.environment} {c.readOnly ? "· 只读锁" : ""}
+                        {c.engine} · {c.environment} {c.readOnly ? tr("· 只读锁", "· Read-Only") : ""}
                       </div>
                     </div>
                     <input
@@ -691,7 +700,7 @@ export function DbMcpServerView({
       {subPanel === "tools" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="rounded-[var(--radius-md)] border p-4 space-y-2" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
-            <h3 className="text-body-sm font-semibold m-0">14 项 DB MCP 工具</h3>
+            <h3 className="text-body-sm font-semibold m-0">{tr("14 项 DB MCP 工具", "14 DB MCP Tools")}</h3>
             <div className="space-y-1.5 max-h-[380px] overflow-y-auto rw-scroll">
               {(status?.tools ?? []).map((t) => (
                 <button
@@ -720,7 +729,7 @@ export function DbMcpServerView({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono-code text-caption font-semibold text-[var(--text-primary)]">{t.name}</span>
                     <span className="rw-badge text-micro" style={{ backgroundColor: "var(--bg-elevated)", color: t.readOnly ? "var(--status-ok)" : "var(--status-warn)" }}>
-                      {t.readOnly ? "只读" : "受护栏"}
+                      {t.readOnly ? tr("只读", "Read-Only") : tr("受护栏", "Guarded")}
                     </span>
                   </div>
                   <div className="text-micro text-[var(--text-muted)]">{t.description}</div>
@@ -739,7 +748,7 @@ export function DbMcpServerView({
                 className="rw-btn rw-btn-primary py-1 px-3 text-caption"
               >
                 {toolRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                调用测试
+                {tr("调用测试", "Run Tool")}
               </button>
             </div>
             <textarea
@@ -762,7 +771,7 @@ export function DbMcpServerView({
 
             {mergedEvents.length > 0 && (
               <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-                <div className="text-caption font-medium text-[var(--text-secondary)]">最近调用日志</div>
+                <div className="text-caption font-medium text-[var(--text-secondary)]">{tr("最近调用日志", "Recent Calls")}</div>
                 <div className="space-y-1 max-h-[130px] overflow-y-auto rw-scroll">
                   {mergedEvents.slice(0, 12).map((ev) => (
                     <div

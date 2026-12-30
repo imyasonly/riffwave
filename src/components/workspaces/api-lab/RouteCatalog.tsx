@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileCode2, Folder, Radar, RefreshCw, Search, X } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import type { DiscoveredRoute } from "@/types/riffwave";
 import { methodStyle } from "./utils";
 import { routeGroups, routeTitle, type GroupMode } from "./routeGroups";
@@ -17,8 +18,33 @@ interface Props {
 
 type Row = { top: number; name: string; total: number; folded: boolean; route?: DiscoveredRoute };
 
+function translateGroupName(
+  name: string,
+  mode: GroupMode,
+  tr: (zh: string, en: string) => string,
+): string {
+  if (mode !== "action") return name;
+  switch (name) {
+    case "导出与下载":
+      return tr("导出与下载", "Export & Download");
+    case "导入与上传":
+      return tr("导入与上传", "Import & Upload");
+    case "删除与清理":
+      return tr("删除与清理", "Delete & Cleanup");
+    case "新增与创建":
+      return tr("新增与创建", "Create & Add");
+    case "编辑与更新":
+      return tr("编辑与更新", "Edit & Update");
+    case "查询与读取":
+      return tr("查询与读取", "Query & Read");
+    default:
+      return name.endsWith(" · 其他") ? tr(name, name.replace(/ · 其他$/, " · Other")) : name;
+  }
+}
+
 export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelect, selected }: Props) {
   const { hasWorkspace, isTauri, openCodeLocation } = useWorkbench();
+  const { tr } = useI18n();
   const [query, setQuery] = useState("");
   const [method, setMethod] = useState("");
   const [mode, setMode] = useState<GroupMode>("business");
@@ -77,16 +103,22 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
           ) : (
             <Radar className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
           )}
-          {scanning ? "正在扫描代码…" : scanned ? "重新扫描路由" : "扫描代码路由"}
+          {scanning ? tr("正在扫描代码…", "Scanning code…") : scanned ? tr("重新扫描路由", "Rescan Routes") : tr("扫描代码路由", "Scan Code Routes")}
         </button>
         {stats && (
           <details className="rw-stats">
-            <summary title="扫描诊断">
-              {stats.files} 文件 · 复用 {stats.reused} · {stats.elapsedMs} ms
-              {stats.warnings ? ` · ${stats.warnings} 提醒` : ""}
+            <summary title={tr("扫描诊断", "Scan diagnostics")}>
+              {tr(
+                `${stats.files} 文件 · 复用 ${stats.reused} · ${stats.elapsedMs} ms`,
+                `${stats.files} files · ${stats.reused} cached · ${stats.elapsedMs} ms`,
+              )}
+              {stats.warnings ? tr(` · ${stats.warnings} 提醒`, ` · ${stats.warnings} warnings`) : ""}
             </summary>
             <div className="rw-scroll">
-              语法树分析 {stats.parsed} 个文件，跳过 {stats.skipped} 个。
+              {tr(
+                `语法树分析 ${stats.parsed} 个文件，跳过 ${stats.skipped} 个。`,
+                `AST parsed ${stats.parsed} files, skipped ${stats.skipped}.`,
+              )}
               {stats.issues.map((msg, i) => (
                 <p key={i}>{msg}</p>
               ))}
@@ -99,7 +131,7 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
               <Search className="absolute w-3.5 h-3.5 left-2 top-2 text-[var(--text-muted)]" />
               <input
                 value={query}
-                placeholder="搜索注释、路径、方法名或框架"
+                placeholder={tr("搜索注释、路径、方法名或框架", "Search comments, path, handler, or framework")}
                 className="rw-input w-full pl-7 pr-6 py-1.5 text-footnote"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -110,7 +142,7 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
               />
               {query && (
                 <button
-                  aria-label="清空路由筛选"
+                  aria-label={tr("清空路由筛选", "Clear route filter")}
                   onClick={() => setQuery("")}
                   className="absolute right-2 top-2"
                 >
@@ -120,24 +152,24 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
             </div>
             <div className="flex gap-1.5 text-caption">
               <select
-                aria-label="路由分组"
+                aria-label={tr("路由分组", "Group routes by")}
                 className="rw-input flex-1 px-1.5 py-1"
                 value={mode}
                 onChange={(e) => setMode(e.target.value as GroupMode)}
               >
-                <option value="business">业务分组</option>
-                <option value="action">注释操作类型</option>
-                <option value="path">路径前缀</option>
-                <option value="framework">开发框架</option>
-                <option value="source">源文件</option>
+                <option value="business">{tr("业务分组", "Business Group")}</option>
+                <option value="action">{tr("注释操作类型", "Action Type")}</option>
+                <option value="path">{tr("路径前缀", "Path Prefix")}</option>
+                <option value="framework">{tr("开发框架", "Framework")}</option>
+                <option value="source">{tr("源文件", "Source File")}</option>
               </select>
               <select
-                aria-label="请求方法筛选"
+                aria-label={tr("请求方法筛选", "Filter by HTTP method")}
                 className="rw-input flex-1 px-1.5 py-1"
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
               >
-                <option value="">全部方法</option>
+                <option value="">{tr("全部方法", "All Methods")}</option>
                 {methods.map((m) => (
                   <option key={m}>{m}</option>
                 ))}
@@ -145,14 +177,17 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
             </div>
             <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
               <span>
-                {count === routes.length ? count : `${count} / ${routes.length}`} 个接口 · {groups.length} 组
+                {tr(
+                  `${count === routes.length ? count : `${count} / ${routes.length}`} 个接口 · ${groups.length} 组`,
+                  `${count === routes.length ? count : `${count} / ${routes.length}`} routes · ${groups.length} groups`,
+                )}
               </span>
               <button
                 disabled={!groups.length}
                 className="cursor-pointer hover:text-[var(--text-primary)]"
                 onClick={() => setFolds(new Map(groups.map(([key]) => [key, layout.opened > 0])))}
               >
-                {layout.opened ? "全部折叠" : "全部展开"}
+                {layout.opened ? tr("全部折叠", "Collapse All") : tr("全部展开", "Expand All")}
               </button>
             </div>
           </>
@@ -166,28 +201,35 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
         {!count && (
           <div className="p-4 text-footnote leading-relaxed text-[var(--text-secondary)]">
             {routes.length
-              ? "没有匹配的接口，请调整关键词或请求方法。"
+              ? tr("没有匹配的接口，请调整关键词或请求方法。", "No matching routes. Try adjusting the filter or HTTP method.")
               : scanning
-                ? "正在提取路由与注释…"
+                ? tr("正在提取路由与注释…", "Extracting routes and comments…")
                 : !isTauri
-                  ? "请在桌面端打开项目目录，扫描本地代码。"
+                  ? tr("请在桌面端打开项目目录，扫描本地代码。", "Open a project folder in the desktop app to scan local code.")
                   : !hasWorkspace
-                    ? "请先打开本地项目。"
+                    ? tr("请先打开本地项目。", "Open a local project first.")
                     : scanned
-                      ? "未找到支持的静态路由。请检查项目目录、忽略规则及动态注册方式。"
-                      : "从 Spring、ASP.NET、Node.js、Python、Go、PHP、Rust 和 OpenAPI JSON 中提取接口，按注释分组。"}
+                      ? tr(
+                          "未找到支持的静态路由。请检查项目目录、忽略规则及动态注册方式。",
+                          "No supported static routes found. Check project directory, ignore rules, or dynamic route registration.",
+                        )
+                      : tr(
+                          "从 Spring、ASP.NET、Node.js、Python、Go、PHP、Rust 和 OpenAPI JSON 中提取接口，按注释分组。",
+                          "Extract endpoints from Spring, ASP.NET, Node.js, Python, Go, PHP, Rust, and OpenAPI JSON, grouped by annotations.",
+                        )}
           </div>
         )}
         <div className="relative" style={{ height: layout.size }}>
           {layout.rows
             .filter((row) => row.top + 240 >= top && row.top <= top + height + 180)
             .map(({ route, name, total, folded, top: y }) => {
-              if (!route)
+              if (!route) {
+                const displayName = translateGroupName(name, mode, tr);
                 return (
                   <button
                     key={name}
                     style={{ top: y }}
-                    title={name}
+                    title={displayName}
                     aria-expanded={!folded}
                     className="absolute w-full h-8 px-2 flex items-center gap-1.5 text-footnote hover:bg-[var(--bg-hover)] cursor-pointer"
                     onClick={() => setFolds((prev) => new Map(prev).set(name, !folded))}
@@ -199,13 +241,14 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
                     )}
                     <Folder className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                     <span className="truncate font-medium" dir={mode === "source" ? "rtl" : undefined}>
-                      <bdi dir="ltr">{name}</bdi>
+                      <bdi dir="ltr">{displayName}</bdi>
                     </span>
                     <span className="ml-auto font-mono-code text-caption text-[var(--text-muted)]">
                       {total}
                     </span>
                   </button>
                 );
+              }
               const style = methodStyle(route.method);
               const current =
                 selected?.path === route.path &&
@@ -243,7 +286,10 @@ export function RouteCatalog({ stats, routes, scanned, scanning, onScan, onSelec
                   </button>
                   <button
                     className="rw-btn rw-btn-ghost p-1.5 shrink-0 text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
-                    title={`定位源码 ${route.sourceFile}:${route.lineNumber}`}
+                    title={tr(
+                      `定位源码 ${route.sourceFile}:${route.lineNumber}`,
+                      `Go to source ${route.sourceFile}:${route.lineNumber}`,
+                    )}
                     onClick={() => openCodeLocation({ path: route.sourceFile, line: route.lineNumber })}
                   >
                     <FileCode2 className="w-3.5 h-3.5" />

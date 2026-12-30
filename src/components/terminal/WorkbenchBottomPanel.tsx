@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useToasts } from "@/context/ToastContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -101,6 +102,7 @@ export function WorkbenchBottomPanel() {
     handoffToAi,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
   const { toastHistory } = useToasts();
 
   const [height, setHeight] = useState<number>(loadSavedHeight);
@@ -143,15 +145,15 @@ export function WorkbenchBottomPanel() {
   const saveLayout=useCallback((manual=false)=>{
     const layout=snapshot(groupsRef.current);
     if(!workspaceRef.current || !layout.length){
-      if(manual)notify("info","没有可保存的普通终端");
+      if(manual)notify("info",tr("没有可保存的普通终端","No regular terminals to save"));
       return false;
     }
     try{
       localStorage.setItem("rw.layout.v1:"+workspaceRef.current,JSON.stringify(layout));
-      if(manual)notify("success","已保存终端布局");
+      if(manual)notify("success",tr("已保存终端布局","Terminal layout saved"));
       return true;
-    }catch{if(manual)notify("warn","无法保存终端布局");return false;}
-  },[notify]);
+    }catch{if(manual)notify("warn",tr("无法保存终端布局","Unable to save terminal layout"));return false;}
+  },[notify,tr]);
   const persistRef=useRef(saveLayout);
   persistRef.current=saveLayout;
 
@@ -342,7 +344,7 @@ export function WorkbenchBottomPanel() {
           sess = {
             id,
             profileId: opts?.profileId || "preview",
-            title: opts?.title ?? "预览终端",
+            title: opts?.title ?? tr("预览终端", "Preview Terminal"),
             cwd: targetCwd ?? "~",
             shellName: "Preview",
             exited: false,
@@ -388,12 +390,12 @@ export function WorkbenchBottomPanel() {
         }
         return sess.id;
       } catch (err) {
-        notify("error", "启动终端失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("启动终端失败", "Failed to start terminal"), err instanceof Error ? err.message : String(err));
       } finally {
         setSpawning(false);
       }
     },
-    [isTauri, notify, openBottomPanel, remember]
+    [isTauri, notify, openBottomPanel, remember, tr]
   );
 
   const restoreLayout=async(layout:ReturnType<typeof readLayout>)=>{
@@ -518,7 +520,7 @@ export function WorkbenchBottomPanel() {
               scriptCommand: script.command,
             };
           } catch (err) {
-            notify("error", `重启服务「${label}」失败`, err instanceof Error ? err.message : String(err));
+            notify("error", tr(`重启服务「${label}」失败`, `Failed to restart "${label}"`), err instanceof Error ? err.message : String(err));
             return;
           }
         } else {
@@ -612,7 +614,7 @@ export function WorkbenchBottomPanel() {
       window.removeEventListener("riffwave:stop-all-launch-scripts", onStopAll);
       window.removeEventListener("riffwave:focus-launch-script", onFocusScript);
     };
-  }, [gracefulStopPane, isTauri, notify, openBottomPanel, spawnSession]);
+  }, [gracefulStopPane, isTauri, notify, openBottomPanel, spawnSession, tr]);
 
   const activeGroup = groups.find((g) => g.groupId === activeGroupId) ?? groups[0] ?? null;
   const activePane =
@@ -725,7 +727,7 @@ export function WorkbenchBottomPanel() {
         )
       );
     } catch (err) {
-      notify("error", "重启终端失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("重启终端失败", "Failed to restart terminal"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -733,19 +735,22 @@ export function WorkbenchBottomPanel() {
     if (!activePane) return;
     const text = paneRefs.current.get(activePane.id)?.getSelectionOrTail(90) ?? "";
     if (!text) {
-      notify("info", "当前终端暂无可发送的输出内容");
+      notify("info", tr("当前终端暂无可发送的输出内容", "No terminal output to send"));
       return;
     }
     handoffToAi({
       id: `diag-term-${Date.now()}`,
       source: "code_snippet",
       severity: "info",
-      title: `终端输出诊断：${activePane.title}`,
+      title: tr(`终端输出诊断：${activePane.title}`, `Terminal output diagnostics: ${activePane.title}`),
       summary: activePane.cwd,
       createdAt: new Date().toLocaleTimeString([], { hour12: false }),
       metadata: { shell: activePane.shellName, cwd: activePane.cwd },
       rawExcerpt: text.slice(0, 8000),
-      suggestedPromptZh: "请分析这段终端命令输出/报错，指出原因并给出下一步修复命令。",
+      suggestedPromptZh: tr(
+        "请分析这段终端命令输出/报错，指出原因并给出下一步修复命令。",
+        "Please analyze this terminal command output or error, explain the cause, and suggest the next fix command."
+      ),
     });
   };
 
@@ -769,7 +774,7 @@ export function WorkbenchBottomPanel() {
         backgroundColor: "var(--bg-panel)",
         borderColor: "var(--border-default)",
       }}
-      aria-label="底部终端与控制台面板"
+      aria-label={tr("底部终端与控制台面板", "Bottom Terminal & Console Panel")}
     >
       {/* Top Drag-Resize Handle */}
       {!maximized && (
@@ -783,7 +788,7 @@ export function WorkbenchBottomPanel() {
           }}
           onDoubleClick={() => setHeight(DEFAULT_HEIGHT)}
           className="absolute top-[-3px] left-0 right-0 h-[6px] cursor-row-resize z-30"
-          title="上下拖拽调整高度（双击重置）"
+          title={tr("上下拖拽调整高度（双击重置）", "Drag vertically to resize (double-click to reset)")}
         >
           <div
             className="h-[2px] w-full mt-[2px] transition-colors"
@@ -806,7 +811,7 @@ export function WorkbenchBottomPanel() {
         style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
       >
         {/* Left: Primary Tabs */}
-        <div className="flex items-center gap-0.5 shrink-0" role="tablist" aria-label="底部面板切换">
+        <div className="flex items-center gap-0.5 shrink-0" role="tablist" aria-label={tr("底部面板切换", "Bottom Panel Tabs")}>
           <button
             type="button"
             role="tab"
@@ -820,7 +825,7 @@ export function WorkbenchBottomPanel() {
             }
           >
             <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>终端</span>
+            <span>{tr("终端", "Terminal")}</span>
             {groups.length > 0 && (
               <span className="px-1.5 rounded-full text-micro font-mono-code tabular-nums bg-[var(--bg-inset)] text-[var(--text-secondary)]">
                 {groups.length}
@@ -841,7 +846,7 @@ export function WorkbenchBottomPanel() {
             }
           >
             <ScrollText className="w-3.5 h-3.5" />
-            <span>Git 日志</span>
+            <span>{tr("Git 日志", "Git Console")}</span>
             {gitLogUnreadAlerts > 0 && (
               <span
                 className="px-1.5 rounded-full text-micro font-mono-code font-semibold tabular-nums"
@@ -865,7 +870,7 @@ export function WorkbenchBottomPanel() {
             }
           >
             <Info className="w-3.5 h-3.5" />
-            <span>输出</span>
+            <span>{tr("输出", "Output")}</span>
             {outputAlertCount > 0 && (
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -907,7 +912,7 @@ export function WorkbenchBottomPanel() {
                               color: "var(--text-muted)",
                             }
                       }
-                      title={`${grp.panes[0]?.cwd ?? ""}\n双击可重命名`}
+                      title={tr(`${grp.panes[0]?.cwd ?? ""}\n双击可重命名`, `${grp.panes[0]?.cwd ?? ""}\nDouble-click to rename`)}
                     >
                       {isService ? (
                         <Play
@@ -955,7 +960,7 @@ export function WorkbenchBottomPanel() {
                           handleCloseGroup(grp.groupId);
                         }}
                         className="opacity-60 hover:opacity-100 hover:text-[var(--status-err)] cursor-pointer"
-                        title="关闭终端会话"
+                        title={tr("关闭终端会话", "Close terminal session")}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -964,7 +969,7 @@ export function WorkbenchBottomPanel() {
                 })}
               </div>
 
-              <button title="会话管理、命令历史与运行配置" aria-label="终端会话管理" disabled={spawning} className="rw-btn rw-btn-ghost p-1 shrink-0" onClick={()=>setToolsOpen(true)}><History size={15}/></button>
+              <button title={tr("会话管理、命令历史与运行配置", "Sessions, command history & launch configs")} aria-label={tr("终端会话管理", "Terminal Session Manager")} disabled={spawning} className="rw-btn rw-btn-ghost p-1 shrink-0" onClick={()=>setToolsOpen(true)}><History size={15}/></button>
               {/* New Terminal + Profile Picker */}
               <div ref={profileWrapRef} className="relative flex items-center shrink-0">
                 <button
@@ -972,7 +977,7 @@ export function WorkbenchBottomPanel() {
                   disabled={spawning}
                   onClick={() => void spawnSession()}
                   className="rw-btn rw-btn-ghost p-1"
-                  title="新建默认终端会话"
+                  title={tr("新建默认终端会话", "New default terminal")}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -980,7 +985,7 @@ export function WorkbenchBottomPanel() {
                   type="button"
                   onClick={() => setProfileMenuOpen((v) => !v)}
                   className="rw-btn rw-btn-ghost p-0.5"
-                  title="选择 Shell 类型（PowerShell / Git Bash / CMD / WSL）"
+                  title={tr("选择 Shell 类型（PowerShell / Git Bash / CMD / WSL）", "Select shell profile (PowerShell / Git Bash / CMD / WSL)")}
                 >
                   <ChevronDown className="w-3 h-3" />
                 </button>
@@ -995,7 +1000,7 @@ export function WorkbenchBottomPanel() {
                     }}
                   >
                     <div className="px-2 py-1 text-micro font-semibold text-[var(--text-muted)]">
-                      选择 Shell 环境
+                      {tr("选择 Shell 环境", "Select Shell")}
                     </div>
                     {profiles.map((p) => (
                       <button
@@ -1010,7 +1015,7 @@ export function WorkbenchBottomPanel() {
                       >
                         <span className="truncate">{p.label}</span>
                         {p.isDefault && (
-                          <span className="text-micro text-[var(--accent-primary)] shrink-0">默认</span>
+                          <span className="text-micro text-[var(--accent-primary)] shrink-0">{tr("默认", "Default")}</span>
                         )}
                       </button>
                     ))}
@@ -1018,7 +1023,7 @@ export function WorkbenchBottomPanel() {
                       <>
                         <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
                         <div className="px-2 py-0.5 text-micro font-semibold text-[var(--text-muted)]">
-                          快捷 Git 诊断命令
+                          {tr("快捷 Git 诊断命令", "Quick Git Diagnostics")}
                         </div>
                         {[
                           { label: "git status", cmd: "git status" },
@@ -1058,7 +1063,7 @@ export function WorkbenchBottomPanel() {
                     })
                   }
                   className="rw-btn rw-btn-ghost p-1 shrink-0"
-                  title="向右分屏终端"
+                  title={tr("向右分屏终端", "Split Terminal Right")}
                 >
                   <Columns2 className="w-3.5 h-3.5" />
                 </button>
@@ -1069,7 +1074,7 @@ export function WorkbenchBottomPanel() {
                 onClick={searchOpen ? closeSearch : openSearch}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
                 style={searchOpen ? { color: "var(--accent-primary)" } : undefined}
-                title="搜索终端输出 (Ctrl+F)"
+                title={tr("搜索终端输出 (Ctrl+F)", "Find in Terminal (Ctrl+F)")}
               >
                 <Search className="w-3.5 h-3.5" />
               </button>
@@ -1078,7 +1083,7 @@ export function WorkbenchBottomPanel() {
                 type="button"
                 onClick={() => activePane && paneRefs.current.get(activePane.id)?.clear()}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
-                title="清屏 (Ctrl+L)"
+                title={tr("清屏 (Ctrl+L)", "Clear Terminal (Ctrl+L)")}
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -1087,7 +1092,7 @@ export function WorkbenchBottomPanel() {
                 type="button"
                 onClick={() => void handleRestartActive()}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
-                title={activePane?.scriptId ? "重启当前服务" : "重启当前终端会话"}
+                title={activePane?.scriptId ? tr("重启当前服务", "Restart Service") : tr("重启当前终端会话", "Restart Terminal")}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1097,7 +1102,7 @@ export function WorkbenchBottomPanel() {
                   type="button"
                   onClick={() => void gracefulStopPane(activePane)}
                   className="rw-btn rw-btn-ghost p-1 shrink-0 text-[var(--status-err)]"
-                  title="停止当前服务 (Ctrl+C)"
+                  title={tr("停止当前服务 (Ctrl+C)", "Stop Service (Ctrl+C)")}
                 >
                   <Square className="w-3 h-3 fill-current" />
                 </button>
@@ -1107,10 +1112,10 @@ export function WorkbenchBottomPanel() {
                 type="button"
                 onClick={handleSendTerminalToAi}
                 className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption text-[var(--accent-primary)] shrink-0"
-                title="将选中或最近终端输出发送给 AI 诊断"
+                title={tr("将选中或最近终端输出发送给 AI 诊断", "Send selected or recent output to AI")}
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">AI 诊断</span>
+                <span className="hidden lg:inline">{tr("AI 诊断", "Ask AI")}</span>
               </button>
             </>
           )}
@@ -1121,7 +1126,7 @@ export function WorkbenchBottomPanel() {
             type="button"
             onClick={() => setMaximized((v) => !v)}
             className="rw-btn rw-btn-ghost p-1 shrink-0"
-            title={maximized ? "还原面板高度" : "最大化面板"}
+            title={maximized ? tr("还原面板高度", "Restore Panel Size") : tr("最大化面板", "Maximize Panel")}
           >
             {maximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -1130,7 +1135,7 @@ export function WorkbenchBottomPanel() {
             type="button"
             onClick={closeBottomPanel}
             className="rw-btn rw-btn-ghost p-1 shrink-0"
-            title="折叠面板 (Ctrl+` / Alt+F12)"
+            title={tr("折叠面板 (Ctrl+` / Alt+F12)", "Collapse Panel (Ctrl+` / Alt+F12)")}
           >
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
@@ -1159,23 +1164,23 @@ export function WorkbenchBottomPanel() {
                 closeSearch();
               }
             }}
-            placeholder="搜索终端输出（Enter 下一个，Shift+Enter 上一个，Esc 关闭）"
+            placeholder={tr("搜索终端输出（Enter 下一个，Shift+Enter 上一个，Esc 关闭）", "Find in terminal (Enter next, Shift+Enter prev, Esc close)")}
             className="rw-input flex-1 max-w-[360px] py-0.5 px-2 text-caption font-mono-code"
           />
           <span aria-live="polite" className="text-caption font-mono-code text-[var(--text-muted)]">
-            {!searchQuery ? "" : matches.count ? `${matches.index < 0 ? "–" : matches.index + 1} / ${matches.count}` : "无匹配"}
+            {!searchQuery ? "" : matches.count ? `${matches.index < 0 ? "–" : matches.index + 1} / ${matches.count}` : tr("无匹配", "No matches")}
           </span>
-          <button className="rw-btn text-caption px-1.5" title="区分大小写" aria-pressed={caseSensitive}
+          <button className="rw-btn text-caption px-1.5" title={tr("区分大小写", "Match Case")} aria-pressed={caseSensitive}
             style={caseSensitive ? { color: "var(--accent-primary)", backgroundColor: "var(--accent-primary-soft)" } : undefined}
             onClick={() => setCaseSensitive((v) => !v)}>Aa</button>
-          <button className="rw-btn text-caption px-1.5" title="全字匹配" aria-pressed={wholeWord}
+          <button className="rw-btn text-caption px-1.5" title={tr("全字匹配", "Match Whole Word")} aria-pressed={wholeWord}
             style={wholeWord ? { color: "var(--accent-primary)", backgroundColor: "var(--accent-primary-soft)" } : undefined}
-            onClick={() => setWholeWord((v) => !v)}>全字</button>
+            onClick={() => setWholeWord((v) => !v)}>{tr("全字", "Word")}</button>
           <button
             type="button"
             onClick={() => navigateMatch("prev")}
             className="rw-btn rw-btn-ghost p-0.5"
-            title="上一个匹配"
+            title={tr("上一个匹配", "Previous Match")}
           >
             <ChevronUp className="w-3.5 h-3.5" />
           </button>
@@ -1183,7 +1188,7 @@ export function WorkbenchBottomPanel() {
             type="button"
             onClick={() => navigateMatch("next")}
             className="rw-btn rw-btn-ghost p-0.5"
-            title="下一个匹配"
+            title={tr("下一个匹配", "Next Match")}
           >
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
@@ -1204,10 +1209,10 @@ export function WorkbenchBottomPanel() {
         {groups.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
             <Terminal className="w-6 h-6 opacity-50" />
-            <span>正在准备终端会话…</span>
+            <span>{tr("正在准备终端会话…", "Preparing terminal session…")}</span>
             <button type="button" onClick={() => void spawnSession()} className="rw-btn rw-btn-primary text-caption">
               <Plus className="w-3.5 h-3.5" />
-              <span>新建终端</span>
+              <span>{tr("新建终端", "New Terminal")}</span>
             </button>
           </div>
         ) : (
@@ -1240,7 +1245,7 @@ export function WorkbenchBottomPanel() {
                           type="button"
                           onClick={() => handleClosePane(grp.groupId, pane.id)}
                           className="hover:text-[var(--status-err)] cursor-pointer"
-                          title="关闭此分屏"
+                          title={tr("关闭此分屏", "Close Split")}
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1252,7 +1257,7 @@ export function WorkbenchBottomPanel() {
                           className="flex-1 flex items-center justify-center text-caption text-[var(--text-muted)]"
                           style={{ backgroundColor: "var(--code-bg)" }}
                         >
-                          加载终端…
+                          {tr("加载终端…", "Loading terminal…")}
                         </div>
                       }
                     >

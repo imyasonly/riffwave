@@ -464,7 +464,7 @@ async fn handle_mcp_post(State(state): State<Arc<HttpBoundaryState>>, req: Reque
             }
         }
     } else {
-        return (StatusCode::BAD_REQUEST, "Missing Mcp-Session-Id header (initialize first)").into_response();
+        None
     };
 
     let response_opt = dispatch_jsonrpc(

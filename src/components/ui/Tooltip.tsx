@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Kbd } from "./Kbd";
 
@@ -23,8 +23,10 @@ export function Tooltip({
 }: TooltipProps) {
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const timerRef = useRef<number | null>(null);
+  const tooltipId = useId();
 
   const clearTimer = () => {
     if (timerRef.current !== null) {
@@ -78,19 +80,31 @@ export function Tooltip({
     timerRef.current = window.setTimeout(() => {
       const pos = computePosition();
       if (pos) {
+        // Portal inside the nearest open <dialog> so tooltips stay visible above Top-Layer modals
+        const parentDialog = triggerRef.current?.closest("dialog[open]") as HTMLElement | null;
+        setPortalTarget(parentDialog ?? document.body);
         setCoords(pos);
         setOpen(true);
       }
     }, wait);
   };
 
-  const hide = () => {
+  const hide = useCallback(() => {
     clearTimer();
-    if (open) {
-      lastTooltipClosedAt = Date.now();
-      setOpen(false);
-    }
-  };
+    setOpen((prev) => {
+      if (prev) lastTooltipClosedAt = Date.now();
+      return false;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, hide]);
 
   useEffect(() => clearTimer, []);
 
@@ -98,6 +112,7 @@ export function Tooltip({
     <span
       ref={triggerRef}
       className={`inline-flex ${className}`.trim()}
+      aria-describedby={open ? tooltipId : undefined}
       onMouseEnter={show}
       onMouseLeave={hide}
       onFocus={show}
@@ -107,9 +122,10 @@ export function Tooltip({
       {children}
       {open &&
         coords &&
-        typeof document !== "undefined" &&
+        portalTarget &&
         createPortal(
           <span
+            id={tooltipId}
             role="tooltip"
             className="rw-tooltip"
             style={{ top: coords.top, left: coords.left }}
@@ -117,7 +133,7 @@ export function Tooltip({
             <span>{label}</span>
             {shortcut && <Kbd>{shortcut}</Kbd>}
           </span>,
-          document.body
+          portalTarget
         )}
     </span>
   );

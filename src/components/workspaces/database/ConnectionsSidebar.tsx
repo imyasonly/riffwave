@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useI18n } from "@/lib/i18n";
 import {
   Activity,
   Bookmark,
@@ -158,6 +159,7 @@ export function ConnectionsSidebar({
   onOpenSavedQueries,
   onOpenAuditLog,
 }: ConnectionsSidebarProps) {
+  const { tr } = useI18n();
   const [connSearch, setConnSearch] = useState("");
   const [objectSearch, setObjectSearch] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -212,13 +214,13 @@ export function ConnectionsSidebar({
     if (!hasGroups) return [{ group: "", items: filteredConns }];
     const map = new Map<string, DbConnectionProfileDto[]>();
     for (const c of filteredConns) {
-      const g = c.group?.trim() || "未分组";
+      const g = c.group?.trim() || tr("未分组", "Ungrouped");
       const arr = map.get(g) ?? [];
       arr.push(c);
       map.set(g, arr);
     }
     return Array.from(map.entries()).map(([group, items]) => ({ group, items }));
-  }, [filteredConns, hasGroups]);
+  }, [filteredConns, hasGroups, tr]);
 
   const activeConn = useMemo(
     () => connections.find((c) => c.id === selectedConnectionId) ?? null,
@@ -395,14 +397,14 @@ export function ConnectionsSidebar({
                   className="px-1.5 py-0.5 rounded text-caption font-medium cursor-pointer"
                   style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
                 >
-                  {isDeleting ? "..." : "删"}
+                  {isDeleting ? "..." : tr("删", "Del")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteId(null)}
                   className="px-1 py-0.5 rounded text-caption text-[var(--text-muted)] cursor-pointer"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
             ) : (
@@ -420,8 +422,8 @@ export function ConnectionsSidebar({
                       disabled={isTesting}
                       onClick={() => onTestConnection(c)}
                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-ok)] hover:bg-[var(--status-ok-soft)] cursor-pointer"
-                      aria-label={`测试连接 ${c.name}`}
-                      title="测试连通性"
+                      aria-label={tr(`测试连接 ${c.name}`, `Test connection ${c.name}`)}
+                      title={tr("测试连通性", "Test Connection")}
                     >
                       {isTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
                     </button>
@@ -431,8 +433,8 @@ export function ConnectionsSidebar({
                       type="button"
                       onClick={() => onDisconnectConnection(c)}
                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-warn)] hover:bg-[var(--status-warn-soft)] cursor-pointer"
-                      aria-label={`断开连接 ${c.name}`}
-                      title="断开连接"
+                      aria-label={tr(`断开连接 ${c.name}`, `Disconnect ${c.name}`)}
+                      title={tr("断开连接", "Disconnect")}
                     >
                       <Unplug className="w-3 h-3" />
                     </button>
@@ -442,8 +444,8 @@ export function ConnectionsSidebar({
                       type="button"
                       onClick={() => onDuplicateConnection(c)}
                       className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                      aria-label={`复制连接 ${c.name}`}
-                      title="复制连接"
+                      aria-label={tr(`复制连接 ${c.name}`, `Duplicate ${c.name}`)}
+                      title={tr("复制连接", "Duplicate Connection")}
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -452,8 +454,8 @@ export function ConnectionsSidebar({
                     type="button"
                     onClick={() => onOpenEditConnection(c)}
                     className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    aria-label={`编辑连接 ${c.name}`}
-                    title="编辑连接"
+                    aria-label={tr(`编辑连接 ${c.name}`, `Edit connection ${c.name}`)}
+                    title={tr("编辑连接", "Edit Connection")}
                   >
                     <Edit3 className="w-3 h-3" />
                   </button>
@@ -461,8 +463,8 @@ export function ConnectionsSidebar({
                     type="button"
                     onClick={() => setConfirmDeleteId(c.id)}
                     className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer"
-                    aria-label={`删除连接 ${c.name}`}
-                    title="删除连接"
+                    aria-label={tr(`删除连接 ${c.name}`, `Delete connection ${c.name}`)}
+                    title={tr("删除连接", "Delete Connection")}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -499,7 +501,7 @@ export function ConnectionsSidebar({
         width: `${width}px`,
         backgroundColor: "var(--bg-panel)",
       }}
-      aria-label="数据库连接与对象浏览器"
+      aria-label={tr("数据库连接与对象浏览器", "Database Connections & Object Explorer")}
     >
       {/* Top Action + Search */}
       <div
@@ -514,7 +516,7 @@ export function ConnectionsSidebar({
         >
           <span className="flex items-center gap-1.5 font-medium">
             <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            添加连接
+            {tr("添加连接", "New Connection")}
           </span>
           <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
             {connections.filter((c) => c.status === "online").length}/{connections.length}
@@ -527,7 +529,7 @@ export function ConnectionsSidebar({
             type="text"
             value={connSearch}
             onChange={(e) => setConnSearch(e.target.value)}
-            placeholder="筛选连接名、分组或主机..."
+            placeholder={tr("筛选连接名、分组或主机...", "Filter connections, groups or hosts...")}
             className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
           />
           {connSearch && (
@@ -535,7 +537,7 @@ export function ConnectionsSidebar({
               type="button"
               onClick={() => setConnSearch("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="清空连接筛选"
+              aria-label={tr("清空连接筛选", "Clear connection filter")}
             >
               <X className="w-3 h-3" />
             </button>
@@ -550,7 +552,7 @@ export function ConnectionsSidebar({
       >
         {filteredConns.length === 0 ? (
           <div className="px-2 py-5 text-center text-caption text-[var(--text-muted)]">
-            {connSearch ? "没有匹配的连接" : "尚未添加数据库连接"}
+            {connSearch ? tr("没有匹配的连接", "No matching connections") : tr("尚未添加数据库连接", "No connections yet")}
           </div>
         ) : (
           groupedConns.map(({ group, items }) => {
@@ -586,7 +588,7 @@ export function ConnectionsSidebar({
         >
           <span className="text-caption font-semibold text-[var(--text-secondary)] flex items-center gap-1.5 truncate">
             <FolderKanban className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-            {activeConn ? "对象浏览器" : "Schema"}
+            {activeConn ? tr("对象浏览器", "Object Explorer") : "Schema"}
           </span>
           {activeConn && (
             <div className="flex items-center gap-0.5 shrink-0">
@@ -595,8 +597,8 @@ export function ConnectionsSidebar({
                   type="button"
                   onClick={toggleAllDatabases}
                   className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  aria-label={anyDbExpanded ? "折叠全部数据库" : "展开已加载数据库"}
-                  title={anyDbExpanded ? "折叠全部数据库" : "展开已加载数据库"}
+                  aria-label={anyDbExpanded ? tr("折叠全部数据库", "Collapse all databases") : tr("展开已加载数据库", "Expand loaded databases")}
+                  title={anyDbExpanded ? tr("折叠全部数据库", "Collapse all databases") : tr("展开已加载数据库", "Expand loaded databases")}
                 >
                   {anyDbExpanded ? (
                     <ChevronsDownUp className="w-3.5 h-3.5" />
@@ -610,8 +612,8 @@ export function ConnectionsSidebar({
                   type="button"
                   onClick={onOpenCreateTable}
                   className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                  aria-label="新建数据表"
-                  title="可视化新建数据表"
+                  aria-label={tr("新建数据表", "Create table")}
+                  title={tr("可视化新建数据表", "Visual Create Table")}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -621,8 +623,8 @@ export function ConnectionsSidebar({
                 onClick={onRefreshSchema}
                 disabled={loadingSchema}
                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                aria-label="刷新对象树"
-                title="刷新对象树"
+                aria-label={tr("刷新对象树", "Refresh object tree")}
+                title={tr("刷新对象树", "Refresh Object Tree")}
               >
                 <RefreshCw className={`w-3 h-3 ${loadingSchema ? "animate-spin" : ""}`} />
               </button>
@@ -638,7 +640,7 @@ export function ConnectionsSidebar({
                 type="text"
                 value={objectSearch}
                 onChange={(e) => setObjectSearch(e.target.value)}
-                placeholder="过滤表 / 视图 / 集合（右键更多）"
+                placeholder={tr("过滤表 / 视图 / 集合（右键更多）", "Filter tables / views / collections...")}
                 className="rw-input w-full py-1 pl-7 pr-7 text-caption"
               />
               {objectSearch && (
@@ -646,7 +648,7 @@ export function ConnectionsSidebar({
                   type="button"
                   onClick={() => setObjectSearch("")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  aria-label="清空对象筛选"
+                  aria-label={tr("清空对象筛选", "Clear object filter")}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -664,7 +666,7 @@ export function ConnectionsSidebar({
             <div className="pb-1.5 mb-1.5 border-b space-y-0.5" style={{ borderColor: "var(--border-subtle)" }}>
               <div className="px-1.5 py-0.5 text-micro font-semibold text-[var(--text-muted)] flex items-center gap-1">
                 <Pin className="w-2.5 h-2.5 text-[var(--accent-primary)]" />
-                常用置顶 ({pinnedObjects.length})
+                {tr(`常用置顶 (${pinnedObjects.length})`, `Pinned (${pinnedObjects.length})`)}
               </div>
               {pinnedObjects.map(({ key, obj }) => {
                 const activeObj = key === selectedObjectKey;
@@ -711,15 +713,15 @@ export function ConnectionsSidebar({
 
           {!activeConn ? (
             <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-              选择连接后查看库表结构
+              {tr("选择连接后查看库表结构", "Select a connection to browse objects")}
             </div>
           ) : loadingSchema && !schemaTree ? (
             <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-              正在读取 Schema...
+              {tr("正在读取 Schema...", "Loading schema...")}
             </div>
           ) : filteredDatabases.length === 0 ? (
             <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-              {schemaTree ? "无匹配对象" : "点击刷新拉取对象树"}
+              {schemaTree ? tr("无匹配对象", "No matching objects") : tr("点击刷新拉取对象树", "Click refresh to load schema")}
             </div>
           ) : (
             filteredDatabases.map((db) => {
@@ -773,7 +775,7 @@ export function ConnectionsSidebar({
                       <span className="truncate font-mono-code">{db.name}</span>
                     </span>
                     <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-                      {hasLoadedSchemas ? objectCount : "点击加载"}
+                      {hasLoadedSchemas ? objectCount : tr("点击加载", "Load")}
                     </span>
                   </button>
 
@@ -781,7 +783,7 @@ export function ConnectionsSidebar({
                     <div className="pl-3 space-y-0.5">
                       {!hasLoadedSchemas ? (
                         <div className="px-2 py-1 text-micro text-[var(--text-muted)]">
-                          {isExpanding ? "正在加载该库对象..." : "空库或点击展开加载"}
+                          {isExpanding ? tr("正在加载该库对象...", "Loading objects...") : tr("空库或点击展开加载", "Empty or click to load")}
                         </div>
                       ) : (
                         db.schemas.map((schema, schemaIdx) => {
@@ -875,7 +877,7 @@ export function ConnectionsSidebar({
                                       </span>
                                       <span className="flex items-center gap-1 shrink-0">
                                         {isDirty && (
-                                          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} title="有未提交修改" />
+                                          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} title={tr("有未提交修改", "Uncommitted changes")} />
                                         )}
                                         {pinned && <Pin className="w-2.5 h-2.5 text-[var(--accent-primary)]" />}
                                         {typeof obj.rowEstimate === "number" && (
@@ -913,7 +915,7 @@ export function ConnectionsSidebar({
         >
           <span className="flex items-center gap-1.5 text-footnote font-medium text-[var(--text-primary)] truncate">
             <Bookmark className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-            已保存查询
+            {tr("已保存查询", "Saved Queries")}
           </span>
           <span
             className="text-caption font-mono-code tabular-nums px-1.5 py-0.5 rounded shrink-0"
@@ -930,7 +932,7 @@ export function ConnectionsSidebar({
         >
           <span className="flex items-center gap-1.5 text-footnote font-medium text-[var(--text-primary)] truncate">
             <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
-            操作审计日志
+            {tr("操作审计日志", "Audit Log")}
           </span>
           <span className="text-micro font-mono-code text-[var(--text-muted)]">SHA-256</span>
         </button>
@@ -958,7 +960,7 @@ export function ConnectionsSidebar({
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
           >
             <Table2 className="w-3 h-3 text-[var(--accent-primary)]" />
-            打开数据
+            {tr("打开数据", "Open Data")}
           </button>
           {onOpenObjectInNewTab && (
             <button
@@ -969,7 +971,7 @@ export function ConnectionsSidebar({
               }}
               className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              在新标签打开
+              {tr("在新标签打开", "Open in New Tab")}
             </button>
           )}
           {isSqlConn && (
@@ -984,7 +986,7 @@ export function ConnectionsSidebar({
                   className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2 font-medium text-[var(--accent-primary)]"
                 >
                   <Wrench className="w-3 h-3" />
-                  设计表
+                  {tr("设计表", "Design Table")}
                 </button>
               )}
               <button
@@ -995,7 +997,7 @@ export function ConnectionsSidebar({
                 }}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
               >
-                查看结构与 DDL
+                {tr("查看结构与 DDL", "View Structure & DDL")}
               </button>
               {onDuplicateTable && !activeConn.readOnly && objMenu.obj.objectType === "table" && (
                 <button
@@ -1007,7 +1009,7 @@ export function ConnectionsSidebar({
                   className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
                 >
                   <Copy className="w-3 h-3" />
-                  复制表...
+                  {tr("复制表...", "Duplicate Table...")}
                 </button>
               )}
               {onDumpSql && objMenu.obj.objectType === "table" && (
@@ -1019,7 +1021,7 @@ export function ConnectionsSidebar({
                   }}
                   className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  转储 SQL 文件...
+                  {tr("转储 SQL 文件...", "Dump SQL File...")}
                 </button>
               )}
               {onOpenQueryWithSql && (
@@ -1034,7 +1036,7 @@ export function ConnectionsSidebar({
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
                   >
                     <TerminalSquare className="w-3 h-3 text-[var(--accent-cyan)]" />
-                    生成 SELECT Top 100
+                    {tr("生成 SELECT Top 100", "Generate SELECT Top 100")}
                   </button>
                   <button
                     type="button"
@@ -1045,7 +1047,7 @@ export function ConnectionsSidebar({
                     }}
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    生成 COUNT(*) 查询
+                    {tr("生成 COUNT(*) 查询", "Generate COUNT(*) Query")}
                   </button>
                   <button
                     type="button"
@@ -1056,7 +1058,7 @@ export function ConnectionsSidebar({
                     }}
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
                   >
-                    生成 INSERT 模板
+                    {tr("生成 INSERT 模板", "Generate INSERT Template")}
                   </button>
                 </>
               )}
@@ -1070,7 +1072,7 @@ export function ConnectionsSidebar({
                   className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
                 >
                   <Upload className="w-3 h-3" />
-                  导入 CSV / JSON
+                  {tr("导入 CSV / JSON", "Import CSV / JSON")}
                 </button>
               )}
             </>
@@ -1084,7 +1086,7 @@ export function ConnectionsSidebar({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制表名
+            {tr("复制表名", "Copy Table Name")}
           </button>
           {isSqlConn && (
             <button
@@ -1096,7 +1098,7 @@ export function ConnectionsSidebar({
               }}
               className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              复制限定名
+              {tr("复制限定名", "Copy Qualified Name")}
             </button>
           )}
           <button
@@ -1108,7 +1110,7 @@ export function ConnectionsSidebar({
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
           >
             <Pin className="w-3 h-3 text-[var(--accent-primary)]" />
-            {pinnedKeys.includes(objMenu.key) ? "取消置顶" : "置顶常用"}
+            {pinnedKeys.includes(objMenu.key) ? tr("取消置顶", "Unpin") : tr("置顶常用", "Pin to Top")}
           </button>
           {isSqlConn && !activeConn.readOnly && objMenu.obj.objectType === "table" && onRunTableAction && (
             <>
@@ -1121,7 +1123,7 @@ export function ConnectionsSidebar({
                 }}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--status-warn-soft)] text-[var(--status-warn)] cursor-pointer"
               >
-                清空表 (TRUNCATE)
+                {tr("清空表 (TRUNCATE)", "Truncate Table")}
               </button>
               <button
                 type="button"
@@ -1131,7 +1133,7 @@ export function ConnectionsSidebar({
                 }}
                 className="w-full px-2 py-1 rounded text-left hover:bg-[var(--status-err-soft)] text-[var(--status-err)] cursor-pointer"
               >
-                删除表 (DROP TABLE)
+                {tr("删除表 (DROP TABLE)", "Drop Table")}
               </button>
             </>
           )}
@@ -1156,42 +1158,42 @@ export function ConnectionsSidebar({
           </div>
           {onOpenObjectsGrid && (
             <button type="button" onClick={() => { onOpenObjectsGrid(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              查看对象列表
+              {tr("查看对象列表", "View Object List")}
             </button>
           )}
           {onOpenQueryWithSql && (
-            <button type="button" onClick={() => { onOpenQueryWithSql("", `查询 · ${dbMenu.dbName}`); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              新建查询
+            <button type="button" onClick={() => { onOpenQueryWithSql("", tr(`查询 · ${dbMenu.dbName}`, `Query · ${dbMenu.dbName}`)); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+              {tr("新建查询", "New Query")}
             </button>
           )}
           {isSqlConn && !activeConn.readOnly && onOpenCreateTable && (
             <button type="button" onClick={() => { onOpenCreateTable(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              新建表...
+              {tr("新建表...", "New Table...")}
             </button>
           )}
           {isSqlConn && !activeConn.readOnly && onOpenCreateDatabase && (
             <button type="button" onClick={() => { onOpenCreateDatabase(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              新建数据库...
+              {tr("新建数据库...", "New Database...")}
             </button>
           )}
           {isSqlConn && onOpenEr && (
             <button type="button" onClick={() => { onOpenEr(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              逆向 ER 模型
+              {tr("逆向 ER 模型", "Reverse ER Diagram")}
             </button>
           )}
           {isSqlConn && onDumpSql && (
             <button type="button" onClick={() => { onDumpSql(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              转储 SQL 文件...
+              {tr("转储 SQL 文件...", "Dump SQL File...")}
             </button>
           )}
           {isSqlConn && onOpenSqlFileRunner && (
             <button type="button" onClick={() => { onOpenSqlFileRunner(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-              运行 SQL 文件...
+              {tr("运行 SQL 文件...", "Run SQL File...")}
             </button>
           )}
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
           <button type="button" onClick={() => { onRefreshSchema(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
-            刷新对象树
+            {tr("刷新对象树", "Refresh Object Tree")}
           </button>
         </div>
       )}

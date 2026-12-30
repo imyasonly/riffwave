@@ -52,15 +52,92 @@ const LazyWorkspaceLaunchpad = lazy(() =>
 );
 
 function WorkspaceLoadingFallback() {
+  const { tr } = useI18n();
   return (
     <div
       className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-      <span>加载工作区…</span>
+      <span>{tr("加载工作区…", "Loading workspace…")}</span>
     </div>
   );
+}
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[RiffWave AppErrorBoundary]", error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      const isEn = typeof document !== "undefined" && document.documentElement.lang === "en";
+      return (
+        <div
+          className="h-screen w-screen flex items-center justify-center p-8"
+          style={{ backgroundColor: "var(--bg-canvas)" }}
+        >
+          <div
+            className="w-full max-w-[480px] rounded-[var(--radius-lg)] border p-6 text-center space-y-3"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              boxShadow: "var(--shadow-card)",
+            }}
+          >
+            <AlertTriangle className="w-6 h-6 mx-auto text-[var(--status-err)]" />
+            <div className="text-body font-semibold text-[var(--text-primary)]">
+              {isEn ? "RiffWave encountered an unexpected UI error" : "RiffWave 界面发生意外异常"}
+            </div>
+            <div className="text-footnote font-mono-code text-[var(--text-muted)] break-words">
+              {this.state.error.message || String(this.state.error)}
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => this.setState({ error: null })}
+                className="rw-btn rw-btn-primary"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {isEn ? "Recover Shell" : "尝试恢复界面"}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rw-btn"
+              >
+                {isEn ? "Reload Window" : "刷新窗口"}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+class SilentBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[RiffWave OverlayBoundary]", error, info.componentStack);
+  }
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
 }
 
 class WorkspaceErrorBoundary extends Component<
@@ -85,6 +162,7 @@ class WorkspaceErrorBoundary extends Component<
 
   render() {
     if (this.state.error) {
+      const isEn = typeof document !== "undefined" && document.documentElement.lang === "en";
       return (
         <div
           className="flex-1 flex items-center justify-center p-8"
@@ -100,7 +178,7 @@ class WorkspaceErrorBoundary extends Component<
           >
             <AlertTriangle className="w-6 h-6 mx-auto text-[var(--status-err)]" />
             <div className="text-body font-semibold text-[var(--text-primary)]">
-              当前模块渲染发生异常
+              {isEn ? "Module rendering failed" : "当前模块渲染发生异常"}
             </div>
             <div className="text-footnote font-mono-code text-[var(--text-muted)] break-words">
               {this.state.error.message || String(this.state.error)}
@@ -111,7 +189,7 @@ class WorkspaceErrorBoundary extends Component<
               className="rw-btn rw-btn-primary mx-auto"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              重新加载当前模块
+              {isEn ? "Reload Module" : "重新加载当前模块"}
             </button>
           </div>
         </div>
@@ -220,6 +298,7 @@ function WorkbenchShell() {
     workspacePath,
     hasStandaloneFiles,
     preferences,
+    resolvedLanguage,
     splashReplayNonce,
     splashCinematic,
     setSplashFlying,
@@ -372,19 +451,23 @@ function WorkbenchShell() {
               </Suspense>
             </WorkspaceErrorBoundary>
           </main>
-          <WorkbenchBottomPanel />
+          <WorkspaceErrorBoundary resetKey="bottom-panel">
+            <WorkbenchBottomPanel />
+          </WorkspaceErrorBoundary>
         </div>
       </div>
       <StatusBar />
-      <OpenWorkspaceConfirmModal />
-      <Suspense fallback={null}>
-        {checkpointEverOpened && <LazyCheckpointDrawer />}
-        {commandPaletteEverOpened && <LazyCommandPalette />}
-        {settingsEverOpened && <LazySettingsCenterModal />}
-        {keymapEverOpened && <LazyKeymapSettingsModal />}
-        {modelHubEverOpened && <LazyModelGatewayHubModal />}
-        {pluginsEverOpened && <LazyPluginsConnectorsModal />}
-      </Suspense>
+      <SilentBoundary>
+        <OpenWorkspaceConfirmModal />
+        <Suspense fallback={null}>
+          {checkpointEverOpened && <LazyCheckpointDrawer />}
+          {commandPaletteEverOpened && <LazyCommandPalette />}
+          {settingsEverOpened && <LazySettingsCenterModal />}
+          {keymapEverOpened && <LazyKeymapSettingsModal />}
+          {modelHubEverOpened && <LazyModelGatewayHubModal />}
+          {pluginsEverOpened && <LazyPluginsConnectorsModal />}
+        </Suspense>
+      </SilentBoundary>
       <ToastStack />
       <NativeContextMenuGuard />
       <SplashIconHandoff onFlyingChange={setSplashFlying} />
@@ -393,7 +476,7 @@ function WorkbenchShell() {
           key={`splash-${splashReplayNonce}`}
           mode="preview"
           targetIconId={preferences.appIcon}
-          language={preferences.language}
+          language={resolvedLanguage}
           cinematic={splashCinematic}
           onFlyingChange={setSplashFlying}
           onDone={() => setShowSplash(false)}
@@ -405,13 +488,15 @@ function WorkbenchShell() {
 
 export function App() {
   return (
-    <KeymapProvider>
-      <ToastProvider>
-        <WorkbenchProvider>
-          <WorkbenchShell />
-        </WorkbenchProvider>
-      </ToastProvider>
-    </KeymapProvider>
+    <AppErrorBoundary>
+      <KeymapProvider>
+        <ToastProvider>
+          <WorkbenchProvider>
+            <WorkbenchShell />
+          </WorkbenchProvider>
+        </ToastProvider>
+      </KeymapProvider>
+    </AppErrorBoundary>
   );
 }
 

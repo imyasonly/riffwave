@@ -257,8 +257,8 @@ impl DbDriver for ClickHouseDriver {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("default");
         let tbl = validate_ident(table, "table")?;
-        let db_lit = sql_literal(db);
-        let tbl_lit = sql_literal(&tbl);
+        let db_lit = sql_literal(&Value::String(db.to_string()), DbEngine::Clickhouse);
+        let tbl_lit = sql_literal(&Value::String(tbl.clone()), DbEngine::Clickhouse);
         let sql = format!(
             "SELECT name, type, default_expression, comment, is_in_primary_key \
              FROM system.columns WHERE database = {db_lit} AND table = {tbl_lit} \

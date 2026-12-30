@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { parseHostKeyPromptError, riffwaveApi } from "@/lib/riffwave-api";
 import { formatBytes } from "@/lib/syntax";
 import type {
@@ -83,6 +84,7 @@ function readStoredSftpDrawerOpen(): boolean {
 }
 
 export function DeployOpsWorkspace() {
+  const { tr } = useI18n();
   const {
     workspacePath,
     hasWorkspace,
@@ -234,7 +236,7 @@ export function DeployOpsWorkspace() {
     pendingRetriesRef.current = [];
     activePromptKeyRef.current = "";
     setHostKeyPrompt(null);
-    notify("success", "已信任服务器主机密钥", `${prompt.host}:${prompt.port}`);
+    notify("success", tr("已信任服务器主机密钥", "Trusted host key"), `${prompt.host}:${prompt.port}`);
     if (retries.length > 0) {
       await Promise.allSettled(retries.map((fn) => fn()));
     }
@@ -388,14 +390,14 @@ export function DeployOpsWorkspace() {
           setMetrics((cur) => cur);
           setMetricsError(msg);
         }
-        if (showErrorToast) notify("warn", "采集服务器指标失败", msg);
+        if (showErrorToast) notify("warn", tr("采集服务器指标失败", "Failed to fetch host metrics"), msg);
       } finally {
         if (activeHostIdRef.current === hostId) {
           setLoadingMetrics(false);
         }
       }
     },
-    [notify, maybeHandleHostKeyError, refreshHosts, updateHostSnapshot]
+    [notify, maybeHandleHostKeyError, refreshHosts, tr, updateHostSnapshot]
   );
 
   const loadContainerStats = useCallback(
@@ -439,7 +441,7 @@ export function DeployOpsWorkspace() {
           return;
         }
         if (activeHostIdRef.current === hostId) {
-          notify("warn", "读取进程列表失败", err instanceof Error ? err.message : String(err));
+          notify("warn", tr("读取进程列表失败", "Failed to list processes"), err instanceof Error ? err.message : String(err));
         }
       } finally {
         if (activeHostIdRef.current === hostId) {
@@ -447,7 +449,7 @@ export function DeployOpsWorkspace() {
         }
       }
     },
-    [notify, maybeHandleHostKeyError, updateHostSnapshot]
+    [notify, maybeHandleHostKeyError, tr, updateHostSnapshot]
   );
 
   const loadLogs = useCallback(
@@ -485,7 +487,7 @@ export function DeployOpsWorkspace() {
         }
         if (activeHostIdRef.current === hostId) {
           if (opts?.showErrorToast) {
-            notify("warn", "读取服务器日志流失败", err instanceof Error ? err.message : String(err));
+            notify("warn", tr("读取服务器日志流失败", "Failed to tail server logs"), err instanceof Error ? err.message : String(err));
           }
         }
       } finally {
@@ -494,7 +496,7 @@ export function DeployOpsWorkspace() {
         }
       }
     },
-    [notify, maybeHandleHostKeyError, logLinesCount, logSince, updateHostSnapshot]
+    [notify, maybeHandleHostKeyError, logLinesCount, logSince, tr, updateHostSnapshot]
   );
 
   const discoverLogSources = useCallback(
@@ -574,7 +576,7 @@ export function DeployOpsWorkspace() {
           return;
         }
         if (activeHostIdRef.current === hostId && showErrorToast) {
-          notify("warn", "加载远程 SFTP 目录失败", err instanceof Error ? err.message : String(err));
+          notify("warn", tr("加载远程 SFTP 目录失败", "Failed to list remote SFTP directory"), err instanceof Error ? err.message : String(err));
         }
       } finally {
         if (seq === remoteDirReqSeqRef.current && activeHostIdRef.current === hostId) {
@@ -582,7 +584,7 @@ export function DeployOpsWorkspace() {
         }
       }
     },
-    [notify, maybeHandleHostKeyError, updateHostSnapshot]
+    [notify, maybeHandleHostKeyError, tr, updateHostSnapshot]
   );
 
   const loadTunnels = useCallback(
@@ -645,6 +647,10 @@ export function DeployOpsWorkspace() {
     setDiscoveringLogSources(false);
     setLoadingRemote(false);
     setLoadingTunnels(false);
+    // Close host-scoped remote editor / chmod dialogs when switching hosts to prevent cross-host overwrite
+    setEditTarget(null);
+    setEditPreview(null);
+    setChmodTarget(null);
   }, [selectedHost?.id, getHostSnapshot]);
 
   const validHostIds = useMemo(() => hosts.map((h) => h.id), [hosts]);
@@ -735,7 +741,11 @@ export function DeployOpsWorkspace() {
       setSelectedHostId(dto.id);
     }
     if (!opts?.silent) {
-      notify("success", editingHost ? "已更新服务器配置" : "已添加远程服务器", dto.name);
+      notify(
+        "success",
+        editingHost ? tr("已更新服务器配置", "Updated server profile") : tr("已添加远程服务器", "Added remote server"),
+        dto.name
+      );
     }
   };
 
@@ -745,19 +755,19 @@ export function DeployOpsWorkspace() {
     hostCacheRef.current.delete(hostId);
     setHosts(updated);
     setSelectedHostId((prev) => (prev === hostId ? (updated[0]?.id ?? "") : prev));
-    notify("info", "已删除服务器节点", target?.name);
+    notify("info", tr("已删除服务器节点", "Deleted server"), target?.name);
   };
 
   const handleDuplicateHost = async (host: HostProfileDto) => {
     const copy: HostProfileDto = {
       ...host,
       id: `host-${Date.now()}`,
-      name: `${host.name} (副本)`,
+      name: tr(`${host.name} (副本)`, `${host.name} (Copy)`),
       status: "untested",
       latencyMs: undefined,
     };
     await handleSaveHost(copy, { select: true, silent: true });
-    notify("success", "已复制服务器节点", copy.name);
+    notify("success", tr("已复制服务器节点", "Duplicated server"), copy.name);
   };
 
   const handleQuickTestHost = async (host: HostProfileDto) => {
@@ -765,14 +775,14 @@ export function DeployOpsWorkspace() {
     try {
       const res = await riffwaveApi.opsTestConnection(host.id);
       if (res.ok) {
-        notify("success", `连接成功 (${res.latencyMs} ms)`, res.hostname || host.name);
+        notify("success", tr(`连接成功 (${res.latencyMs} ms)`, `Connected (${res.latencyMs} ms)`), res.hostname || host.name);
       } else {
-        notify("error", `连接失败：${host.name}`, res.error || "请检查网络或认证信息");
+        notify("error", tr(`连接失败：${host.name}`, `Connection failed: ${host.name}`), res.error || tr("请检查网络或认证信息", "Check network or credentials"));
       }
       await refreshHosts();
     } catch (err) {
       if (maybeHandleHostKeyError(err, () => handleQuickTestHost(host))) return;
-      notify("error", `测试连接失败：${host.name}`, err instanceof Error ? err.message : String(err));
+      notify("error", tr(`测试连接失败：${host.name}`, `Test failed: ${host.name}`), err instanceof Error ? err.message : String(err));
     } finally {
       setTestingHostId(null);
     }
@@ -783,10 +793,10 @@ export function DeployOpsWorkspace() {
     if (!selectedHost) return;
     try {
       await riffwaveApi.opsKillProcess(selectedHost.id, pid, force);
-      notify("success", `已向 PID ${pid} 发送 ${force ? "SIGKILL" : "SIGTERM"}`);
+      notify("success", tr(`已向 PID ${pid} 发送 ${force ? "SIGKILL" : "SIGTERM"}`, `Sent ${force ? "SIGKILL" : "SIGTERM"} to PID ${pid}`));
       await loadProcesses(selectedHost.id);
     } catch (err) {
-      notify("error", `结束进程 ${pid} 失败`, err instanceof Error ? err.message : String(err));
+      notify("error", tr(`结束进程 ${pid} 失败`, `Failed to kill PID ${pid}`), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -794,10 +804,10 @@ export function DeployOpsWorkspace() {
     if (!selectedHost) return;
     try {
       await riffwaveApi.opsContainerAction(selectedHost.id, name, action);
-      notify("success", `容器 ${name} ${action} 完成`);
+      notify("success", tr(`容器 ${name} ${action} 完成`, `Container ${name}: ${action} complete`));
       await loadMetrics(selectedHost.id, false);
     } catch (err) {
-      notify("error", `容器 ${name} 操作失败`, err instanceof Error ? err.message : String(err));
+      notify("error", tr(`容器 ${name} 操作失败`, `Container ${name} action failed`), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -812,7 +822,7 @@ export function DeployOpsWorkspace() {
       errorLines.map((l) => `[${l.timestamp}] [${l.service}] ${l.text}`).join("\n") ||
       candidateLogs.slice(-15).map((l) => `[${l.timestamp}] [${l.service}] ${l.text}`).join("\n");
     if (!excerpt) {
-      notify("warn", "暂无可回传的日志内容");
+      notify("warn", tr("暂无可回传的日志内容", "No log output to send"));
       return;
     }
     const serviceName =
@@ -842,7 +852,7 @@ export function DeployOpsWorkspace() {
     const target = joinRemote(folderName);
     const updated = await riffwaveApi.opsSftpMkdir(selectedHost.id, target);
     setRemoteFiles(updated);
-    notify("success", "已创建远程目录", target);
+    notify("success", tr("已创建远程目录", "Created remote folder"), target);
   };
 
   const handleSftpTouch = async (fileName: string) => {
@@ -850,7 +860,7 @@ export function DeployOpsWorkspace() {
     const target = joinRemote(fileName);
     const updated = await riffwaveApi.opsSftpTouch(selectedHost.id, target);
     setRemoteFiles(updated);
-    notify("success", "已创建远程文件", target);
+    notify("success", tr("已创建远程文件", "Created remote file"), target);
   };
 
   const handleSftpRename = async (oldPath: string, newName: string) => {
@@ -859,7 +869,7 @@ export function DeployOpsWorkspace() {
     const nextPath = `${parent === "/" ? "" : parent}/${newName}`;
     const updated = await riffwaveApi.opsSftpRename(selectedHost.id, oldPath, nextPath);
     setRemoteFiles(updated);
-    notify("success", "已重命名", newName);
+    notify("success", tr("已重命名", "Renamed"), newName);
   };
 
   const handleSftpDelete = async (entry: SftpEntry) => {
@@ -867,9 +877,9 @@ export function DeployOpsWorkspace() {
     try {
       const updated = await riffwaveApi.opsSftpDelete(selectedHost.id, entry.path, entry.isDir);
       setRemoteFiles(updated);
-      notify("info", "已删除远程路径", entry.path);
+      notify("info", tr("已删除远程路径", "Deleted remote path"), entry.path);
     } catch (err) {
-      notify("error", "删除失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("删除失败", "Delete failed"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -877,55 +887,76 @@ export function DeployOpsWorkspace() {
     if (!selectedHost) return;
     const updated = await riffwaveApi.opsSftpChmod(selectedHost.id, path, mode);
     setRemoteFiles(updated);
-    notify("success", "权限已更新", `${path} → ${mode.toString(8).padStart(4, "0")}`);
+    notify("success", tr("权限已更新", "Permissions updated"), `${path} → ${mode.toString(8).padStart(4, "0")}`);
   };
+
+  const editReqSeqRef = useRef(0);
+  const editHostIdRef = useRef<string | null>(null);
 
   const handleOpenEditRemote = async (entry: SftpEntry) => {
     if (!selectedHost) return;
+    const reqSeq = ++editReqSeqRef.current;
+    const targetHostId = selectedHost.id;
+    editHostIdRef.current = targetHostId;
     setEditTarget(entry);
     setEditPreview(null);
     setEditLoading(true);
     try {
-      const preview = await riffwaveApi.opsSftpPreviewFile(selectedHost.id, entry.path);
+      const preview = await riffwaveApi.opsSftpPreviewFile(targetHostId, entry.path);
+      if (reqSeq !== editReqSeqRef.current || activeHostIdRef.current !== targetHostId) return;
       setEditPreview(preview);
     } catch (err) {
-      notify("warn", "无法预览此远程文件", err instanceof Error ? err.message : String(err));
+      if (reqSeq !== editReqSeqRef.current) return;
+      notify("warn", tr("无法预览此远程文件", "Cannot preview remote file"), err instanceof Error ? err.message : String(err));
       setEditTarget(null);
+      editHostIdRef.current = null;
     } finally {
-      setEditLoading(false);
+      if (reqSeq === editReqSeqRef.current) {
+        setEditLoading(false);
+      }
     }
   };
 
   const handleSaveEditRemote = async (path: string, content: string) => {
-    if (!selectedHost) return;
-    await riffwaveApi.opsSftpWriteText(selectedHost.id, path, content);
+    const targetHostId = editHostIdRef.current ?? selectedHost?.id;
+    if (!targetHostId) return;
+    await riffwaveApi.opsSftpWriteText(targetHostId, path, content);
     setEditPreview((prev) =>
       prev && prev.mode === "text"
         ? { ...prev, content, fileSize: new TextEncoder().encode(content).length }
         : prev
     );
-    notify("success", "已保存远程文件", path);
-    void loadRemoteDir(selectedHost.id, remotePath, false);
+    notify("success", tr("已保存远程文件", "Saved remote file"), path);
+    if (activeHostIdRef.current === targetHostId) {
+      void loadRemoteDir(targetHostId, remotePath, false);
+    }
   };
 
   const handleToggleBookmark = async (path: string) => {
     if (!selectedHost) return;
-    const updated = await riffwaveApi.opsSftpToggleBookmark(selectedHost.id, path);
-    setHosts((prev) => prev.map((h) => (h.id === selectedHost.id ? { ...h, sftpBookmarks: updated } : h)));
+    const targetHostId = selectedHost.id;
+    try {
+      const updated = await riffwaveApi.opsSftpToggleBookmark(targetHostId, path);
+      setHosts((prev) => prev.map((h) => (h.id === targetHostId ? { ...h, sftpBookmarks: updated } : h)));
+    } catch (err) {
+      notify("error", tr("更新书签失败", "Failed to update bookmark"), err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleSftpUpload = async (file: FileTreeNode) => {
     if (!selectedHost || !hasWorkspace) return;
+    const targetHostId = selectedHost.id;
     const targetRemote = joinRemote(file.name);
     const tid = `tx-up-${Date.now()}`;
     setSftpBusyPath(file.path);
     try {
-      const summary = await riffwaveApi.opsSftpUpload(selectedHost.id, workspacePath, file.path, targetRemote, tid);
-      const updatedRemote = await riffwaveApi.opsListRemoteDir(selectedHost.id, remotePath);
-      setRemoteFiles(updatedRemote);
-      notify("success", "SFTP 上传完成", `${file.name} (${formatBytes(summary.bytesTransferred)}, ${summary.durationMs} ms)`);
+      const summary = await riffwaveApi.opsSftpUpload(targetHostId, workspacePath, file.path, targetRemote, tid);
+      if (activeHostIdRef.current === targetHostId) {
+        void loadRemoteDir(targetHostId, remotePath, false);
+      }
+      notify("success", tr("SFTP 上传完成", "SFTP upload complete"), `${file.name} (${formatBytes(summary.bytesTransferred)}, ${summary.durationMs} ms)`);
     } catch (err) {
-      notify("error", "SFTP 上传失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("SFTP 上传失败", "SFTP upload failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setSftpBusyPath(null);
     }
@@ -938,9 +969,9 @@ export function DeployOpsWorkspace() {
     try {
       const summary = await riffwaveApi.opsSftpDownload(selectedHost.id, entry.path, workspacePath, entry.name, tid);
       await refreshLocalTree();
-      notify("success", "SFTP 下载完成", `${entry.name} (${formatBytes(summary.bytesTransferred)}, ${summary.durationMs} ms)`);
+      notify("success", tr("SFTP 下载完成", "SFTP download complete"), `${entry.name} (${formatBytes(summary.bytesTransferred)}, ${summary.durationMs} ms)`);
     } catch (err) {
-      notify("error", "SFTP 下载失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("SFTP 下载失败", "SFTP download failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setSftpBusyPath(null);
     }
@@ -951,14 +982,14 @@ export function DeployOpsWorkspace() {
     if (!selectedHost) return;
     const next = await riffwaveApi.opsTunnelSaveRule(selectedHost.id, rule);
     setTunnels(next);
-    notify("success", "已保存端口转发规则", rule.name);
+    notify("success", tr("已保存端口转发规则", "Saved port forward rule"), rule.name);
   };
 
   const handleDeleteTunnelRule = async (ruleId: string) => {
     if (!selectedHost) return;
     const next = await riffwaveApi.opsTunnelDeleteRule(selectedHost.id, ruleId);
     setTunnels(next);
-    notify("info", "已删除端口转发规则");
+    notify("info", tr("已删除端口转发规则", "Deleted port forward rule"));
   };
 
   const handleStartTunnel = async (ruleId: string) => {
@@ -966,10 +997,10 @@ export function DeployOpsWorkspace() {
     try {
       const next = await riffwaveApi.opsTunnelStart(selectedHost.id, ruleId);
       setTunnels(next);
-      notify("success", "SSH 隧道已启动");
+      notify("success", tr("SSH 隧道已启动", "SSH tunnel started"));
     } catch (err) {
       if (maybeHandleHostKeyError(err, () => handleStartTunnel(ruleId))) return;
-      notify("error", "启动隧道失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("启动隧道失败", "Failed to start tunnel"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -977,39 +1008,49 @@ export function DeployOpsWorkspace() {
     if (!selectedHost) return;
     const next = await riffwaveApi.opsTunnelStop(selectedHost.id, ruleId);
     setTunnels(next);
-    notify("info", "SSH 隧道已停止");
+    notify("info", tr("SSH 隧道已停止", "SSH tunnel stopped"));
   };
 
   /* ==================== Deploy Recipes ==================== */
   const handleSaveRecipe = async (dto: DeployRecipeDto) => {
     const updated = await riffwaveApi.opsSaveRecipe(dto);
     setRecipes(updated);
-    notify("success", editingRecipe ? "已更新发布配方" : "已创建发布配方", dto.name);
+    notify(
+      "success",
+      editingRecipe ? tr("已更新发布配方", "Updated deploy recipe") : tr("已创建发布配方", "Created deploy recipe"),
+      dto.name
+    );
   };
 
   const handleDeleteRecipe = async (recipeId: string) => {
     const target = recipes.find((r) => r.id === recipeId);
     const updated = await riffwaveApi.opsDeleteRecipe(recipeId);
     setRecipes(updated);
-    notify("info", "已删除发布配方", target?.name);
+    notify("info", tr("已删除发布配方", "Deleted deploy recipe"), target?.name);
   };
 
   const handleRunRecipe = async (recipe: DeployRecipeDto) => {
     setRunningRecipeId(recipe.id);
     try {
       if (recipe.createCheckpointBeforeDeploy && hasWorkspace && isTauri) {
-        await createQuickCheckpoint(`发布「${recipe.name}」前自动安全存档`);
+        await createQuickCheckpoint(
+          tr(`发布「${recipe.name}」前自动安全存档`, `Auto checkpoint before deploying "${recipe.name}"`)
+        );
       }
       const updated = await riffwaveApi.opsRunRecipe(recipe.id);
       setRecipes((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       if (updated.failureDiagnostic) {
-        notify("warn", "发布配方部分步骤失败", "可点击失败横幅一键交给 AI Studio 诊断修复");
+        notify(
+          "warn",
+          tr("发布配方部分步骤失败", "Deploy recipe partially failed"),
+          tr("可点击失败横幅一键交给 AI Studio 诊断修复", "Click the failure banner to diagnose in AI Studio")
+        );
       } else {
-        notify("success", "发布配方执行完成", recipe.name);
+        notify("success", tr("发布配方执行完成", "Deploy recipe complete"), recipe.name);
       }
     } catch (err) {
       if (maybeHandleHostKeyError(err, () => handleRunRecipe(recipe))) return;
-      notify("error", "发布执行失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("发布执行失败", "Deploy execution failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setRunningRecipeId(null);
     }
@@ -1018,14 +1059,14 @@ export function DeployOpsWorkspace() {
   /* ==================== Navigation Tabs ==================== */
   const tabItems: ReadonlyArray<SegmentedTabItem<OpsSubTab>> = useMemo(
     () => [
-      { id: "metrics", label: "概览监控", icon: Activity },
-      { id: "terminal", label: "终端与文件", icon: Terminal },
-      { id: "logs", label: "日志中心", icon: ScrollText, badge: errorCount },
-      { id: "tunnels", label: "端口转发", icon: ArrowLeftRight },
-      { id: "deploy", label: "发布配方", icon: Rocket },
-      { id: "mcp", label: "MCP 服务", icon: PlugZap },
+      { id: "metrics", label: tr("概览监控", "Overview"), icon: Activity },
+      { id: "terminal", label: tr("终端与文件", "Terminal & Files"), icon: Terminal },
+      { id: "logs", label: tr("日志中心", "Logs"), icon: ScrollText, badge: errorCount },
+      { id: "tunnels", label: tr("端口转发", "Tunnels"), icon: ArrowLeftRight },
+      { id: "deploy", label: tr("发布配方", "Deploy"), icon: Rocket },
+      { id: "mcp", label: tr("MCP 服务", "MCP"), icon: PlugZap },
     ],
-    [errorCount]
+    [errorCount, tr]
   );
 
   const hostDotColor =
@@ -1069,7 +1110,7 @@ export function DeployOpsWorkspace() {
           />
           <Resizable
             orientation="vertical"
-            ariaLabel="调整主机侧边栏宽度"
+            ariaLabel={tr("调整主机侧边栏宽度", "Resize hosts sidebar")}
             value={sidebarWidth}
             min={210}
             max={400}
@@ -1088,8 +1129,8 @@ export function DeployOpsWorkspace() {
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
               className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-              title={sidebarOpen ? "收起主机栏 (Ctrl+B)" : "展开主机栏 (Ctrl+B)"}
-              aria-label="切换主机侧边栏"
+              title={sidebarOpen ? tr("收起主机栏 (Ctrl+B)", "Hide hosts sidebar (Ctrl+B)") : tr("展开主机栏 (Ctrl+B)", "Show hosts sidebar (Ctrl+B)")}
+              aria-label={tr("切换主机侧边栏", "Toggle hosts sidebar")}
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -1115,7 +1156,7 @@ export function DeployOpsWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0 overflow-x-auto rw-scroll-x">
-            <SegmentedTabs items={tabItems} activeId={subTab} onChange={setSubTab} ariaLabel="运维与发布视图切换" />
+            <SegmentedTabs items={tabItems} activeId={subTab} onChange={setSubTab} ariaLabel={tr("运维与发布视图切换", "Deploy & Ops views")} />
             {subTab === "metrics" && selectedHost && (
               <button
                 type="button"
@@ -1127,7 +1168,7 @@ export function DeployOpsWorkspace() {
                 className="rw-btn py-1 px-2.5 text-footnote shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingMetrics || loadingLogs ? "animate-spin" : ""}`} />
-                <span className="hidden sm:inline">刷新</span>
+                <span className="hidden sm:inline">{tr("刷新", "Refresh")}</span>
               </button>
             )}
           </div>
@@ -1367,7 +1408,7 @@ export function DeployOpsWorkspace() {
         onClose={() => setImportModalOpen(false)}
         onImported={(updated, count) => {
           setHosts(updated);
-          notify("success", `已导入 ${count} 台 SSH 主机配置`);
+          notify("success", tr(`已导入 ${count} 台 SSH 主机配置`, `Imported ${count} SSH host(s)`));
         }}
       />
 

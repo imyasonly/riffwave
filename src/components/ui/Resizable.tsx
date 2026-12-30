@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useI18n } from "@/lib/i18n";
 
 export interface ResizableProps {
   orientation: "vertical" | "horizontal";
@@ -21,9 +22,10 @@ export function Resizable({
   defaultValue,
   direction = 1,
   onChange,
-  ariaLabel = "调整面板大小",
+  ariaLabel,
   className = "",
 }: ResizableProps) {
+  const { tr } = useI18n();
   const [dragging, setDragging] = useState(false);
   const startPosRef = useRef(0);
   const startValRef = useRef(value);
@@ -59,7 +61,7 @@ export function Resizable({
     <div
       role="separator"
       aria-orientation={orientation}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? tr("调整面板大小", "Resize panel")}
       aria-valuenow={Math.round(value)}
       aria-valuemin={min}
       aria-valuemax={max}

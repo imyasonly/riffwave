@@ -1,5 +1,5 @@
 import "monaco-editor/nls/lang/zh-cn";
-import { DEFAULT_LANGUAGE, isValidAppLanguage, type AppLanguage } from "@/lib/i18n";
+import { resolveAppLanguage, type AppLanguage } from "@/lib/i18n-core";
 
 const nlsGlobal = globalThis as typeof globalThis & {
   _VSCODE_NLS_MESSAGES?: Array<string | null>;
@@ -29,11 +29,11 @@ if (zhCnMessages && zhCnMessages[140] === "折叠未更改的区域") {
 function readInitialLanguage(): AppLanguage {
   try {
     const raw = localStorage.getItem("rw.preferences.v1");
-    if (!raw) return DEFAULT_LANGUAGE;
+    if (!raw) return resolveAppLanguage("system");
     const parsed = JSON.parse(raw) as { language?: unknown };
-    return isValidAppLanguage(parsed.language) ? parsed.language : DEFAULT_LANGUAGE;
+    return resolveAppLanguage(typeof parsed.language === "string" ? parsed.language : "system");
   } catch {
-    return DEFAULT_LANGUAGE;
+    return resolveAppLanguage("system");
   }
 }
 

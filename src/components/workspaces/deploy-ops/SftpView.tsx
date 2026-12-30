@@ -29,6 +29,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { formatBytes } from "@/lib/syntax";
 import type { FileTreeNode, HostProfileDto, SftpEntry, SftpTransferItem } from "@/types/riffwave";
 import { WebPreviewNoticeCard } from "./OpsEmptyStates";
@@ -121,6 +122,7 @@ function LocalTreeRow({
   onToggleDir: (path: string) => void;
   onUpload: (file: FileTreeNode) => void;
 }) {
+  const { tr } = useI18n();
   const isOpen = forceExpand || Boolean(expanded[node.path]);
   const isBusy = busyPath === node.path;
 
@@ -144,9 +146,9 @@ function LocalTreeRow({
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <span className="font-mono-code tabular-nums text-caption text-[var(--text-muted)]">{formatBytes(node.size)}</span>
-              <button type="button" disabled={isBusy} onClick={() => onUpload(node)} className="rw-btn py-0.5 px-2 text-caption" title={`上传 ${node.name}`}>
+              <button type="button" disabled={isBusy} onClick={() => onUpload(node)} className="rw-btn py-0.5 px-2 text-caption" title={tr(`上传 ${node.name}`, `Upload ${node.name}`)}>
                 <Upload className="w-3 h-3" />
-                {isBusy ? "上传中" : "上传"}
+                {isBusy ? tr("上传中", "Uploading") : tr("上传", "Upload")}
               </button>
             </div>
           </>
@@ -196,6 +198,7 @@ export function SftpView({
   onToggleFollowTerminalCwd,
   onSyncSftpToTerminal,
 }: SftpViewProps) {
+  const { tr } = useI18n();
   const [localFilter, setLocalFilter] = useState("");
   const [remoteFilter, setRemoteFilter] = useState("");
   const [dualPane, setDualPane] = useState(!docked);
@@ -312,6 +315,10 @@ export function SftpView({
       setRenamingPath(null);
       return;
     }
+    if (clean === "." || clean === ".." || clean.includes("/") || clean.includes("\\")) {
+      setRenamingPath(null);
+      return;
+    }
     await onRenameRemote(entry.path, clean);
     setRenamingPath(null);
   };
@@ -330,10 +337,10 @@ export function SftpView({
             type="button"
             onClick={onToggleCollapsed}
             className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-caption font-semibold text-[var(--text-primary)] cursor-pointer shrink-0"
-            title={collapsed ? "展开 SFTP 文件管理面板" : "收起 SFTP 文件管理面板"}
+            title={collapsed ? tr("展开 SFTP 文件管理面板", "Expand SFTP file manager") : tr("收起 SFTP 文件管理面板", "Collapse SFTP file manager")}
           >
             <Folder className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-            <span>文件管理</span>
+            <span>{tr("文件管理", "Files")}</span>
             {runningTransfersCount > 0 && (
               <span
                 className="px-1.5 rounded-full text-micro font-mono-code tabular-nums"
@@ -350,8 +357,8 @@ export function SftpView({
           disabled={normalizedRemote === "/"}
           onClick={() => onNavigateRemote(parentRemotePath(normalizedRemote))}
           className="rw-btn rw-btn-ghost p-1 shrink-0"
-          title="返回上级目录"
-          aria-label="返回上级目录"
+          title={tr("返回上级目录", "Parent directory")}
+          aria-label={tr("返回上级目录", "Parent directory")}
         >
           <ArrowUp className="w-3.5 h-3.5" />
         </button>
@@ -368,10 +375,10 @@ export function SftpView({
               }}
               className="rw-input flex-1 py-0.5 px-2 font-mono-code text-caption min-w-0"
             />
-            <button type="submit" className="rw-btn rw-btn-ghost p-1 text-[var(--status-ok)]" aria-label="跳转">
+            <button type="submit" className="rw-btn rw-btn-ghost p-1 text-[var(--status-ok)]" aria-label={tr("跳转", "Go")}>
               <Check className="w-3.5 h-3.5" />
             </button>
-            <button type="button" onClick={() => setEditingPath(false)} className="rw-btn rw-btn-ghost p-1" aria-label="取消">
+            <button type="button" onClick={() => setEditingPath(false)} className="rw-btn rw-btn-ghost p-1" aria-label={tr("取消", "Cancel")}>
               <X className="w-3.5 h-3.5" />
             </button>
           </form>
@@ -411,7 +418,7 @@ export function SftpView({
               type="text"
               value={remoteFilter}
               onChange={(e) => setRemoteFilter(e.target.value)}
-              placeholder="筛选文件名..."
+              placeholder={tr("筛选文件名...", "Filter files...")}
               className="rw-input py-0.5 pl-6 pr-2 w-[128px] text-caption"
             />
           </div>
@@ -426,8 +433,8 @@ export function SftpView({
                 type="button"
                 onClick={() => onSyncSftpToTerminal(normalizedRemote)}
                 className="rw-btn rw-btn-ghost p-1 shrink-0"
-                title={`让终端立即进入 ${normalizedRemote}`}
-                aria-label="终端进入当前目录"
+                title={tr(`让终端立即进入 ${normalizedRemote}`, `cd terminal to ${normalizedRemote}`)}
+                aria-label={tr("终端进入当前目录", "cd terminal here")}
               >
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
               </button>
@@ -452,12 +459,18 @@ export function SftpView({
               }
               title={
                 followTerminalCwd
-                  ? "已开启双向跟随：终端 cd 与文件目录切换自动同步（vim/运行中命令自动跳过）"
-                  : "已关闭双向跟随：点击开启，终端与文件目录自动同步"
+                  ? tr(
+                      "已开启双向跟随：终端 cd 与文件目录切换自动同步（vim/运行中命令自动跳过）",
+                      "Directory sync enabled: terminal cd & SFTP stay in sync (skipped in vim/running commands)"
+                    )
+                  : tr(
+                      "已关闭双向跟随：点击开启，终端与文件目录自动同步",
+                      "Directory sync disabled: click to sync terminal and SFTP paths"
+                    )
               }
             >
               <FolderSync className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">跟随目录</span>
+              <span className="hidden xl:inline">{tr("跟随目录", "Sync CWD")}</span>
             </button>
           </>
         ) : (
@@ -467,8 +480,8 @@ export function SftpView({
               type="button"
               onClick={() => onNavigateRemote(terminalCwd)}
               className="rw-btn rw-btn-ghost p-1 text-[var(--accent-cyan)]"
-              title={`同步终端当前目录：${terminalCwd}`}
-              aria-label="同步终端目录"
+              title={tr(`同步终端当前目录：${terminalCwd}`, `Sync to terminal CWD: ${terminalCwd}`)}
+              aria-label={tr("同步终端目录", "Sync terminal CWD")}
             >
               <FolderSync className="w-3.5 h-3.5" />
             </button>
@@ -484,8 +497,14 @@ export function SftpView({
               else void onToggleBookmark(normalizedRemote);
             }}
             className="rw-btn rw-btn-ghost p-1"
-            title={docked ? "书签与最近目录" : isBookmarked ? "取消收藏此目录" : "收藏此目录"}
-            aria-label={docked ? "书签与最近目录" : "收藏目录"}
+            title={
+              docked
+                ? tr("书签与最近目录", "Bookmarks & recent")
+                : isBookmarked
+                  ? tr("取消收藏此目录", "Remove bookmark")
+                  : tr("收藏此目录", "Bookmark directory")
+            }
+            aria-label={docked ? tr("书签与最近目录", "Bookmarks & recent") : tr("收藏目录", "Bookmark directory")}
           >
             <Star
               className="w-3.5 h-3.5"
@@ -518,13 +537,15 @@ export function SftpView({
                       fill: isBookmarked ? "var(--status-warn)" : "none",
                     }}
                   />
-                  {isBookmarked ? "取消收藏当前目录" : "收藏当前目录"}
+                  {isBookmarked ? tr("取消收藏当前目录", "Remove Bookmark") : tr("收藏当前目录", "Bookmark Current Path")}
                 </button>
               </div>
               <div className="max-h-[200px] overflow-y-auto rw-scroll p-1.5 space-y-1">
                 {(host.sftpBookmarks?.length ?? 0) > 0 && (
                   <div className="space-y-0.5">
-                    <div className="px-1.5 text-micro font-semibold text-[var(--text-muted)]">已收藏</div>
+                    <div className="px-1.5 text-micro font-semibold text-[var(--text-muted)]">
+                      {tr("已收藏", "Bookmarked")}
+                    </div>
                     {host.sftpBookmarks!.map((bm) => (
                       <button
                         key={`pop-bm-${bm}`}
@@ -543,7 +564,9 @@ export function SftpView({
                 )}
                 {(host.sftpRecentPaths?.length ?? 0) > 0 && (
                   <div className="space-y-0.5">
-                    <div className="px-1.5 text-micro font-semibold text-[var(--text-muted)]">最近访问</div>
+                    <div className="px-1.5 text-micro font-semibold text-[var(--text-muted)]">
+                      {tr("最近访问", "Recent")}
+                    </div>
                     {host.sftpRecentPaths!
                       .filter((r) => !host.sftpBookmarks?.includes(r))
                       .slice(0, 6)
@@ -563,7 +586,9 @@ export function SftpView({
                   </div>
                 )}
                 {(host.sftpBookmarks?.length ?? 0) === 0 && (host.sftpRecentPaths?.length ?? 0) === 0 && (
-                  <div className="py-4 text-center text-caption text-[var(--text-muted)]">暂无书签或历史目录</div>
+                  <div className="py-4 text-center text-caption text-[var(--text-muted)]">
+                    {tr("暂无书签或历史目录", "No bookmarks or recent paths")}
+                  </div>
                 )}
               </div>
             </div>
@@ -577,8 +602,8 @@ export function SftpView({
             setEditingPath(true);
           }}
           className="rw-btn rw-btn-ghost p-1"
-          title="手动输入路径"
-          aria-label="手动输入路径"
+          title={tr("手动输入路径", "Enter path")}
+          aria-label={tr("手动输入路径", "Enter path")}
         >
           <Edit3 className="w-3.5 h-3.5" />
         </button>
@@ -602,13 +627,25 @@ export function SftpView({
           title={
             showHidden
               ? hiddenCount > 0
-                ? `显示隐藏文件（以 . 开头，当前目录 ${hiddenCount} 个），点击隐藏`
-                : "显示隐藏文件（以 . 开头，当前目录暂无隐藏文件），点击隐藏"
+                ? tr(
+                    `显示隐藏文件（以 . 开头，当前目录 ${hiddenCount} 个），点击隐藏`,
+                    `Showing dotfiles (${hiddenCount} here); click to hide`
+                  )
+                : tr(
+                    "显示隐藏文件（以 . 开头，当前目录暂无隐藏文件），点击隐藏",
+                    "Showing dotfiles (none here); click to hide"
+                  )
               : hiddenCount > 0
-                ? `已隐藏 ${hiddenCount} 个以 . 开头的隐藏文件，点击显示`
-                : "已隐藏以 . 开头的隐藏文件（当前目录暂无隐藏文件），点击显示"
+                ? tr(
+                    `已隐藏 ${hiddenCount} 个以 . 开头的隐藏文件，点击显示`,
+                    `Hiding ${hiddenCount} dotfiles; click to show`
+                  )
+                : tr(
+                    "已隐藏以 . 开头的隐藏文件（当前目录暂无隐藏文件），点击显示",
+                    "Hiding dotfiles (none here); click to show"
+                  )
           }
-          aria-label="切换显示隐藏文件"
+          aria-label={tr("切换显示隐藏文件", "Toggle hidden files")}
           aria-pressed={showHidden}
         >
           {showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -626,8 +663,8 @@ export function SftpView({
             setCreateName("");
           }}
           className="rw-btn rw-btn-ghost p-1"
-          title="新建空文件"
-          aria-label="新建空文件"
+          title={tr("新建空文件", "New file")}
+          aria-label={tr("新建空文件", "New file")}
         >
           <FilePlus2 className="w-3.5 h-3.5" />
         </button>
@@ -639,8 +676,8 @@ export function SftpView({
             setCreateName("");
           }}
           className="rw-btn rw-btn-ghost p-1"
-          title="新建目录"
-          aria-label="新建目录"
+          title={tr("新建目录", "New folder")}
+          aria-label={tr("新建目录", "New folder")}
         >
           <FolderPlus className="w-3.5 h-3.5" />
         </button>
@@ -649,8 +686,8 @@ export function SftpView({
           disabled={loadingRemote}
           onClick={onRefreshRemote}
           className="rw-btn rw-btn-ghost p-1"
-          title="刷新目录"
-          aria-label="刷新远程目录"
+          title={tr("刷新目录", "Refresh")}
+          aria-label={tr("刷新远程目录", "Refresh remote directory")}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loadingRemote ? "animate-spin" : ""}`} />
         </button>
@@ -664,10 +701,10 @@ export function SftpView({
               if (!hasWorkspace) onOpenWorkspace();
             }}
             className="rw-btn rw-btn-primary py-0.5 px-2 text-caption ml-1 shrink-0"
-            title="打开本地工作区双栏上传"
+            title={tr("打开本地工作区双栏上传", "Open dual-pane upload")}
           >
             <Upload className="w-3 h-3" />
-            <span>上传</span>
+            <span>{tr("上传", "Upload")}</span>
           </button>
         )}
 
@@ -689,10 +726,14 @@ export function SftpView({
                     }
                   : undefined
               }
-              title={dualPane ? "切换为单栏远程文件列表" : "切换为本地+远程双栏模式"}
+              title={
+                dualPane
+                  ? tr("切换为单栏远程文件列表", "Switch to single remote pane")
+                  : tr("切换为本地+远程双栏模式", "Switch to dual-pane mode")
+              }
             >
               <Columns2 className="w-3 h-3" />
-              <span>双栏</span>
+              <span>{tr("双栏", "Dual")}</span>
             </button>
 
             {onToggleMaximized && (
@@ -700,8 +741,8 @@ export function SftpView({
                 type="button"
                 onClick={onToggleMaximized}
                 className="rw-btn rw-btn-ghost p-1"
-                title={maximized ? "还原面板高度" : "放大文件管理面板"}
-                aria-label={maximized ? "还原面板高度" : "放大文件管理面板"}
+                title={maximized ? tr("还原面板高度", "Restore height") : tr("放大文件管理面板", "Maximize panel")}
+                aria-label={maximized ? tr("还原面板高度", "Restore height") : tr("放大文件管理面板", "Maximize panel")}
               >
                 {maximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
@@ -711,8 +752,8 @@ export function SftpView({
                 type="button"
                 onClick={onToggleCollapsed}
                 className="rw-btn rw-btn-ghost p-1"
-                title={collapsed ? "展开文件管理面板" : "收起文件管理面板"}
-                aria-label={collapsed ? "展开文件管理面板" : "收起文件管理面板"}
+                title={collapsed ? tr("展开文件管理面板", "Expand panel") : tr("收起文件管理面板", "Collapse panel")}
+                aria-label={collapsed ? tr("展开文件管理面板", "Expand panel") : tr("收起文件管理面板", "Collapse panel")}
               >
                 {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
@@ -734,7 +775,9 @@ export function SftpView({
       >
         <div className="flex items-center gap-2 min-w-0">
           <HardDrive className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-          <span className="text-caption font-semibold text-[var(--text-primary)] whitespace-nowrap">本地工作区</span>
+          <span className="text-caption font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            {tr("本地工作区", "Local Workspace")}
+          </span>
           {hasWorkspace && (
             <span className="font-mono-code text-caption text-[var(--text-muted)] truncate" title={workspacePath}>
               {workspaceLabel}
@@ -749,11 +792,11 @@ export function SftpView({
                 type="text"
                 value={localFilter}
                 onChange={(e) => setLocalFilter(e.target.value)}
-                placeholder="筛选文件..."
+                placeholder={tr("筛选文件...", "Filter files...")}
                 className="rw-input py-0.5 pl-6 pr-2 w-[124px] text-caption"
               />
             </div>
-            <button type="button" onClick={onRefreshLocal} className="rw-btn rw-btn-ghost p-1" title="刷新本地文件树" aria-label="刷新本地文件树">
+            <button type="button" onClick={onRefreshLocal} className="rw-btn rw-btn-ghost p-1" title={tr("刷新本地文件树", "Refresh local tree")} aria-label={tr("刷新本地文件树", "Refresh local tree")}>
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -765,10 +808,16 @@ export function SftpView({
           <div className="w-full max-w-[340px] rounded-[var(--radius-md)] border p-4 text-center space-y-3" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <FolderOpen className="w-5 h-5 mx-auto text-[var(--accent-primary)]" />
             <div className="space-y-1">
-              <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">尚未打开本地工作区</h3>
-              <p className="text-footnote text-[var(--text-muted)] m-0">打开本地项目目录后即可双向传输文件。</p>
+              <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
+                {tr("尚未打开本地工作区", "No Local Workspace Open")}
+              </h3>
+              <p className="text-footnote text-[var(--text-muted)] m-0">
+                {tr("打开本地项目目录后即可双向传输文件。", "Open a local folder to transfer files.")}
+              </p>
             </div>
-            <button type="button" onClick={onOpenWorkspace} className="rw-btn rw-btn-primary text-footnote">打开本地工作区</button>
+            <button type="button" onClick={onOpenWorkspace} className="rw-btn rw-btn-primary text-footnote">
+              {tr("打开本地工作区", "Open Workspace")}
+            </button>
           </div>
         </div>
       ) : (
@@ -811,9 +860,9 @@ export function SftpView({
       {/* Inline Create Form */}
       {createMode && (
         <form onSubmit={(e) => void handleSubmitCreate(e)} className="px-3 py-2 border-b flex items-center gap-2 shrink-0" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
-          <input type="text" autoFocus value={createName} onChange={(e) => setCreateName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setCreateMode(null); }} placeholder={createMode === "dir" ? "新文件夹名称..." : "新文件名（如 .env）..."} className="rw-input flex-1 py-1 text-footnote font-mono-code" />
-          <button type="submit" disabled={submittingCreate || !createName.trim()} className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote">{submittingCreate ? "创建中" : "创建"}</button>
-          <button type="button" onClick={() => setCreateMode(null)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote">取消</button>
+          <input type="text" autoFocus value={createName} onChange={(e) => setCreateName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setCreateMode(null); }} placeholder={createMode === "dir" ? tr("新文件夹名称...", "New folder name...") : tr("新文件名（如 .env）...", "New file name (e.g. .env)...")} className="rw-input flex-1 py-1 text-footnote font-mono-code" />
+          <button type="submit" disabled={submittingCreate || !createName.trim()} className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote">{submittingCreate ? tr("创建中", "Creating...") : tr("创建", "Create")}</button>
+          <button type="button" onClick={() => setCreateMode(null)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote">{tr("取消", "Cancel")}</button>
         </form>
       )}
 
@@ -822,29 +871,42 @@ export function SftpView({
         {sortedRemoteEntries.length === 0 ? (
           !isTauri ? (
             <div className="p-3">
-              <WebPreviewNoticeCard compact featureTitle="纯 Rust russh-sftp 文件管理" featureDescription="支持目录书签、在线编辑、权限修改、进度条与取消传输，需在 Tauri 桌面端运行。" hostLabel={`${host.username}@${host.host}:${host.port}`} onGoToDeploy={onGoToDeploy} />
+              <WebPreviewNoticeCard
+                compact
+                featureTitle={tr("纯 Rust russh-sftp 文件管理", "Pure Rust russh-sftp File Manager")}
+                featureDescription={tr(
+                  "支持目录书签、在线编辑、权限修改、进度条与取消传输，需在 Tauri 桌面端运行。",
+                  "Bookmarks, inline editor, chmod, transfer progress & cancel — requires Tauri desktop app."
+                )}
+                hostLabel={`${host.username}@${host.host}:${host.port}`}
+                onGoToDeploy={onGoToDeploy}
+              />
             </div>
           ) : (
             <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-              {loadingRemote ? "正在读取远程目录..." : remoteFilter.trim() ? "当前筛选无匹配文件" : "目录为空或尚未连接"}
+              {loadingRemote
+                ? tr("正在读取远程目录...", "Loading remote directory...")
+                : remoteFilter.trim()
+                  ? tr("当前筛选无匹配文件", "No matching files")
+                  : tr("目录为空或尚未连接", "Empty directory or disconnected")}
             </div>
           )
         ) : (
           <table className="w-full border-collapse text-left font-mono-code text-caption">
-            <caption className="sr-only">远程目录内容</caption>
+            <caption className="sr-only">{tr("远程目录内容", "Remote directory contents")}</caption>
             <thead>
               <tr className="border-b text-[var(--text-muted)] sticky top-0 z-10" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
                 <th scope="col" aria-sort={sortBy.key === "name" ? (sortBy.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-3">
-                  <button type="button" onClick={() => toggleSort("name")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">名称</button>
+                  <button type="button" onClick={() => toggleSort("name")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">{tr("名称", "Name")}</button>
                 </th>
-                <th scope="col" className="py-1.5 px-2 font-medium hidden xl:table-cell">权限</th>
+                <th scope="col" className="py-1.5 px-2 font-medium hidden xl:table-cell">{tr("权限", "Perms")}</th>
                 <th scope="col" aria-sort={sortBy.key === "size" ? (sortBy.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-2 text-right">
-                  <button type="button" onClick={() => toggleSort("size")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">大小</button>
+                  <button type="button" onClick={() => toggleSort("size")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">{tr("大小", "Size")}</button>
                 </th>
                 <th scope="col" aria-sort={sortBy.key === "mtime" ? (sortBy.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-2 hidden md:table-cell">
-                  <button type="button" onClick={() => toggleSort("mtime")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">修改时间</button>
+                  <button type="button" onClick={() => toggleSort("mtime")} className="cursor-pointer font-medium hover:text-[var(--text-primary)]">{tr("修改时间", "Modified")}</button>
                 </th>
-                <th scope="col" className="py-1.5 px-2 text-right font-medium">操作</th>
+                <th scope="col" className="py-1.5 px-2 text-right font-medium">{tr("操作", "Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -867,7 +929,7 @@ export function SftpView({
                           <span className="truncate">{entry.name}</span>
                         </button>
                       ) : (
-                        <button type="button" onClick={() => onOpenEditRemote(entry)} className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate cursor-pointer" title="点击在线编辑文本文件">
+                        <button type="button" onClick={() => onOpenEditRemote(entry)} className="flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate cursor-pointer" title={tr("点击在线编辑文本文件", "Click to inspect/edit remote file")}>
                           <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
                           <span className="truncate">{entry.name}</span>
                         </button>
@@ -879,8 +941,8 @@ export function SftpView({
                     <td className="py-1.5 px-2 text-right whitespace-nowrap font-sans">
                       {isConfirmDel ? (
                         <div className="inline-flex items-center gap-1">
-                          <button type="button" onClick={() => { setConfirmDeletePath(null); void onDeleteRemote(entry); }} className="rw-btn rw-btn-danger py-0.5 px-1.5 text-micro">删除</button>
-                          <button type="button" onClick={() => setConfirmDeletePath(null)} className="rw-btn rw-btn-ghost py-0.5 px-1 text-micro">取消</button>
+                          <button type="button" onClick={() => { setConfirmDeletePath(null); void onDeleteRemote(entry); }} className="rw-btn rw-btn-danger py-0.5 px-1.5 text-micro">{tr("删除", "Delete")}</button>
+                          <button type="button" onClick={() => setConfirmDeletePath(null)} className="rw-btn rw-btn-ghost py-0.5 px-1 text-micro">{tr("取消", "Cancel")}</button>
                         </div>
                       ) : (
                         <div className="inline-flex items-center gap-0.5">
@@ -889,24 +951,24 @@ export function SftpView({
                               type="button"
                               onClick={() => onTailRemoteFile(entry.path)}
                               className="rw-btn rw-btn-ghost p-1"
-                              title="在日志中心实时查看 (Tail)"
-                              aria-label={`查看日志 ${entry.name}`}
+                              title={tr("在日志中心实时查看 (Tail)", "Tail in Log Center")}
+                              aria-label={tr(`查看日志 ${entry.name}`, `Tail ${entry.name}`)}
                             >
                               <ScrollText className="w-3 h-3 text-[var(--accent-cyan)]" />
                             </button>
                           )}
                           {!entry.isDir && (
-                            <button type="button" disabled={isBusy || !hasWorkspace} onClick={() => void onDownloadEntry(entry)} className="rw-btn rw-btn-ghost p-1" title="下载至本地工作区" aria-label={`下载 ${entry.name}`}>
+                            <button type="button" disabled={isBusy || !hasWorkspace} onClick={() => void onDownloadEntry(entry)} className="rw-btn rw-btn-ghost p-1" title={tr("下载至本地工作区", "Download to workspace")} aria-label={tr(`下载 ${entry.name}`, `Download ${entry.name}`)}>
                               <Download className="w-3 h-3" />
                             </button>
                           )}
-                          <button type="button" onClick={() => onOpenChmod(entry)} className="rw-btn rw-btn-ghost p-1" title="修改权限" aria-label="修改权限">
+                          <button type="button" onClick={() => onOpenChmod(entry)} className="rw-btn rw-btn-ghost p-1" title={tr("修改权限", "Permissions")} aria-label={tr("修改权限", "Permissions")}>
                             <Shield className="w-3 h-3" />
                           </button>
-                          <button type="button" onClick={() => { setRenamingPath(entry.path); setRenameDraft(entry.name); }} className="rw-btn rw-btn-ghost p-1" title="重命名" aria-label="重命名">
+                          <button type="button" onClick={() => { setRenamingPath(entry.path); setRenameDraft(entry.name); }} className="rw-btn rw-btn-ghost p-1" title={tr("重命名", "Rename")} aria-label={tr("重命名", "Rename")}>
                             <Edit3 className="w-3 h-3" />
                           </button>
-                          <button type="button" onClick={() => setConfirmDeletePath(entry.path)} className="rw-btn rw-btn-ghost p-1 hover:text-[var(--status-err)]" title="删除" aria-label="删除">
+                          <button type="button" onClick={() => setConfirmDeletePath(entry.path)} className="rw-btn rw-btn-ghost p-1 hover:text-[var(--status-err)]" title={tr("删除", "Delete")} aria-label={tr("删除", "Delete")}>
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
@@ -960,18 +1022,24 @@ export function SftpView({
             return (
               <div key={tx.transferId} className="flex items-center gap-3 text-caption font-mono-code">
                 <span className="shrink-0 font-sans font-medium" style={{ color: tx.direction === "upload" ? "var(--accent-primary)" : "var(--accent-cyan)" }}>
-                  {tx.direction === "upload" ? "上传" : "下载"}
+                  {tx.direction === "upload" ? tr("上传", "Upload") : tr("下载", "Download")}
                 </span>
                 <span className="truncate max-w-[180px] text-[var(--text-primary)]">{tx.name}</span>
                 <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "var(--bg-hover)" }}>
                   <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: tx.status === "failed" || tx.status === "cancelled" ? "var(--status-err)" : tx.status === "done" ? "var(--status-ok)" : "var(--accent-primary)", transition: "width 120ms linear" }} />
                 </div>
                 <span className="tabular-nums text-[var(--text-muted)] shrink-0">
-                  {tx.status === "running" ? `${pct}% · ${formatBytes(tx.speedBps)}/s` : tx.status === "done" ? "完成" : tx.status === "cancelled" ? "已取消" : "失败"}
+                  {tx.status === "running"
+                    ? `${pct}% · ${formatBytes(tx.speedBps)}/s`
+                    : tx.status === "done"
+                      ? tr("完成", "Done")
+                      : tx.status === "cancelled"
+                        ? tr("已取消", "Cancelled")
+                        : tr("失败", "Failed")}
                 </span>
                 {tx.status === "running" && (
                   <button type="button" onClick={() => onCancelTransfer(tx.transferId)} className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-micro font-sans text-[var(--status-err)]">
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 )}
               </div>

@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { DeployRecipeDto, DeployRecipeStep, HostProfileDto } from "@/types/riffwave";
 
 interface RecipeEditorModalProps {
@@ -22,43 +23,55 @@ interface RecipeEditorModalProps {
 
 interface RecipeStarterBlueprint {
   label: string;
+  labelEn: string;
   name: string;
+  nameEn: string;
   description: string;
+  descriptionEn: string;
   targetDir: string;
-  steps: Array<{ name: string; command: string }>;
+  steps: Array<{ name: string; nameEn: string; command: string }>;
 }
 
 const RECIPE_BLUEPRINTS: RecipeStarterBlueprint[] = [
   {
     label: "Docker Compose 发布",
+    labelEn: "Docker Compose",
     name: "生产 Docker Compose 滚动发布",
+    nameEn: "Production Docker Compose Rolling Deploy",
     description: "拉取最新代码并重建启动容器服务，发布后校验健康状态。",
+    descriptionEn: "Pull latest code, rebuild and restart containers, and verify health.",
     targetDir: "/srv/app",
     steps: [
-      { name: "拉取最新代码", command: "git pull --ff-only" },
-      { name: "构建并滚动重启容器", command: "docker compose up -d --build --remove-orphans" },
-      { name: "检查容器运行状态", command: "docker compose ps" },
+      { name: "拉取最新代码", nameEn: "Pull latest code", command: "git pull --ff-only" },
+      { name: "构建并滚动重启容器", nameEn: "Build & restart containers", command: "docker compose up -d --build --remove-orphans" },
+      { name: "检查容器运行状态", nameEn: "Check container status", command: "docker compose ps" },
     ],
   },
   {
     label: "Systemd 服务重启",
+    labelEn: "Systemd Service",
     name: "后端二进制构建与服务热重启",
+    nameEn: "Backend Release Build & Service Restart",
     description: "拉取仓库、执行发布构建并重启 systemd 守护进程。",
+    descriptionEn: "Sync repo, build release binary, and restart systemd service.",
     targetDir: "/opt/service",
     steps: [
-      { name: "同步远端分支", command: "git pull --ff-only" },
-      { name: "构建 Release 产物", command: "cargo build --release" },
-      { name: "重启 systemd 服务", command: "sudo systemctl restart app.service && sudo systemctl is-active app.service" },
+      { name: "同步远端分支", nameEn: "Sync remote branch", command: "git pull --ff-only" },
+      { name: "构建 Release 产物", nameEn: "Build release binary", command: "cargo build --release" },
+      { name: "重启 systemd 服务", nameEn: "Restart systemd service", command: "sudo systemctl restart app.service && sudo systemctl is-active app.service" },
     ],
   },
   {
     label: "前端静态站点部署",
+    labelEn: "Static Frontend",
     name: "前端构建并刷新 Nginx",
+    nameEn: "Frontend Build & Nginx Reload",
     description: "安装依赖、构建生产静态资源并校验重载 Nginx。",
+    descriptionEn: "Install dependencies, build static assets, validate and reload Nginx.",
     targetDir: "/var/www/site",
     steps: [
-      { name: "安装依赖并构建", command: "pnpm install --frozen-lockfile && pnpm build" },
-      { name: "校验并重载 Nginx", command: "sudo nginx -t && sudo systemctl reload nginx" },
+      { name: "安装依赖并构建", nameEn: "Install & build", command: "pnpm install --frozen-lockfile && pnpm build" },
+      { name: "校验并重载 Nginx", nameEn: "Test & reload Nginx", command: "sudo nginx -t && sudo systemctl reload nginx" },
     ],
   },
 ];
@@ -82,6 +95,7 @@ export function RecipeEditorModal({
   onSave,
   onDelete,
 }: RecipeEditorModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -165,10 +179,10 @@ export function RecipeEditorModal({
   }, [open, hostId, defaultHostId, hosts]);
 
   const applyBlueprint = (bp: RecipeStarterBlueprint) => {
-    setName(bp.name);
-    setDescription(bp.description);
+    setName(tr(bp.name, bp.nameEn));
+    setDescription(tr(bp.description, bp.descriptionEn));
     setTargetDir(bp.targetDir);
-    setSteps(bp.steps.map((s) => ({ uid: makeStepUid(), name: s.name, command: s.command })));
+    setSteps(bp.steps.map((s) => ({ uid: makeStepUid(), name: tr(s.name, s.nameEn), command: s.command })));
     setErrorMsg("");
   };
 
@@ -205,27 +219,32 @@ export function RecipeEditorModal({
     const trimmedName = name.trim();
     const trimmedDir = targetDir.trim() || "/";
     if (!trimmedName) {
-      setErrorMsg("请填写发布配方名称。");
+      setErrorMsg(tr("请填写发布配方名称。", "Please enter a recipe name."));
       return;
     }
 
     const validSteps: DeployRecipeStep[] = steps
       .map((s, i) => ({
-        name: s.name.trim() || `步骤 ${i + 1}`,
+        name: s.name.trim() || tr(`步骤 ${i + 1}`, `Step ${i + 1}`),
         command: s.command.trim(),
         status: "pending" as const,
       }))
       .filter((s) => s.command.length > 0);
 
     if (validSteps.length === 0) {
-      setErrorMsg("请至少填写一条要执行的远端 Shell 命令步骤。");
+      setErrorMsg(tr("请至少填写一条要执行的远端 Shell 命令步骤。", "Please add at least one remote shell command step."));
       return;
     }
 
     const dto: DeployRecipeDto = {
       id: editingRecipe?.id ?? `recipe-${Date.now()}`,
       name: trimmedName,
-      description: description.trim() || `在 ${trimmedDir} 顺序执行 ${validSteps.length} 个发布步骤`,
+      description:
+        description.trim() ||
+        tr(
+          `在 ${trimmedDir} 顺序执行 ${validSteps.length} 个发布步骤`,
+          `Run ${validSteps.length} deploy step(s) sequentially in ${trimmedDir}`
+        ),
       hostId: hostId.trim(),
       targetDir: trimmedDir,
       createCheckpointBeforeDeploy: createCheckpoint,
@@ -283,10 +302,13 @@ export function RecipeEditorModal({
           </div>
           <div className="min-w-0">
             <h2 id="recipe-editor-title" className="text-body font-semibold text-[var(--text-primary)] m-0">
-              {editingRecipe ? "编辑发布配方" : "新建发布配方"}
+              {editingRecipe ? tr("编辑发布配方", "Edit Deploy Recipe") : tr("新建发布配方", "New Deploy Recipe")}
             </h2>
             <p className="text-footnote text-[var(--text-muted)] m-0">
-              编排可复用的远端 SSH 发布步骤，可选发布前自动创建 Shadow Checkpoint
+              {tr(
+                "编排可复用的远端 SSH 发布步骤，可选发布前自动创建 Shadow Checkpoint",
+                "Orchestrate reusable remote SSH deploy steps with an optional pre-deploy Shadow Checkpoint"
+              )}
             </p>
           </div>
         </div>
@@ -294,7 +316,7 @@ export function RecipeEditorModal({
           type="button"
           onClick={onClose}
           className="rw-btn rw-btn-ghost p-1.5"
-          aria-label="关闭发布配方弹窗"
+          aria-label={tr("关闭发布配方弹窗", "Close recipe editor")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -306,7 +328,7 @@ export function RecipeEditorModal({
           {!editingRecipe && (
             <div className="space-y-1.5">
               <span className="text-footnote text-[var(--text-muted)] block">
-                快速套用常见发布蓝图（可自由修改）：
+                {tr("快速套用常见发布蓝图（可自由修改）：", "Quick-start from a blueprint (editable):")}
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {RECIPE_BLUEPRINTS.map((bp) => (
@@ -316,7 +338,7 @@ export function RecipeEditorModal({
                     onClick={() => applyBlueprint(bp)}
                     className="rw-btn text-footnote py-1 px-2.5"
                   >
-                    {bp.label}
+                    {tr(bp.label, bp.labelEn)}
                   </button>
                 ))}
               </div>
@@ -339,29 +361,33 @@ export function RecipeEditorModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                配方名称 <span className="text-[var(--status-err)]">*</span>
+                {tr("配方名称", "Recipe Name")} <span className="text-[var(--status-err)]">*</span>
               </span>
               <input
                 ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：生产 API 滚动发布"
+                placeholder={tr("例如：生产 API 滚动发布", "e.g. Production API Rolling Deploy")}
                 className="rw-input w-full"
               />
             </label>
 
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                目标服务器
+                {tr("目标服务器", "Target Server")}
               </span>
               <select
                 value={hostId}
                 onChange={(e) => setHostId(e.target.value)}
                 className="rw-input w-full"
               >
-                {hosts.length === 0 && <option value="">暂未添加主机（保存后可绑定）</option>}
-                {hosts.length > 0 && !hostId && <option value="">选择目标服务器...</option>}
+                {hosts.length === 0 && (
+                  <option value="">{tr("暂未添加主机（保存后可绑定）", "No hosts yet (bind after saving)")}</option>
+                )}
+                {hosts.length > 0 && !hostId && (
+                  <option value="">{tr("选择目标服务器...", "Select target server...")}</option>
+                )}
                 {hosts.map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name} ({h.username}@{h.host}:{h.port})
@@ -374,20 +400,20 @@ export function RecipeEditorModal({
           <div className="grid grid-cols-1 sm:grid-cols-[1.2fr_1fr] gap-3">
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                说明备注
+                {tr("说明备注", "Description")}
               </span>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="简述本次发布流水线的用途与影响范围"
+                placeholder={tr("简述本次发布流水线的用途与影响范围", "Briefly describe this deploy pipeline's purpose and scope")}
                 className="rw-input w-full"
               />
             </label>
 
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                远程工作目录
+                {tr("远程工作目录", "Remote Working Dir")}
               </span>
               <input
                 type="text"
@@ -414,10 +440,13 @@ export function RecipeEditorModal({
               />
               <div className="min-w-0">
                 <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                  发布前自动创建 Shadow Checkpoint 安全存档
+                  {tr("发布前自动创建 Shadow Checkpoint 安全存档", "Create Shadow Checkpoint before deploy")}
                 </div>
                 <div className="text-caption text-[var(--text-muted)]">
-                  零污染 Git 提交历史，线上异常时可随时回滚本地工作区代码
+                  {tr(
+                    "零污染 Git 提交历史，线上异常时可随时回滚本地工作区代码",
+                    "Zero Git history pollution; roll back local workspace anytime if deployment fails"
+                  )}
                 </div>
               </div>
             </div>
@@ -433,11 +462,14 @@ export function RecipeEditorModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-footnote font-semibold text-[var(--text-primary)]">
-                远端执行步骤（按序执行，共 {steps.length} 步）
+                {tr(
+                  `远端执行步骤（按序执行，共 ${steps.length} 步）`,
+                  `Remote Steps (sequential, ${steps.length} total)`
+                )}
               </span>
               <button type="button" onClick={addStep} className="rw-btn text-footnote py-1 px-2.5">
                 <Plus className="w-3.5 h-3.5" />
-                添加步骤
+                {tr("添加步骤", "Add Step")}
               </button>
             </div>
 
@@ -466,7 +498,7 @@ export function RecipeEditorModal({
                         type="text"
                         value={step.name}
                         onChange={(e) => updateStep(step.uid, { name: e.target.value })}
-                        placeholder={`步骤 ${idx + 1} 名称（如：构建镜像）`}
+                        placeholder={tr(`步骤 ${idx + 1} 名称（如：构建镜像）`, `Step ${idx + 1} name (e.g. Build image)`)}
                         className="rw-input flex-1 py-1 text-footnote"
                       />
                     </div>
@@ -477,8 +509,8 @@ export function RecipeEditorModal({
                         disabled={idx === 0}
                         onClick={() => moveStep(idx, -1)}
                         className="rw-btn rw-btn-ghost p-1"
-                        title="上移步骤"
-                        aria-label="上移步骤"
+                        title={tr("上移步骤", "Move step up")}
+                        aria-label={tr("上移步骤", "Move step up")}
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -487,8 +519,8 @@ export function RecipeEditorModal({
                         disabled={idx === steps.length - 1}
                         onClick={() => moveStep(idx, 1)}
                         className="rw-btn rw-btn-ghost p-1"
-                        title="下移步骤"
-                        aria-label="下移步骤"
+                        title={tr("下移步骤", "Move step down")}
+                        aria-label={tr("下移步骤", "Move step down")}
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -497,8 +529,8 @@ export function RecipeEditorModal({
                         disabled={steps.length <= 1}
                         onClick={() => removeStep(step.uid)}
                         className="rw-btn rw-btn-ghost p-1 text-[var(--status-err)]"
-                        title="删除此步骤"
-                        aria-label="删除此步骤"
+                        title={tr("删除此步骤", "Remove step")}
+                        aria-label={tr("删除此步骤", "Remove step")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -513,7 +545,10 @@ export function RecipeEditorModal({
                       type="text"
                       value={step.command}
                       onChange={(e) => updateStep(step.uid, { command: e.target.value })}
-                      placeholder="输入将在目标目录执行的 Shell 命令，如 docker compose up -d --build"
+                      placeholder={tr(
+                        "输入将在目标目录执行的 Shell 命令，如 docker compose up -d --build",
+                        "Shell command to run in target dir, e.g. docker compose up -d --build"
+                      )}
                       className="rw-input flex-1 py-1 font-mono-code text-footnote"
                     />
                   </div>
@@ -538,14 +573,14 @@ export function RecipeEditorModal({
                     onClick={() => void handleConfirmDelete()}
                     className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
                   >
-                    {deleting ? "删除中..." : "确认删除配方"}
+                    {deleting ? tr("删除中...", "Deleting...") : tr("确认删除配方", "Confirm Delete")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -555,17 +590,21 @@ export function RecipeEditorModal({
                   className="rw-btn rw-btn-ghost text-[var(--status-err)] py-1 px-2 text-footnote"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  删除配方
+                  {tr("删除配方", "Delete Recipe")}
                 </button>
               ))}
           </div>
 
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="rw-btn">
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button type="submit" disabled={saving} className="rw-btn rw-btn-primary">
-              {saving ? "保存中..." : editingRecipe ? "保存修改" : "创建发布配方"}
+              {saving
+                ? tr("保存中...", "Saving...")
+                : editingRecipe
+                  ? tr("保存修改", "Save Changes")
+                  : tr("创建发布配方", "Create Recipe")}
             </button>
           </div>
         </div>

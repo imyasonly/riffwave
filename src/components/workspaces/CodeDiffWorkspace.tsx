@@ -29,6 +29,8 @@ import {
   splitFileForFs,
   toWorkspaceRelativePath,
 } from "@/lib/file-path";
+import { useI18n } from "@/lib/i18n";
+import { t } from "@/lib/i18n-core";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   FileStatusEntry,
@@ -241,7 +243,7 @@ function makeDiffTab(
   const targetPath = right.path || left.path || "";
   const defaultTitle =
     title ||
-    (targetPath ? `差异: ${getFileName(targetPath)}` : "文本比对");
+    (targetPath ? t(`差异: ${getFileName(targetPath)}`, `Diff: ${getFileName(targetPath)}`) : t("文本比对", "Text Compare"));
   return {
     id,
     kind: "diff",
@@ -349,6 +351,7 @@ export function CodeDiffWorkspace() {
     agentEditingPaths,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
 
   const gitRepoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
   const [justSavedPaths, setJustSavedPaths] = useState<Record<string, boolean>>({});
@@ -668,8 +671,8 @@ export function CodeDiffWorkspace() {
 
   const workspaceName = useMemo(() => {
     const parts = workspacePath.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] || workspacePath || "工作区";
-  }, [workspacePath]);
+    return parts[parts.length - 1] || workspacePath || tr("工作区", "Workspace");
+  }, [workspacePath, tr]);
 
   const totalTreeFiles = useMemo(() => countTreeFiles(tree), [tree]);
 
@@ -874,7 +877,7 @@ export function CodeDiffWorkspace() {
         setTree([]);
         notify(
           "error",
-          "加载文件树失败",
+          tr("加载文件树失败", "Failed to load file tree"),
           err instanceof Error ? err.message : String(err)
         );
       }
@@ -1118,18 +1121,18 @@ export function CodeDiffWorkspace() {
   const handleCompareWithSaved = useCallback(
     (path: string, paneId?: EditorPaneId) => {
       openDiffTab(
-        { kind: "disk", path, label: `${getFileName(path)} (已保存)` },
-        { kind: "buffer", path, label: `${getFileName(path)} (编辑中)` },
-        { title: `未保存: ${getFileName(path)}`, paneId }
+        { kind: "disk", path, label: `${getFileName(path)} (${tr("已保存", "Saved")})` },
+        { kind: "buffer", path, label: `${getFileName(path)} (${tr("编辑中", "Draft")})` },
+        { title: `${tr("未保存", "Unsaved")}: ${getFileName(path)}`, paneId }
       );
     },
-    [openDiffTab]
+    [openDiffTab, tr]
   );
 
   const handleCompareWithGitHead = useCallback(
     (path: string, paneId?: EditorPaneId) => {
       if (!hasWorkspace || isAbsoluteFilePath(path)) {
-        notify("info", "外部独立文件不支持与 Git HEAD 对比");
+        notify("info", tr("外部独立文件不支持与 Git HEAD 对比", "External files cannot be compared with Git HEAD"));
         return;
       }
       const hasDirty = dirtyPaths.has(path);
@@ -1138,12 +1141,12 @@ export function CodeDiffWorkspace() {
         {
           kind: hasDirty ? "buffer" : "disk",
           path,
-          label: `${getFileName(path)} (${hasDirty ? "缓冲区" : "工作区"})`,
+          label: `${getFileName(path)} (${hasDirty ? tr("缓冲区", "Buffer") : tr("工作区", "Working Tree")})`,
         },
         { title: `HEAD: ${getFileName(path)}`, paneId }
       );
     },
-    [dirtyPaths, hasWorkspace, notify, openDiffTab]
+    [dirtyPaths, hasWorkspace, notify, openDiffTab, tr]
   );
 
   const preview = useMemo(() => {
@@ -1157,12 +1160,12 @@ export function CodeDiffWorkspace() {
   useEffect(() => {
     if (!preview) return;
     if (preview.error) {
-      notify("warn", "无法预览补丁", preview.error);
+      notify("warn", tr("无法预览补丁", "Cannot preview patch"), preview.error);
       setPendingPatch(null);
       return;
     }
     setMaximizedGitView(null);
-  }, [preview, notify, setPendingPatch]);
+  }, [preview, notify, setPendingPatch, tr]);
 
   const currentPatch = useRef(pendingPatch);
   currentPatch.current = pendingPatch;
@@ -1170,11 +1173,11 @@ export function CodeDiffWorkspace() {
     // 先核对全部文件。任一文件失效时不向任何编辑器写入内容。
     const prepared: Record<string, EditorBufferState> = {};
     for (const { path, blocks } of accepted) {
-      if (pendingPatch !== currentPatch.current) throw new Error("预览已关闭");
+      if (pendingPatch !== currentPatch.current) throw new Error(tr("预览已关闭", "Preview closed"));
       const prior = buffersRef.current[path];
-      if (prior?.readOnly || prior?.loading || savingPathsRef.current[path]) throw new Error(`${path} 正在读写或只读`);
+      if (prior?.readOnly || prior?.loading || savingPathsRef.current[path]) throw new Error(tr(`${path} 正在读写或只读`, `${path} is busy or read-only`));
       const full = await riffwaveApi.readFullFileText(workspacePath, path);
-      if (prior?.loaded && prior.savedContent !== full.content) throw new Error(`${path} 的磁盘内容已变化，请刷新`);
+      if (prior?.loaded && prior.savedContent !== full.content) throw new Error(tr(`${path} 的磁盘内容已变化，请刷新`, `${path} changed on disk; please refresh`));
       const original = prior?.loaded ? prior.draftContent : full.content;
       try {
         prepared[path] = {
@@ -1185,18 +1188,18 @@ export function CodeDiffWorkspace() {
       } catch (error) {
         throw new Error(`${path} · ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (prior !== buffersRef.current[path]) throw new Error(`${path} 的编辑内容已变化，请重试`);
+      if (prior !== buffersRef.current[path]) throw new Error(tr(`${path} 的编辑内容已变化，请重试`, `${path} buffer changed; please retry`));
     }
     if (pendingPatch !== currentPatch.current || hydratedWorkspaceRef.current !== workspacePath || accepted.some(({ path }) =>
       buffersRef.current[path] !== buffers[path] || savingPathsRef.current[path])) {
-      throw new Error("编辑器已变化，请重新检查补丁");
+      throw new Error(tr("编辑器已变化，请重新检查补丁", "Editor state changed; please re-check the patch"));
     }
     setBuffers((prev) => ({ ...prev, ...prepared }));
     for (const { path, blocks } of [...accepted].reverse()) {
       openFile(path, { line: blocks[0].start + 1, prepared: true });
       scheduleAutoSave(path);
     }
-    notify("success", `已将补丁应用到 ${accepted.length} 个编辑器`);
+    notify("success", tr(`已将补丁应用到 ${accepted.length} 个编辑器`, `Applied patch to ${accepted.length} editors`));
   };
 
   // Drain queued standalone / OS "Open With" files once CodeDiffWorkspace is ready
@@ -1584,7 +1587,7 @@ export function CodeDiffWorkspace() {
           });
         }, 1200);
         if (!opts?.silent) {
-          notify("success", "文件已保存", path);
+          notify("success", tr("文件已保存", "File saved"), path);
         }
         void loadFileWindow(path, 1, 120);
         if (hasWorkspace && (!isExternal || changesByPath.has(path))) {
@@ -1594,14 +1597,14 @@ export function CodeDiffWorkspace() {
       } catch (err) {
         notify(
           "error",
-          "保存文件失败",
+          tr("保存文件失败", "Failed to save file"),
           err instanceof Error ? err.message : String(err)
         );
       } finally {
         setSavingPaths((prev) => ({ ...prev, [path]: false }));
       }
     },
-    [workspacePath, hasWorkspace, preferences, notify, loadFileWindow, refreshGitStatus, changesByPath]
+    [workspacePath, hasWorkspace, preferences, notify, loadFileWindow, refreshGitStatus, changesByPath, tr]
   );
 
   // Clean up pending auto-save timers on unmount or mode change
@@ -1713,9 +1716,9 @@ export function CodeDiffWorkspace() {
           [path]: { ...cur, draftContent: cur.savedContent },
         };
       });
-      notify("info", "已还原未保存修改", getFileName(path));
+      notify("info", tr("已还原未保存修改", "Reverted unsaved changes"), getFileName(path));
     },
-    [notify]
+    [notify, tr]
   );
 
   // Explorer CRUD callbacks
@@ -1725,12 +1728,12 @@ export function CodeDiffWorkspace() {
         await riffwaveApi.createFile(workspacePath, relativePath, "");
         await loadTree();
         openFile(relativePath);
-        notify("success", "已创建文件", relativePath);
+        notify("success", tr("已创建文件", "File created"), relativePath);
       } catch (err) {
-        notify("error", "创建文件失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("创建文件失败", "Failed to create file"), err instanceof Error ? err.message : String(err));
       }
     },
-    [workspacePath, loadTree, openFile, notify]
+    [workspacePath, loadTree, openFile, notify, tr]
   );
 
   const handleCreateDir = useCallback(
@@ -1739,12 +1742,12 @@ export function CodeDiffWorkspace() {
         await riffwaveApi.createDir(workspacePath, relativePath);
         await loadTree();
         setExpandedDirs((prev) => ({ ...prev, [relativePath]: true }));
-        notify("success", "已创建目录", relativePath);
+        notify("success", tr("已创建目录", "Folder created"), relativePath);
       } catch (err) {
-        notify("error", "创建目录失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("创建目录失败", "Failed to create folder"), err instanceof Error ? err.message : String(err));
       }
     },
-    [workspacePath, loadTree, notify]
+    [workspacePath, loadTree, notify, tr]
   );
 
   const handleCopyEntry = useCallback(
@@ -1757,12 +1760,12 @@ export function CodeDiffWorkspace() {
         if (destParent) {
           setExpandedDirs((prev) => ({ ...prev, [destParent]: true }));
         }
-        notify("success", res.isDir ? "已复制文件夹" : "已复制文件", res.path);
+        notify("success", res.isDir ? tr("已复制文件夹", "Folder copied") : tr("已复制文件", "File copied"), res.path);
       } catch (err) {
-        notify("error", "复制失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("复制失败", "Copy failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [workspacePath, loadTree, refreshGitStatus, notify]
+    [workspacePath, loadTree, refreshGitStatus, notify, tr]
   );
 
   const handleRenamePath = useCallback(
@@ -1771,8 +1774,16 @@ export function CodeDiffWorkspace() {
         await riffwaveApi.renamePath(workspacePath, oldPath, newPath);
         await loadTree();
         void refreshGitStatus();
+        // Cancel any pending auto-save timer on oldPath to prevent resurrecting the old filename
+        const oldNorm = oldPath.replace(/\\/g, "/");
+        for (const [k, timerId] of autoSaveTimersRef.current.entries()) {
+          if (k === oldPath || k === oldNorm || k.startsWith(`${oldNorm}/`)) {
+            window.clearTimeout(timerId);
+            autoSaveTimersRef.current.delete(k);
+          }
+        }
         // Remap open tabs & buffer key
-        const oldId = `file:${oldPath.replace(/\\/g, "/")}`;
+        const oldId = `file:${oldNorm}`;
         const newNorm = newPath.replace(/\\/g, "/");
         const newId = `file:${newNorm}`;
         setPanes((prev) => {
@@ -1792,12 +1803,12 @@ export function CodeDiffWorkspace() {
           delete copy[oldPath];
           return copy;
         });
-        notify("success", "已重命名", `${oldPath} → ${newPath}`);
+        notify("success", tr("已重命名", "Renamed"), `${oldPath} → ${newPath}`);
       } catch (err) {
-        notify("error", "重命名失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("重命名失败", "Rename failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [workspacePath, loadTree, refreshGitStatus, notify]
+    [workspacePath, loadTree, refreshGitStatus, notify, tr]
   );
 
   const handleDeletePath = useCallback(
@@ -1807,6 +1818,26 @@ export function CodeDiffWorkspace() {
         await loadTree();
         void refreshGitStatus();
         const norm = relativePath.replace(/\\/g, "/");
+        // Cancel pending auto-save timers & prune buffers so deleted files are never resurrected
+        for (const [k, timerId] of autoSaveTimersRef.current.entries()) {
+          const kn = k.replace(/\\/g, "/");
+          if (kn === norm || kn.startsWith(`${norm}/`)) {
+            window.clearTimeout(timerId);
+            autoSaveTimersRef.current.delete(k);
+          }
+        }
+        setBuffers((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const k of Object.keys(next)) {
+            const kn = k.replace(/\\/g, "/");
+            if (kn === norm || kn.startsWith(`${norm}/`)) {
+              delete next[k];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
         setPanes((prev) => {
           const prune = (p: PaneState): PaneState => {
             const nextTabs = p.tabs.filter(
@@ -1819,12 +1850,12 @@ export function CodeDiffWorkspace() {
           };
           return { left: prune(prev.left), right: prune(prev.right) };
         });
-        notify("success", "已删除", relativePath);
+        notify("success", tr("已删除", "Deleted"), relativePath);
       } catch (err) {
-        notify("error", "删除失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("删除失败", "Delete failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [workspacePath, loadTree, refreshGitStatus, notify]
+    [workspacePath, loadTree, refreshGitStatus, notify, tr]
   );
 
   // Subscribe cleanly to all KeymapContext `code.*` actions (routed to focused pane, only while visible)
@@ -1833,7 +1864,7 @@ export function CodeDiffWorkspace() {
     const unsubs = [
       subscribeAction("code.findInFiles", () => {
         if (!hasWorkspace) {
-          notify("info", "跨文件搜索需要先打开本地项目目录");
+          notify("info", tr("跨文件搜索需要先打开本地项目目录", "Open a local project folder to search across files"));
           return true;
         }
         setFindModal({ open: true, mode: "search", initialScopePath: null });
@@ -1841,7 +1872,7 @@ export function CodeDiffWorkspace() {
       }),
       subscribeAction("code.replaceInFiles", () => {
         if (!hasWorkspace) {
-          notify("info", "跨文件替换需要先打开本地项目目录");
+          notify("info", tr("跨文件替换需要先打开本地项目目录", "Open a local project folder to replace across files"));
           return true;
         }
         setFindModal({ open: true, mode: "replace", initialScopePath: null });
@@ -1849,7 +1880,7 @@ export function CodeDiffWorkspace() {
       }),
       subscribeAction("code.quickOpen", () => {
         if (!hasWorkspace) {
-          notify("info", "快速打开项目文件需要先打开本地项目目录");
+          notify("info", tr("快速打开项目文件需要先打开本地项目目录", "Open a local project folder to quick open files"));
           return true;
         }
         setQuickOpenOpen(true);
@@ -1914,11 +1945,11 @@ export function CodeDiffWorkspace() {
       subscribeAction("code.closeTab", () => {
         if (focusedTab) {
           if (focusedTab.pinned) {
-            notify("info", "该标签已固定，请先取消固定后再关闭");
+            notify("info", tr("该标签已固定，请先取消固定后再关闭", "Tab is pinned — unpin before closing"));
             return true;
           }
           if (dirtyPaths.has(editableTabPath(focusedTab) ?? "")) {
-            notify("warn", "有未保存的修改，请先保存或在标签上确认关闭");
+            notify("warn", tr("有未保存的修改，请先保存或在标签上确认关闭", "Unsaved changes — save or confirm close on the tab"));
             return true;
           }
           handleCloseTab(focusedPane, focusedTab.id);
@@ -1942,7 +1973,7 @@ export function CodeDiffWorkspace() {
             handleCompareWithGitHead(focusedTab.path, focusedPane);
           }
         } else {
-          openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: "文本比对" });
+          openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: tr("文本比对", "Text Compare") });
         }
         return true;
       }),
@@ -1995,17 +2026,20 @@ export function CodeDiffWorkspace() {
       const excerpt = content.slice(0, 6500).replace(/[\uD800-\uDBFF]$/, "");
       const end = start + excerpt.replace(/\r?\n$/, "").split(/\r?\n/).length - 1;
       const clipped = content.length > excerpt.length || start > 1 || end < total;
-      const state = dirtyPaths.has(path) ? "含未保存修改" : "磁盘版本";
+      const state = dirtyPaths.has(path) ? tr("含未保存修改", "unsaved edits") : tr("磁盘版本", "on disk");
       handoffToAi(buildCodeDiagnostic({
-        title: `代码审阅：${getFileName(path)}`,
-        summary: `${path} · L${start}–${end} · ${state}${clipped ? " · 仅节选" : ""}`,
+        title: tr(`代码审阅：${getFileName(path)}`, `Code Review: ${getFileName(path)}`),
+        summary: `${path} · L${start}–${end} · ${state}${clipped ? tr(" · 仅节选", " · excerpt") : ""}`,
         filePath: path,
         excerpt,
         metadata: { language, startLine: String(start), endLine: String(end) },
-        suggestedPromptZh: `请审查 ${path} 第 ${start}–${end} 行的潜在缺陷与边界情况，并给出改进建议。`,
+        suggestedPromptZh: tr(
+          `请审查 ${path} 第 ${start}–${end} 行的潜在缺陷与边界情况，并给出改进建议。`,
+          `Please review ${path} lines ${start}–${end} for potential bugs, edge cases, and suggested improvements.`
+        ),
       }));
     },
-    [buffers, windowDataMap, dirtyPaths, handoffToAi]
+    [buffers, windowDataMap, dirtyPaths, handoffToAi, tr]
   );
 
   const handleHandoffDiffToAi = useCallback(
@@ -2019,26 +2053,32 @@ export function CodeDiffWorkspace() {
         }
       }
       const diag = buildCodeDiagnostic({
-        title: `差异分析：${leftLabel} → ${rightLabel}`,
-        summary: `共 +${diff.additions} 行新增，-${diff.deletions} 行删除（${diff.hunks.length} 个变更块）`,
+        title: tr(`差异分析：${leftLabel} → ${rightLabel}`, `Diff Analysis: ${leftLabel} → ${rightLabel}`),
+        summary: tr(
+          `共 +${diff.additions} 行新增，-${diff.deletions} 行删除（${diff.hunks.length} 个变更块）`,
+          `+${diff.additions} additions, -${diff.deletions} deletions (${diff.hunks.length} hunks)`
+        ),
         filePath: activeFilePath ?? undefined,
         excerpt: lines.join("\n").slice(0, 6500),
         metadata: {
           additions: String(diff.additions),
           deletions: String(diff.deletions),
         },
-        suggestedPromptZh: "请逐块审查这段差异的变更影响、回归风险与边界条件。",
+        suggestedPromptZh: tr(
+          "请逐块审查这段差异的变更影响、回归风险与边界条件。",
+          "Please review each hunk of this diff for change impact, regression risk, and edge cases."
+        ),
       });
       handoffToAi(diag);
     },
-    [activeFilePath, handoffToAi]
+    [activeFilePath, handoffToAi, tr]
   );
 
   const openReview = useCallback((source: ReviewSource, target: EditorPaneId) => {
     const id = "review:" + JSON.stringify(source);
-    const name = source.kind === "working" ? "全部变更" :
+    const name = source.kind === "working" ? tr("全部变更", "All Changes") :
       source.kind === "commit" ? source.oid.slice(0, 8) :
-      source.kind === "compare" ? source.label : "快照 " + source.refName.split("/").pop();
+      source.kind === "compare" ? source.label : tr("快照 ", "Snapshot ") + source.refName.split("/").pop();
     setMaximizedGitView(null);
     setFocusedPane(target);
     setPanes((prev) => {
@@ -2047,7 +2087,7 @@ export function CodeDiffWorkspace() {
       const tabs = pane.tabs.some((t) => t.id === id) ? pane.tabs : [...pane.tabs, tab];
       return { ...prev, [target]: { ...pane, tabs, activeTabId: id, activeSymbol: null } };
     });
-  }, []);
+  }, [tr]);
 
   useEffect(() => {
     if (!pendingReview || !isWorkspaceVisible) return;
@@ -2075,7 +2115,7 @@ export function CodeDiffWorkspace() {
             <FileCode2 className="w-7 h-7 shrink-0 text-[var(--accent-primary)]" />
             <div className="min-w-0">
               <h3 className="text-title font-semibold truncate" title={workspacePath}>
-                {workspaceName || "代码与差异"}
+                {workspaceName || tr("代码与差异", "Code & Diff")}
               </h3>
               <div className="flex items-center gap-2 mt-1 text-footnote text-[var(--text-muted)]">
                 {gitStatus && (
@@ -2084,18 +2124,18 @@ export function CodeDiffWorkspace() {
                     <span className="truncate">{gitStatus.branch || "HEAD"}</span>
                   </span>
                 )}
-                {hasWorkspace && isTauri && <span className="shrink-0">已载入 {totalTreeFiles.toLocaleString()} 个文件</span>}
-                {!isTauri && !gitStatus && <span>浏览器预览支持粘贴文本比对，本地文件请在桌面端打开</span>}
+                {hasWorkspace && isTauri && <span className="shrink-0">{tr(`已载入 ${totalTreeFiles.toLocaleString()} 个文件`, `${totalTreeFiles.toLocaleString()} files loaded`)}</span>}
+                {!isTauri && !gitStatus && <span>{tr("浏览器预览支持粘贴文本比对，本地文件请在桌面端打开", "Browser preview supports text compare; open desktop app for local files")}</span>}
               </div>
             </div>
           </div>
           {gitStatus && (
             <div className="flex items-center flex-wrap gap-2 border-y border-[var(--border-subtle)] py-3 text-footnote">
-              <span className="text-[var(--status-ok)]">{review.totalStaged} 已暂存</span>
-              <span className="text-[var(--text-secondary)] mr-auto">{review.totalUnstaged} 未暂存</span>
+              <span className="text-[var(--status-ok)]">{tr(`${review.totalStaged} 已暂存`, `${review.totalStaged} staged`)}</span>
+              <span className="text-[var(--text-secondary)] mr-auto">{tr(`${review.totalUnstaged} 未暂存`, `${review.totalUnstaged} unstaged`)}</span>
               {review.conflicts > 0 && (
                 <button className="rw-btn text-[var(--status-err)]" onClick={() => setBottomDockPanel("conflicts")}>
-                  处理 {review.conflicts} 个冲突
+                  {tr(`处理 ${review.conflicts} 个冲突`, `Resolve ${review.conflicts} conflicts`)}
                 </button>
               )}
               {first && (
@@ -2105,10 +2145,10 @@ export function CodeDiffWorkspace() {
                   openGitDiffTab({ mode: "working", ...first }, paneId);
                 }}>
                   <GitCompareArrows className="w-3.5 h-3.5" />
-                  {reviewFilter.trim() ? "审阅筛选结果" : "开始审阅"}
+                  {reviewFilter.trim() ? tr("审阅筛选结果", "Review Filtered") : tr("开始审阅", "Start Review")}
                 </button>
               )}
-              <button className="rw-btn" onClick={() => setBottomDockPanel("history")}>提交历史</button>
+              <button className="rw-btn" onClick={() => setBottomDockPanel("history")}>{tr("提交历史", "History")}</button>
             </div>
           )}
           <div className="flex flex-wrap gap-2">
@@ -2116,28 +2156,28 @@ export function CodeDiffWorkspace() {
               <>
                 <button type="button" onClick={() => setQuickOpenOpen(true)} className="rw-btn text-footnote">
                   <Search className="w-3.5 h-3.5" />
-                  快速打开 <kbd className="text-[var(--text-muted)]">{formatShortcut("code.quickOpen")}</kbd>
+                  {tr("快速打开", "Quick Open")} <kbd className="text-[var(--text-muted)]">{formatShortcut("code.quickOpen")}</kbd>
                 </button>
                 <button type="button" onClick={() => setFindModal({ open: true, mode: "search", initialScopePath: null })} className="rw-btn text-footnote">
-                  全文搜索 <kbd className="text-[var(--text-muted)]">{formatShortcut("code.findInFiles")}</kbd>
+                  {tr("全文搜索", "Find in Files")} <kbd className="text-[var(--text-muted)]">{formatShortcut("code.findInFiles")}</kbd>
                 </button>
               </>
             )}
             <button type="button" className="rw-btn text-footnote"
-              onClick={() => openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: "文本比对", paneId })}>
-              <GitCompareArrows className="w-3.5 h-3.5" />新建差异比对
+              onClick={() => openDiffTab({ kind: "paste", text: "" }, { kind: "paste", text: "" }, { title: tr("文本比对", "Text Compare"), paneId })}>
+              <GitCompareArrows className="w-3.5 h-3.5" />{tr("新建差异比对", "New Diff Compare")}
             </button>
           </div>
           {resume.length > 0 && (
             <section>
-              <h4 className="mb-1 text-caption text-[var(--text-muted)] font-medium">继续编辑</h4>
+              <h4 className="mb-1 text-caption text-[var(--text-muted)] font-medium">{tr("继续编辑", "Resume Editing")}</h4>
               {resume.map((path) => (
                 <button key={path} type="button" title={path} onClick={() => openFile(path, { paneId })}
                   className="w-full flex items-center gap-2 text-left h-8 px-2 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] cursor-pointer">
                   <FileTypeIcon path={path} />
                   <span className="text-footnote font-mono-code truncate">{getFileName(path)}</span>
                   <span className="flex-1 min-w-0 truncate text-caption text-[var(--text-muted)]">{getPathDirname(path)}</span>
-                  {dirtyPaths.has(path) && <span className="shrink-0 text-caption text-[var(--status-warn)]">未保存</span>}
+                  {dirtyPaths.has(path) && <span className="shrink-0 text-caption text-[var(--status-warn)]">{tr("未保存", "Unsaved")}</span>}
                 </button>
               ))}
             </section>
@@ -2238,7 +2278,7 @@ export function CodeDiffWorkspace() {
             onCompareWithGitHead={(path) => handleCompareWithGitHead(path, paneId)}
             onCopyRelativePath={(path) => {
               void navigator.clipboard.writeText(path).catch(() => {});
-              notify("info", "已复制相对路径", path);
+              notify("info", tr("已复制相对路径", "Copied relative path"), path);
             }}
             onReopenClosedTab={handleReopenClosedTab}
             onFocusPane={() => setFocusedPane(paneId)}
@@ -2384,8 +2424,8 @@ export function CodeDiffWorkspace() {
                             ...t,
                             path: titlePath,
                             name: titlePath
-                              ? `差异: ${getFileName(titlePath)}`
-                              : "文本比对",
+                              ? tr(`差异: ${getFileName(titlePath)}`, `Diff: ${getFileName(titlePath)}`)
+                              : tr("文本比对", "Text Compare"),
                             diff: next,
                           }
                         : t
@@ -2633,8 +2673,14 @@ export function CodeDiffWorkspace() {
               onHandoffToAi={() => handleHandoffFileToAi(activeTab.path)}
               onAskAiSelection={(payload) => {
                 const diag = buildCodeDiagnostic({
-                  title: `选区询问：${getFileName(payload.path)} (L${payload.startLine}-L${payload.endLine})`,
-                  summary: `${payload.path} · 第 ${payload.startLine}–${payload.endLine} 行（${payload.language}）${payload.truncated ? " · 已截断" : ""}`,
+                  title: tr(
+                    `选区询问：${getFileName(payload.path)} (L${payload.startLine}-L${payload.endLine})`,
+                    `Ask AI: ${getFileName(payload.path)} (L${payload.startLine}-L${payload.endLine})`
+                  ),
+                  summary: tr(
+                    `${payload.path} · 第 ${payload.startLine}–${payload.endLine} 行（${payload.language}）${payload.truncated ? " · 已截断" : ""}`,
+                    `${payload.path} · Lines ${payload.startLine}–${payload.endLine} (${payload.language})${payload.truncated ? " · truncated" : ""}`
+                  ),
                   filePath: payload.path,
                   excerpt: payload.excerpt,
                   metadata: {
@@ -2642,7 +2688,10 @@ export function CodeDiffWorkspace() {
                     startLine: String(payload.startLine),
                     endLine: String(payload.endLine),
                   },
-                  suggestedPromptZh: `请解释并优化 ${payload.path} 第 ${payload.startLine}–${payload.endLine} 行这段代码：`,
+                  suggestedPromptZh: tr(
+                    `请解释并优化 ${payload.path} 第 ${payload.startLine}–${payload.endLine} 行这段代码：`,
+                    `Please explain and optimize ${payload.path} lines ${payload.startLine}–${payload.endLine}:`
+                  ),
                 });
                 handoffToAi(diag);
               }}
@@ -2754,7 +2803,7 @@ export function CodeDiffWorkspace() {
     (relPath: string, tab: "history" | "blame") => {
       const target = resolveGitTargetForWorkspacePath(relPath);
       if (!target) {
-        notify("info", "当前路径不在 Git 仓库内", relPath);
+        notify("info", tr("当前路径不在 Git 仓库内", "Path is outside any Git repository"), relPath);
         return;
       }
       setHistoryModal({
@@ -2764,61 +2813,61 @@ export function CodeDiffWorkspace() {
         repoRoot: target.repoRoot,
       });
     },
-    [resolveGitTargetForWorkspacePath, notify]
+    [resolveGitTargetForWorkspacePath, notify, tr]
   );
 
   const handleExplorerGitStage = useCallback(
     async (relPath: string) => {
       const target = resolveGitTargetForWorkspacePath(relPath);
       if (!target || !target.repoRelPath) {
-        notify("info", "当前文件不在 Git 仓库内", relPath);
+        notify("info", tr("当前文件不在 Git 仓库内", "File is outside any Git repository"), relPath);
         return;
       }
       try {
         await riffwaveApi.gitStageFile(target.repoRoot, target.repoRelPath);
         await handleAfterGitMutation([target.repoRelPath], false, target.repoRoot);
-        notify("success", "已暂存文件", target.repoRelPath);
+        notify("success", tr("已暂存文件", "Staged file"), target.repoRelPath);
       } catch (err) {
-        notify("error", "暂存失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("暂存失败", "Stage failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify, tr]
   );
 
   const handleExplorerGitUnstage = useCallback(
     async (relPath: string) => {
       const target = resolveGitTargetForWorkspacePath(relPath);
       if (!target || !target.repoRelPath) {
-        notify("info", "当前文件不在 Git 仓库内", relPath);
+        notify("info", tr("当前文件不在 Git 仓库内", "File is outside any Git repository"), relPath);
         return;
       }
       try {
         await riffwaveApi.gitUnstageFile(target.repoRoot, target.repoRelPath);
         await handleAfterGitMutation([target.repoRelPath], false, target.repoRoot);
-        notify("info", "已取消暂存", target.repoRelPath);
+        notify("info", tr("已取消暂存", "Unstaged file"), target.repoRelPath);
       } catch (err) {
-        notify("error", "取消暂存失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("取消暂存失败", "Unstage failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify, tr]
   );
 
   const handleExplorerGitDiscard = useCallback(
     async (relPath: string) => {
       const target = resolveGitTargetForWorkspacePath(relPath);
       if (!target || !target.repoRelPath) {
-        notify("info", "当前文件不在 Git 仓库内", relPath);
+        notify("info", tr("当前文件不在 Git 仓库内", "File is outside any Git repository"), relPath);
         return;
       }
       try {
         await riffwaveApi.gitDiscardFile(target.repoRoot, target.repoRelPath);
         await handleAfterGitMutation([target.repoRelPath], true, target.repoRoot);
-        notify("info", "已撤销未暂存修改", target.repoRelPath);
+        notify("info", tr("已撤销未暂存修改", "Discarded unstaged changes"), target.repoRelPath);
       } catch (err) {
-        notify("error", "撤销修改失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("撤销修改失败", "Discard failed"), err instanceof Error ? err.message : String(err));
       }
     },
-    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify]
+    [resolveGitTargetForWorkspacePath, handleAfterGitMutation, notify, tr]
   );
 
   const activeGitDiffMeta =
@@ -2959,7 +3008,7 @@ export function CodeDiffWorkspace() {
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
                 <span className="text-footnote font-semibold text-[var(--text-primary)] truncate">
-                  已打开的外部文件
+                  {tr("已打开的外部文件", "Open External Files")}
                 </span>
                 {isTauri && (
                   <button
@@ -2968,14 +3017,14 @@ export function CodeDiffWorkspace() {
                     className="rw-btn py-0.5 px-2 text-caption"
                   >
                     <FileText className="w-3 h-3" />
-                    打开
+                    {tr("打开", "Open")}
                   </button>
                 )}
               </div>
               <div className="flex-1 overflow-y-auto rw-scroll p-2 space-y-1">
                 {standaloneFiles.length === 0 ? (
                   <div className="py-8 px-3 text-center text-caption text-[var(--text-muted)]">
-                    暂无已打开的外部文件
+                    {tr("暂无已打开的外部文件", "No open external files")}
                   </div>
                 ) : (
                   standaloneFiles.map((fp) => {
@@ -3011,7 +3060,7 @@ export function CodeDiffWorkspace() {
                             type="button"
                             onClick={() => handleCloseTab(focusedPane, `file:${norm}`)}
                             className="p-0.5 rounded text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)] cursor-pointer"
-                            title="关闭标签页"
+                            title={tr("关闭标签页", "Close tab")}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -3023,7 +3072,7 @@ export function CodeDiffWorkspace() {
                             className="inline-flex items-center gap-1 text-micro text-[var(--accent-primary)] hover:underline cursor-pointer"
                           >
                             <FolderOpen className="w-3 h-3" />
-                            <span>打开所在目录为项目</span>
+                            <span>{tr("打开所在目录为项目", "Open Folder as Project")}</span>
                           </button>
                         )}
                       </div>
@@ -3039,7 +3088,7 @@ export function CodeDiffWorkspace() {
             className="h-9 px-2 border-b flex items-center gap-1 shrink-0 select-none"
             style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
             role="tablist"
-            aria-label="左侧栏模式切换"
+            aria-label={tr("左侧栏模式切换", "Sidebar mode switcher")}
           >
             <button
               type="button"
@@ -3063,7 +3112,7 @@ export function CodeDiffWorkspace() {
               }
             >
               <FolderTree className="w-3.5 h-3.5 shrink-0" />
-              <span>文件</span>
+              <span>{tr("文件", "Files")}</span>
             </button>
             <button
               type="button"
@@ -3097,7 +3146,7 @@ export function CodeDiffWorkspace() {
                         : "currentColor",
                 }}
               />
-              <span>变更</span>
+              <span>{tr("变更", "Changes")}</span>
               {gitChangedCount > 0 && (
                 <span
                   className="px-1.5 py-0 rounded-full text-micro font-mono-code font-semibold tabular-nums leading-[15px]"
@@ -3194,7 +3243,7 @@ export function CodeDiffWorkspace() {
                 openDiffTab(
                   { kind: "paste", text: "" },
                   { kind: "paste", text: "" },
-                  { title: "文本比对" }
+                  { title: tr("文本比对", "Text Compare") }
                 )
               }
               onCreateFile={handleCreateFile}
@@ -3216,7 +3265,7 @@ export function CodeDiffWorkspace() {
               onGitDiscardFile={handleExplorerGitDiscard}
               onSetDiffLeft={(path) => {
                 setDiffLeftCandidate({ kind: "file", path });
-                notify("info", "已设为比对左侧基准", getFileName(path));
+                notify("info", tr("已设为比对左侧基准", "Set as diff left base"), getFileName(path));
               }}
               onCompareWithActive={(path) => {
                 const left =
@@ -3230,7 +3279,7 @@ export function CodeDiffWorkspace() {
               }}
               onCopyPath={(text, label) => {
                 void navigator.clipboard.writeText(text).catch(() => {});
-                notify("info", `已复制${label}`, text);
+                notify("info", tr(`已复制${label}`, `Copied ${label}`), text);
               }}
             />
           ) : null}
@@ -3283,13 +3332,13 @@ export function CodeDiffWorkspace() {
       {sidebarOpen && !maximizedGitView && (
         <div
           role="separator"
-          aria-label="调整侧栏宽度"
+          aria-label={tr("调整侧栏宽度", "Resize sidebar")}
           aria-orientation="vertical"
           aria-valuenow={sidebarWidth}
           aria-valuemin={240}
           aria-valuemax={560}
           tabIndex={0}
-          title="拖动调整侧栏宽度，双击复位"
+          title={tr("拖动调整侧栏宽度，双击复位", "Drag to resize sidebar, double-click to reset")}
           className="relative z-10 w-1 -mx-0.5 shrink-0 cursor-col-resize touch-none hover:bg-[var(--accent-primary)] focus-visible:bg-[var(--accent-primary)]"
           onPointerDown={(e) => {
             resizeStart.current = { x: e.clientX, width: sidebarWidth };
@@ -3332,10 +3381,10 @@ export function CodeDiffWorkspace() {
                 className="rw-btn py-0.5 px-2.5 text-footnote"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>返回代码与 Diff 编辑</span>
+                <span>{tr("返回代码与 Diff 编辑", "Back to Code & Diff")}</span>
               </button>
               <span className="text-caption text-[var(--text-muted)]">
-                全屏 Git 工作台模式 · 随时可返回代码主视图
+                {tr("全屏 Git 工作台模式 · 随时可返回代码主视图", "Full-screen Git Workbench · Return to code view anytime")}
               </span>
             </div>
             <Suspense
@@ -3382,7 +3431,7 @@ export function CodeDiffWorkspace() {
                     }}
                     className="w-[4px] shrink-0 cursor-col-resize hover:bg-[var(--accent-primary)] transition-colors"
                     style={{ backgroundColor: "var(--border-subtle)" }}
-                    title="拖动调整分栏宽度"
+                    title={tr("拖动调整分栏宽度", "Drag to resize split pane")}
                   />
                   <div
                     className="flex min-w-0 min-h-0 overflow-hidden"
@@ -3463,8 +3512,8 @@ export function CodeDiffWorkspace() {
                 openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
               }}
               className="rw-btn rw-btn-ghost p-1"
-              title="后退到上一个位置 (Alt+← 或鼠标侧键)"
-              aria-label="后退"
+              title={tr("后退到上一个位置 (Alt+← 或鼠标侧键)", "Go back (Alt+← or mouse side button)")}
+              aria-label={tr("后退", "Back")}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
@@ -3489,8 +3538,8 @@ export function CodeDiffWorkspace() {
                 openFile(target.path, { line: target.line, col: target.col, paneId: focusedPane });
               }}
               className="rw-btn rw-btn-ghost p-1"
-              title="前进到下一个位置 (Alt+→ 或鼠标侧键)"
-              aria-label="前进"
+              title={tr("前进到下一个位置 (Alt+→ 或鼠标侧键)", "Go forward (Alt+→ or mouse side button)")}
+              aria-label={tr("前进", "Forward")}
             >
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
@@ -3516,8 +3565,8 @@ export function CodeDiffWorkspace() {
                     }
                   : undefined
               }
-              title={`切换左侧栏 (${formatShortcut("workbench.toggleSidebar")})`}
-              aria-label="切换左侧栏"
+              title={tr(`切换左侧栏 (${formatShortcut("workbench.toggleSidebar")})`, `Toggle Sidebar (${formatShortcut("workbench.toggleSidebar")})`)}
+              aria-label={tr("切换左侧栏", "Toggle sidebar")}
               aria-pressed={sidebarOpen}
             >
               <PanelLeft className="w-3.5 h-3.5" />
@@ -3534,8 +3583,8 @@ export function CodeDiffWorkspace() {
                     }
                   : undefined
               }
-              title={`切换左右分栏 (${formatShortcut("code.splitEditor")})`}
-              aria-label="切换左右分栏"
+              title={tr(`切换左右分栏 (${formatShortcut("code.splitEditor")})`, `Toggle Split Editor (${formatShortcut("code.splitEditor")})`)}
+              aria-label={tr("切换左右分栏", "Toggle split editor")}
               aria-pressed={splitEnabled}
             >
               <Columns2 className="w-3.5 h-3.5" />

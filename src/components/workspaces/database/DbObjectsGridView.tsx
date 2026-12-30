@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useI18n } from "@/lib/i18n";
 import {
   Copy,
   Database,
@@ -46,6 +47,7 @@ export function DbObjectsGridView({
   onCreateTable,
   onOpenEr,
 }: DbObjectsGridViewProps) {
+  const { tr } = useI18n();
   const [viewMode, setViewMode] = useState<"list" | "card">("list");
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | "table" | "view">("all");
@@ -100,31 +102,31 @@ export function DbObjectsGridView({
             className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
           >
             <Table2 className="w-3.5 h-3.5" />
-            打开表
+            {tr("打开表", "Open Table")}
           </button>
           <button
             type="button"
-            disabled={!selectedObj}
+            disabled={!selectedObj || connection.readOnly || selectedObj.objectType !== "table"}
             onClick={() => selectedObj && onDesignTable(selectedObj)}
             className="rw-btn py-1 px-2.5 text-caption"
           >
             <Wrench className="w-3.5 h-3.5" />
-            设计表
+            {tr("设计表", "Design Table")}
           </button>
           {!connection.readOnly && (
             <button type="button" onClick={onCreateTable} className="rw-btn py-1 px-2.5 text-caption">
               <Plus className="w-3.5 h-3.5" />
-              新建表
+              {tr("新建表", "New Table")}
             </button>
           )}
           <button
             type="button"
-            disabled={!selectedObj}
+            disabled={!selectedObj || connection.readOnly || selectedObj.objectType !== "table"}
             onClick={() => selectedObj && onDuplicateTable(selectedObj)}
             className="rw-btn py-1 px-2 text-caption"
           >
             <Copy className="w-3 h-3" />
-            复制表
+            {tr("复制表", "Duplicate")}
           </button>
           <button
             type="button"
@@ -132,11 +134,11 @@ export function DbObjectsGridView({
             className="rw-btn py-1 px-2 text-caption"
           >
             <Download className="w-3 h-3" />
-            转储 SQL
+            {tr("转储 SQL", "Dump SQL")}
           </button>
           <button type="button" onClick={onOpenEr} className="rw-btn py-1 px-2 text-caption">
             <GitFork className="w-3 h-3" />
-            ER 模型
+            {tr("ER 模型", "ER Diagram")}
           </button>
           {!connection.readOnly && selectedObj && selectedObj.objectType === "table" && (
             <>
@@ -145,7 +147,7 @@ export function DbObjectsGridView({
                 onClick={() => onTableAction(selectedObj, "truncate")}
                 className="rw-btn py-1 px-2 text-caption text-[var(--status-warn)]"
               >
-                清空
+                {tr("清空", "Truncate")}
               </button>
               <button
                 type="button"
@@ -153,7 +155,7 @@ export function DbObjectsGridView({
                 className="rw-btn rw-btn-danger py-1 px-2 text-caption"
               >
                 <Trash2 className="w-3 h-3" />
-                删除
+                {tr("删除", "Drop")}
               </button>
             </>
           )}
@@ -173,7 +175,7 @@ export function DbObjectsGridView({
                   fontWeight: kindFilter === k ? 600 : 500,
                 }}
               >
-                {k === "all" ? "全部" : k === "table" ? "表" : "视图"}
+                {k === "all" ? tr("全部", "All") : k === "table" ? tr("表", "Tables") : tr("视图", "Views")}
               </button>
             ))}
           </div>
@@ -184,7 +186,7 @@ export function DbObjectsGridView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="过滤对象..."
+              placeholder={tr("过滤对象...", "Filter objects...")}
               className="rw-input py-1 pl-6 pr-2 text-caption w-[140px]"
             />
           </div>
@@ -194,7 +196,7 @@ export function DbObjectsGridView({
             onClick={() => setViewMode("list")}
             className="rw-btn rw-btn-ghost p-1"
             style={viewMode === "list" ? { color: "var(--accent-primary)" } : undefined}
-            title="列表视图"
+            title={tr("列表视图", "List View")}
           >
             <List className="w-3.5 h-3.5" />
           </button>
@@ -203,7 +205,7 @@ export function DbObjectsGridView({
             onClick={() => setViewMode("card")}
             className="rw-btn rw-btn-ghost p-1"
             style={viewMode === "card" ? { color: "var(--accent-primary)" } : undefined}
-            title="卡片视图"
+            title={tr("卡片视图", "Card View")}
           >
             <LayoutGrid className="w-3.5 h-3.5" />
           </button>
@@ -215,7 +217,11 @@ export function DbObjectsGridView({
         {filtered.length === 0 ? (
           <div className="py-16 text-center space-y-2 text-footnote text-[var(--text-muted)]">
             <Database className="w-7 h-7 mx-auto opacity-60" />
-            <div>{objects.length === 0 ? "当前数据库暂无表或视图（可在左侧展开数据库加载）" : "无匹配对象"}</div>
+            <div>
+              {objects.length === 0
+                ? tr("当前数据库暂无表或视图（可在左侧展开数据库加载）", "No tables or views in this database (expand a database in the sidebar to load)")
+                : tr("无匹配对象", "No matching objects")}
+            </div>
           </div>
         ) : viewMode === "card" ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
@@ -241,7 +247,9 @@ export function DbObjectsGridView({
                       <Table2 className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
                     )}
                     <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-                      {typeof o.rowEstimate === "number" ? `${formatCompactCount(o.rowEstimate)} 行` : o.objectType}
+                      {typeof o.rowEstimate === "number"
+                        ? tr(`${formatCompactCount(o.rowEstimate)} 行`, `${formatCompactCount(o.rowEstimate)} rows`)
+                        : o.objectType}
                     </span>
                   </div>
                   <div className="font-mono-code text-caption font-semibold text-[var(--text-primary)] truncate" title={o.name}>
@@ -264,13 +272,13 @@ export function DbObjectsGridView({
           <table className="w-full border-collapse text-left text-caption">
             <thead>
               <tr className="border-b text-[var(--text-muted)] sticky top-0" style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}>
-                <th className="py-2 px-3">名称</th>
-                <th className="py-2 px-3">注释</th>
-                <th className="py-2 px-3 w-[90px]">类型</th>
-                <th className="py-2 px-3 w-[150px]">数据库 / Schema</th>
-                <th className="py-2 px-3 w-[100px] text-right">估算行数</th>
-                <th className="py-2 px-3 w-[100px] text-right">数据大小</th>
-                <th className="py-2 px-3 w-[130px] text-right">操作</th>
+                <th className="py-2 px-3">{tr("名称", "Name")}</th>
+                <th className="py-2 px-3">{tr("注释", "Comment")}</th>
+                <th className="py-2 px-3 w-[90px]">{tr("类型", "Type")}</th>
+                <th className="py-2 px-3 w-[150px]">{tr("数据库 / Schema", "Database / Schema")}</th>
+                <th className="py-2 px-3 w-[100px] text-right">{tr("估算行数", "Est. Rows")}</th>
+                <th className="py-2 px-3 w-[100px] text-right">{tr("数据大小", "Data Size")}</th>
+                <th className="py-2 px-3 w-[130px] text-right">{tr("操作", "Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -313,10 +321,10 @@ export function DbObjectsGridView({
                     </td>
                     <td className="py-1.5 px-3 text-right whitespace-nowrap">
                       <button type="button" onClick={(e) => { e.stopPropagation(); onOpenTable(o); }} className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--accent-primary)] cursor-pointer">
-                        打开
+                        {tr("打开", "Open")}
                       </button>
                       <button type="button" onClick={(e) => { e.stopPropagation(); onDesignTable(o); }} className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] cursor-pointer">
-                        设计
+                        {tr("设计", "Design")}
                       </button>
                     </td>
                   </tr>
@@ -332,8 +340,13 @@ export function DbObjectsGridView({
         className="px-3.5 py-1.5 border-t flex items-center justify-between text-micro font-mono-code text-[var(--text-muted)] shrink-0"
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
-        <span>共 {filtered.length} 个对象{databaseFilter ? ` · ${databaseFilter}` : ""}</span>
-        <span>双击任意表或视图打开数据网格</span>
+        <span>
+          {tr(
+            `共 ${filtered.length} 个对象${databaseFilter ? ` · ${databaseFilter}` : ""}`,
+            `${filtered.length} objects${databaseFilter ? ` · ${databaseFilter}` : ""}`
+          )}
+        </span>
+        <span>{tr("双击任意表或视图打开数据网格", "Double-click any table or view to open data grid")}</span>
       </div>
     </div>
   );

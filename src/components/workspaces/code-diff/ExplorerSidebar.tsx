@@ -632,7 +632,7 @@ export function ExplorerSidebar({
           onBlur={() => {
             if (!inlineBusy && !inlineValue.trim()) cancelInline();
           }}
-          placeholder={isDir ? "新文件夹名称..." : "新文件名（如 utils.ts）..."}
+          placeholder={isDir ? tr("新文件夹名称...", "New folder name...") : tr("新文件名（如 utils.ts）...", "New file name (e.g. utils.ts)...")}
           className="flex-1 min-w-0 bg-transparent border-0 outline-none font-mono-code text-footnote text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         />
         <button
@@ -640,8 +640,8 @@ export function ExplorerSidebar({
           onClick={() => void commitInline()}
           disabled={inlineBusy}
           className="p-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--status-ok)] cursor-pointer shrink-0"
-          title="确认"
-          aria-label="确认"
+          title={tr("确认", "Confirm")}
+          aria-label={tr("确认", "Confirm")}
         >
           <Check className="w-3 h-3" />
         </button>
@@ -649,8 +649,8 @@ export function ExplorerSidebar({
           type="button"
           onClick={cancelInline}
           className="p-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer shrink-0"
-          title="取消"
-          aria-label="取消"
+          title={tr("取消", "Cancel")}
+          aria-label={tr("取消", "Cancel")}
         >
           <X className="w-3 h-3" />
         </button>
@@ -722,7 +722,7 @@ export function ExplorerSidebar({
             onClick={() => void commitInline()}
             disabled={inlineBusy}
             className="p-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--status-ok)] cursor-pointer shrink-0"
-            title="确认重命名"
+            title={tr("确认重命名", "Confirm rename")}
           >
             <Check className="w-3 h-3" />
           </button>
@@ -730,7 +730,7 @@ export function ExplorerSidebar({
             type="button"
             onClick={cancelInline}
             className="p-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer shrink-0"
-            title="取消"
+            title={tr("取消", "Cancel")}
           >
             <X className="w-3 h-3" />
           </button>
@@ -752,9 +752,9 @@ export function ExplorerSidebar({
           <span
             className="truncate text-caption font-mono-code"
             style={{ color: "var(--status-err)" }}
-            title={`确认删除 ${node.path}`}
+            title={tr(`确认删除 ${node.path}`, `Confirm delete ${node.path}`)}
           >
-            删除 {node.name}？
+            {tr(`删除 ${node.name}？`, `Delete ${node.name}?`)}
           </span>
           <span className="flex items-center gap-1 shrink-0">
             <button
@@ -767,14 +767,14 @@ export function ExplorerSidebar({
                 color: "var(--accent-fg)",
               }}
             >
-              {deleteBusy ? "删除中" : "确认"}
+              {deleteBusy ? tr("删除中", "Deleting") : tr("确认", "Confirm")}
             </button>
             <button
               type="button"
               onClick={() => setConfirmDeletePath(null)}
               className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             >
-              取消
+              {tr("取消", "Cancel")}
             </button>
           </span>
         </div>
@@ -891,28 +891,28 @@ export function ExplorerSidebar({
             <span
               className="w-1.5 h-1.5 rounded-full rw-pulse shrink-0"
               style={{ backgroundColor: "var(--accent-primary)" }}
-              title="Agent 正在编辑此文件"
+              title={tr("Agent 正在编辑此文件", "Agent is editing this file")}
             />
           )}
           {node.isDir && dirHasGitChange && (
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ backgroundColor: "var(--status-warn)" }}
-              title="目录内存在 Git 变更"
+              title={tr("目录内存在 Git 变更", "Folder contains Git changes")}
             />
           )}
           {!node.isDir && isDirty && (
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ backgroundColor: "var(--accent-primary)" }}
-              title="存在未保存修改"
+              title={tr("存在未保存修改", "Unsaved changes")}
             />
           )}
           {!node.isDir && gitStatus && (
             <span
               className="font-mono-code text-micro font-semibold shrink-0"
               style={{ color: buildGitStatusColor(gitStatus) }}
-              title={`Git 状态：${gitStatus}`}
+              title={tr(`Git 状态：${gitStatus}`, `Git status: ${gitStatus}`)}
             >
               {gitStatus}
             </span>
@@ -950,7 +950,7 @@ export function ExplorerSidebar({
       style={{
         backgroundColor: "var(--bg-panel)",
       }}
-      aria-label="项目资源管理器"
+      aria-label={tr("项目资源管理器", "Project Explorer")}
     >
       {/* Compact Action Toolbar (project name omitted — already shown in TopHeader) */}
       <div
@@ -959,14 +959,14 @@ export function ExplorerSidebar({
       >
         <div className="flex items-center gap-0.5 shrink-0">
           <ToolbarIconButton
-            title="新建文件"
+            title={tr("新建文件", "New File")}
             disabled={!isTauri}
             onClick={() => beginCreate("create-file", defaultTargetDir)}
           >
             <FilePlus className="w-3.5 h-3.5" />
           </ToolbarIconButton>
           <ToolbarIconButton
-            title="新建文件夹"
+            title={tr("新建文件夹", "New Folder")}
             disabled={!isTauri}
             onClick={() => beginCreate("create-dir", defaultTargetDir)}
           >
@@ -980,12 +980,12 @@ export function ExplorerSidebar({
             <LocateFixed className="w-3.5 h-3.5" />
           </ToolbarIconButton>
           {hasAnyExpanded ? (
-            <ToolbarIconButton title="全部折叠" onClick={onCollapseAll}>
+            <ToolbarIconButton title={tr("全部折叠", "Collapse All")} onClick={onCollapseAll}>
               <ChevronsDownUp className="w-3.5 h-3.5" />
             </ToolbarIconButton>
           ) : (
             <ToolbarIconButton
-              title="全部展开"
+              title={tr("全部展开", "Expand All")}
               disabled={!onExpandAll || tree.length === 0}
               onClick={() => onExpandAll?.()}
             >
@@ -993,19 +993,19 @@ export function ExplorerSidebar({
             </ToolbarIconButton>
           )}
           <ToolbarIconButton
-            title={`在文件中搜索 (${findShortcut})`}
+            title={tr(`在文件中搜索 (${findShortcut})`, `Find in Files (${findShortcut})`)}
             onClick={() => onOpenFindInFiles(null)}
           >
             <Search className="w-3.5 h-3.5" />
           </ToolbarIconButton>
           <ToolbarIconButton
-            title={`快速打开 (${quickOpenShortcut})`}
+            title={tr(`快速打开 (${quickOpenShortcut})`, `Quick Open (${quickOpenShortcut})`)}
             onClick={onOpenQuickOpen}
           >
             <FileSearch className="w-3.5 h-3.5" />
           </ToolbarIconButton>
           <ToolbarIconButton
-            title="刷新工作区索引"
+            title={tr("刷新工作区索引", "Refresh Explorer")}
             disabled={treeLoading}
             onClick={onRefreshTree}
           >
@@ -1016,7 +1016,7 @@ export function ExplorerSidebar({
         {totalFileCount > 0 && (
           <span
             className="text-micro font-mono-code tabular-nums text-[var(--text-muted)] truncate pr-0.5"
-            title={`共 ${totalFileCount.toLocaleString()} 个文件`}
+            title={tr(`共 ${totalFileCount.toLocaleString()} 个文件`, `${totalFileCount.toLocaleString()} files total`)}
           >
             {totalFileCount.toLocaleString()}
           </span>
@@ -1034,16 +1034,16 @@ export function ExplorerSidebar({
             type="text"
             value={treeFilter}
             onChange={(e) => setTreeFilter(e.target.value)}
-            placeholder="过滤文件名..."
+            placeholder={tr("过滤文件名...", "Filter files...")}
             className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
-            aria-label="快速过滤文件名"
+            aria-label={tr("快速过滤文件名", "Quick filter files")}
           />
           {treeFilter && (
             <button
               type="button"
               onClick={() => setTreeFilter("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="清空过滤"
+              aria-label={tr("清空过滤", "Clear filter")}
             >
               <X className="w-3 h-3" />
             </button>
@@ -1122,7 +1122,7 @@ export function ExplorerSidebar({
         {treeLoading && tree.length === 0 ? (
           <div className="py-10 flex flex-col items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-            <span>正在扫描项目目录...</span>
+            <span>{tr("正在扫描项目目录...", "Scanning workspace...")}</span>
           </div>
         ) : tree.length === 0 ? (
           <div className="p-3 mt-1">
@@ -1144,14 +1144,20 @@ export function ExplorerSidebar({
                   <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                 </div>
                 <div className="text-body-sm font-semibold text-[var(--text-primary)] leading-snug">
-                  {isTauri ? "目录暂无可索引文件" : "本地磁盘索引需桌面端运行"}
+                  {isTauri ? tr("目录暂无可索引文件", "No indexable files found") : tr("本地磁盘索引需桌面端运行", "Local indexing requires desktop app")}
                 </div>
               </div>
 
               <p className="m-0 text-footnote text-[var(--text-muted)] leading-relaxed">
                 {isTauri
-                  ? "当前目录未扫描到文本或源码文件，可以点击下方按钮重新扫描或打开差异对比工作台。"
-                  : "当前处于浏览器预览模式，无法直接访问本地文件系统。通过 pnpm tauri dev 启动桌面端后，将自动启用 Rust core-code 毫秒级文件索引。"}
+                  ? tr(
+                      "当前目录未扫描到文本或源码文件，可以点击下方按钮重新扫描或打开差异对比工作台。",
+                      "No text or source files were found in this directory. Rescan below or open the Diff Workbench."
+                    )
+                  : tr(
+                      "当前处于浏览器预览模式，无法直接访问本地文件系统。通过 pnpm tauri dev 启动桌面端后，将自动启用 Rust core-code 毫秒级文件索引。",
+                      "Local filesystem access is unavailable in browser preview mode. Launch the desktop app via `pnpm tauri dev` to enable Rust core-code indexing."
+                    )}
               </p>
 
               <div className="flex flex-col gap-1.5 pt-0.5">
@@ -1161,7 +1167,7 @@ export function ExplorerSidebar({
                   className="rw-btn rw-btn-primary w-full text-footnote py-1.5"
                 >
                   <GitCompareArrows className="w-3.5 h-3.5" />
-                  打开差异对比工作台
+                  {tr("打开差异对比工作台", "Open Diff Workbench")}
                 </button>
                 {isTauri && (
                   <button
@@ -1170,7 +1176,7 @@ export function ExplorerSidebar({
                     className="rw-btn w-full text-footnote py-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    重新扫描目录
+                    {tr("重新扫描目录", "Rescan Directory")}
                   </button>
                 )}
               </div>
@@ -1178,13 +1184,13 @@ export function ExplorerSidebar({
           </div>
         ) : flatRows.length === 0 ? (
           <div className="py-10 px-3 text-center space-y-2 text-footnote text-[var(--text-muted)]">
-            <div>未找到匹配「{treeFilter}」的文件</div>
+            <div>{tr(`未找到匹配「${treeFilter}」的文件`, `No files matching "${treeFilter}"`)}</div>
             <button
               type="button"
               onClick={() => setTreeFilter("")}
               className="rw-btn rw-btn-ghost text-footnote py-1 px-2.5"
             >
-              清空过滤条件
+              {tr("清空过滤条件", "Clear Filter")}
             </button>
           </div>
         ) : (
@@ -1216,19 +1222,19 @@ export function ExplorerSidebar({
             boxShadow: "var(--shadow-popover)",
           }}
           role="menu"
-          aria-label="文件树操作菜单"
+          aria-label={tr("文件树操作菜单", "Explorer Context Menu")}
         >
           {menuNode && !menuNode.isDir && (
             <>
               <MenuItem
-                label="打开"
+                label={tr("打开", "Open")}
                 onClick={() => {
                   setContextMenu(null);
                   onOpenFile(menuNode.path);
                 }}
               />
               <MenuItem
-                label="在右侧分栏打开"
+                label={tr("在右侧分栏打开", "Open to the Side")}
                 icon={<SplitSquareHorizontal className="w-3.5 h-3.5" />}
                 onClick={() => {
                   setContextMenu(null);
@@ -1240,13 +1246,13 @@ export function ExplorerSidebar({
           )}
 
           <MenuItem
-            label="新建文件"
+            label={tr("新建文件", "New File")}
             disabled={!isTauri}
             icon={<FilePlus className="w-3.5 h-3.5" />}
             onClick={() => beginCreate("create-file", menuTargetDir)}
           />
           <MenuItem
-            label="新建文件夹"
+            label={tr("新建文件夹", "New Folder")}
             disabled={!isTauri}
             icon={<FolderPlus className="w-3.5 h-3.5" />}
             onClick={() => beginCreate("create-dir", menuTargetDir)}
@@ -1256,7 +1262,7 @@ export function ExplorerSidebar({
               <MenuDivider />
               {onExpandAll && (
                 <MenuItem
-                  label="全部展开"
+                  label={tr("全部展开", "Expand All")}
                   disabled={tree.length === 0}
                   icon={<ChevronsUpDown className="w-3.5 h-3.5" />}
                   onClick={() => {
@@ -1266,7 +1272,7 @@ export function ExplorerSidebar({
                 />
               )}
               <MenuItem
-                label="全部折叠"
+                label={tr("全部折叠", "Collapse All")}
                 disabled={!hasAnyExpanded}
                 icon={<ChevronsDownUp className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1281,7 +1287,7 @@ export function ExplorerSidebar({
             <>
               <MenuDivider />
               <MenuItem
-                label="复制"
+                label={tr("复制", "Copy")}
                 disabled={!isTauri || !onCopyEntry}
                 icon={<Copy className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1292,11 +1298,11 @@ export function ExplorerSidebar({
                     isDir: menuNode.isDir,
                   });
                   setContextMenu(null);
-                  onCopyPath?.(menuNode.name, "已复制文件（可右键目标目录粘贴）");
+                  onCopyPath?.(menuNode.name, tr("已复制文件（可右键目标目录粘贴）", "Copied (right-click a folder to paste)"));
                 }}
               />
               <MenuItem
-                label="剪切"
+                label={tr("剪切", "Cut")}
                 disabled={!isTauri}
                 icon={<Scissors className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1307,25 +1313,25 @@ export function ExplorerSidebar({
                     isDir: menuNode.isDir,
                   });
                   setContextMenu(null);
-                  onCopyPath?.(menuNode.name, "已剪切文件（可右键目标目录粘贴）");
+                  onCopyPath?.(menuNode.name, tr("已剪切文件（可右键目标目录粘贴）", "Cut (right-click a folder to paste)"));
                 }}
               />
               {clipboardEntry && (
                 <MenuItem
-                  label={`粘贴「${clipboardEntry.name}」`}
+                  label={tr(`粘贴「${clipboardEntry.name}」`, `Paste "${clipboardEntry.name}"`)}
                   disabled={!isTauri}
                   icon={<ClipboardPaste className="w-3.5 h-3.5" />}
                   onClick={() => void handlePasteIntoDir(menuTargetDir)}
                 />
               )}
               <MenuItem
-                label="重命名"
+                label={tr("重命名", "Rename")}
                 disabled={!isTauri}
                 icon={<Pencil className="w-3.5 h-3.5" />}
                 onClick={() => beginRename(menuNode)}
               />
               <MenuItem
-                label="删除"
+                label={tr("删除", "Delete")}
                 disabled={!isTauri}
                 danger
                 icon={<Trash2 className="w-3.5 h-3.5" />}
@@ -1373,9 +1379,9 @@ export function ExplorerSidebar({
               <MenuDivider />
               {onOpenInTerminal && (
                 <MenuItem
-                  label="在终端中打开"
+                  label={tr("在终端中打开", "Open in Terminal")}
                   disabled={!isTauri}
-                  title={`在 ${buildAbsolutePath(workspacePath, menuTargetDir)} 中打开集成终端`}
+                  title={tr(`在 ${buildAbsolutePath(workspacePath, menuTargetDir)} 中打开集成终端`, `Open integrated terminal in ${buildAbsolutePath(workspacePath, menuTargetDir)}`)}
                   icon={<Terminal className="w-3.5 h-3.5" />}
                   onClick={() => {
                     const absDir = buildAbsolutePath(workspacePath, menuTargetDir);
@@ -1386,7 +1392,7 @@ export function ExplorerSidebar({
                 />
               )}
               <MenuItem
-                label="在资源管理器中显示"
+                label={tr("在资源管理器中显示", "Reveal in Explorer")}
                 disabled={!isTauri}
                 icon={<FolderOpen className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1396,11 +1402,11 @@ export function ExplorerSidebar({
                 }}
               />
               <MenuItem
-                label={menuNode.isDir ? "在此目录中搜索" : "在所在目录中搜索"}
+                label={menuNode.isDir ? tr("在此目录中搜索", "Find in Folder") : tr("在所在目录中搜索", "Find in Containing Folder")}
                 title={
                   menuNode.isDir
-                    ? `在 ${menuNode.path} 中搜索`
-                    : `在 ${menuTargetDir || workspaceName} 中搜索`
+                    ? tr(`在 ${menuNode.path} 中搜索`, `Search in ${menuNode.path}`)
+                    : tr(`在 ${menuTargetDir || workspaceName} 中搜索`, `Search in ${menuTargetDir || workspaceName}`)
                 }
                 icon={<Search className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1409,21 +1415,21 @@ export function ExplorerSidebar({
                 }}
               />
               <MenuItem
-                label="复制相对路径"
+                label={tr("复制相对路径", "Copy Relative Path")}
                 icon={<Copy className="w-3.5 h-3.5" />}
                 onClick={() => {
                   setContextMenu(null);
-                  copyText(menuNode.path, "已复制相对路径");
+                  copyText(menuNode.path, tr("已复制相对路径", "Copied relative path"));
                 }}
               />
               <MenuItem
-                label="复制绝对路径"
+                label={tr("复制绝对路径", "Copy Absolute Path")}
                 icon={<Copy className="w-3.5 h-3.5" />}
                 onClick={() => {
                   setContextMenu(null);
                   copyText(
                     buildAbsolutePath(workspacePath, menuNode.path),
-                    "已复制绝对路径"
+                    tr("已复制绝对路径", "Copied absolute path")
                   );
                 }}
               />
@@ -1436,7 +1442,7 @@ export function ExplorerSidebar({
                 <>
                   <MenuDivider />
                   <MenuItem
-                    label={`粘贴「${clipboardEntry.name}」`}
+                    label={tr(`粘贴「${clipboardEntry.name}」`, `Paste "${clipboardEntry.name}"`)}
                     disabled={!isTauri}
                     icon={<ClipboardPaste className="w-3.5 h-3.5" />}
                     onClick={() => void handlePasteIntoDir("")}
@@ -1446,7 +1452,7 @@ export function ExplorerSidebar({
               <MenuDivider />
               {onOpenInTerminal && (
                 <MenuItem
-                  label="在终端中打开"
+                  label={tr("在终端中打开", "Open in Terminal")}
                   disabled={!isTauri}
                   icon={<Terminal className="w-3.5 h-3.5" />}
                   onClick={() => {
@@ -1456,7 +1462,7 @@ export function ExplorerSidebar({
                 />
               )}
               <MenuItem
-                label="在资源管理器中显示"
+                label={tr("在资源管理器中显示", "Reveal in Explorer")}
                 disabled={!isTauri}
                 icon={<FolderOpen className="w-3.5 h-3.5" />}
                 onClick={() => {
@@ -1472,7 +1478,7 @@ export function ExplorerSidebar({
               <MenuDivider />
               {onSetDiffLeft && (
                 <MenuItem
-                  label="设为差异对比左侧"
+                  label={tr("设为差异对比左侧", "Select for Compare")}
                   icon={<GitCompareArrows className="w-3.5 h-3.5" />}
                   onClick={() => {
                     setContextMenu(null);
@@ -1482,8 +1488,8 @@ export function ExplorerSidebar({
               )}
               {onCompareWithActive && activePath && activePath !== menuNode.path && (
                 <MenuItem
-                  label="与当前文件比对"
-                  title={`与 ${activePath} 比对`}
+                  label={tr("与当前文件比对", "Compare with Active File")}
+                  title={tr(`与 ${activePath} 比对`, `Compare with ${activePath}`)}
                   icon={<GitCompareArrows className="w-3.5 h-3.5" />}
                   onClick={() => {
                     setContextMenu(null);
@@ -1511,11 +1517,11 @@ export function ExplorerSidebar({
             boxShadow: "var(--shadow-popover)",
           }}
           role="menu"
-          aria-label="Git 文件操作子菜单"
+          aria-label={tr("Git 文件操作子菜单", "Git File Actions Submenu")}
         >
           {onGitFileHistory && (
             <MenuItem
-              label={menuNode.isDir ? "查看目录提交历史" : "查看当前文件提交历史"}
+              label={menuNode.isDir ? tr("查看目录提交历史", "Folder History") : tr("查看当前文件提交历史", "File History")}
               icon={<History className="w-3.5 h-3.5" />}
               onClick={() => {
                 const target = menuNode.path;
@@ -1526,7 +1532,7 @@ export function ExplorerSidebar({
           )}
           {!menuNode.isDir && onGitFileHistory && (
             <MenuItem
-              label="逐行追溯 (Git Blame)"
+              label={tr("逐行追溯 (Git Blame)", "Git Blame")}
               icon={<GitCommitHorizontal className="w-3.5 h-3.5" />}
               onClick={() => {
                 const target = menuNode.path;
@@ -1537,7 +1543,7 @@ export function ExplorerSidebar({
           )}
           {!menuNode.isDir && onGitCompareHead && (
             <MenuItem
-              label="与 Git HEAD 对比"
+              label={tr("与 Git HEAD 对比", "Compare with HEAD")}
               icon={<GitCompareArrows className="w-3.5 h-3.5" />}
               onClick={() => {
                 const target = menuNode.path;
@@ -1551,7 +1557,7 @@ export function ExplorerSidebar({
               <MenuDivider />
               {onGitStageFile && (
                 <MenuItem
-                  label="暂存修改 (git add)"
+                  label={tr("暂存修改 (git add)", "Stage Changes (git add)")}
                   disabled={!isTauri}
                   icon={<Plus className="w-3.5 h-3.5" />}
                   onClick={() => {
@@ -1563,7 +1569,7 @@ export function ExplorerSidebar({
               )}
               {onGitUnstageFile && (
                 <MenuItem
-                  label="取消暂存 (Unstage)"
+                  label={tr("取消暂存 (Unstage)", "Unstage Changes")}
                   disabled={!isTauri}
                   icon={<Undo2 className="w-3.5 h-3.5" />}
                   onClick={() => {
@@ -1576,7 +1582,7 @@ export function ExplorerSidebar({
               {onGitDiscardFile &&
                 (confirmGitDiscard ? (
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 text-caption">
-                    <span className="text-[var(--status-err)] font-medium">确认撤销修改？</span>
+                    <span className="text-[var(--status-err)] font-medium">{tr("确认撤销修改？", "Discard changes?")}</span>
                     <span className="flex items-center gap-1">
                       <button
                         type="button"
@@ -1591,20 +1597,20 @@ export function ExplorerSidebar({
                           color: "var(--accent-fg)",
                         }}
                       >
-                        确定
+                        {tr("确定", "Discard")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmGitDiscard(false)}
                         className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
                       >
-                        取消
+                        {tr("取消", "Cancel")}
                       </button>
                     </span>
                   </div>
                 ) : (
                   <MenuItem
-                    label="撤销未暂存修改"
+                    label={tr("撤销未暂存修改", "Discard Changes")}
                     disabled={!isTauri}
                     danger
                     icon={<RotateCcw className="w-3.5 h-3.5" />}

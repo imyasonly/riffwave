@@ -9,6 +9,7 @@ import {
   SplitSquareHorizontal,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { FileTypeIcon } from "./fileIcons";
 import { editableTabPath } from "./review";
 import { type PaneTab } from "./types";
@@ -77,6 +78,7 @@ export function OpenTabsStrip({
   actionSlotRef,
   compactCloseOthers = false,
 }: OpenTabsStripProps) {
+  const { tr } = useI18n();
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
@@ -186,7 +188,7 @@ export function OpenTabsStrip({
           }}
           className="flex items-stretch rw-tabs-scroll flex-1 min-w-0"
           role="tablist"
-          aria-label="已打开标签"
+          aria-label={tr("已打开标签", "Open tabs")}
         >
           {isSplit && (
             <div className="flex items-center px-2 shrink-0">
@@ -197,7 +199,7 @@ export function OpenTabsStrip({
                     ? "var(--accent-primary)"
                     : "var(--border-strong)",
                 }}
-                title={isFocusedPane ? "当前聚焦分栏" : "点击切换聚焦分栏"}
+                title={isFocusedPane ? tr("当前聚焦分栏", "Focused pane") : tr("点击切换聚焦分栏", "Click to focus pane")}
               />
             </div>
           )}
@@ -219,18 +221,18 @@ export function OpenTabsStrip({
             const diffBadgeLabel =
               tab.kind === "git_diff"
                 ? tab.gitDiff?.mode === "commit"
-                  ? tab.gitDiff.commitShortOid ?? "提交"
+                  ? tab.gitDiff.commitShortOid ?? tr("提交", "Commit")
                   : tab.gitDiff?.staged
-                    ? "待提交"
-                    : "改动"
-                : tab.kind === "review" ? "审阅" : "差异";
+                    ? tr("待提交", "Staged")
+                    : tr("改动", "Changes")
+                : tab.kind === "review" ? tr("审阅", "Review") : tr("差异", "Diff");
 
             // Disambiguate tabs sharing the exact same filename (e.g., `.env.example` in root vs `apps/server`)
             let parentHint = "";
             if (duplicateNames.has(tab.name) && tab.path) {
               const parts = tab.path.replace(/\\/g, "/").split("/").filter(Boolean);
               parts.pop();
-              parentHint = parts.length > 0 ? parts.slice(-2).join("/") : "根目录";
+              parentHint = parts.length > 0 ? parts.slice(-2).join("/") : tr("根目录", "root");
             }
 
             return (
@@ -299,7 +301,7 @@ export function OpenTabsStrip({
                 <button
                   type="button"
                   onDoubleClick={() => { if (!tab.pinned) onTogglePinTab(tab.id); }}
-                  title="双击固定此标签"
+                  title={tr("双击固定此标签", "Double-click to pin tab")}
                   onClick={() => {
                     setConfirmCloseId(null);
                     onFocusPane?.();
@@ -327,7 +329,7 @@ export function OpenTabsStrip({
                         <span
                           className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full rw-pulse"
                           style={{ backgroundColor: "var(--accent-primary)" }}
-                          title="Agent 正在编辑此文件"
+                          title={tr("Agent 正在编辑此文件", "Agent is editing this file")}
                         />
                       )}
                     </span>
@@ -361,7 +363,7 @@ export function OpenTabsStrip({
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0 mx-0.5"
                       style={{ backgroundColor: "var(--accent-primary)" }}
-                      title="已固定 · 存在未保存修改"
+                      title={tr("已固定 · 存在未保存修改", "Pinned · Unsaved changes")}
                     />
                   ) : null
                 ) : isConfirming ? (
@@ -378,9 +380,9 @@ export function OpenTabsStrip({
                         backgroundColor: "var(--status-err-soft)",
                         color: "var(--status-err)",
                       }}
-                      title="关闭标签，草稿保留在当前工作区内存中"
+                      title={tr("关闭标签，草稿保留在当前工作区内存中", "Close tab (draft remains in workspace memory)")}
                     >
-                      弃改关闭
+                      {tr("弃改关闭", "Discard")}
                     </button>
                     <button
                       type="button"
@@ -390,7 +392,7 @@ export function OpenTabsStrip({
                       }}
                       className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      留着
+                      {tr("留着", "Keep")}
                     </button>
                   </div>
                 ) : (
@@ -403,8 +405,8 @@ export function OpenTabsStrip({
                     className={`w-4 h-4 rounded-[var(--radius-xs)] flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] ${
                       isDirty || isJustSaved || isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                     }`}
-                    title={isDirty ? "存在未保存修改，点击确认关闭" : "关闭标签（中键也可关闭）"}
-                    aria-label={`关闭 ${tab.name}`}
+                    title={isDirty ? tr("存在未保存修改，点击确认关闭", "Unsaved changes — click to confirm close") : tr("关闭标签（中键也可关闭）", "Close tab (or middle-click)")}
+                    aria-label={tr(`关闭 ${tab.name}`, `Close ${tab.name}`)}
                   >
                     {isDirty ? (
                       <>
@@ -438,8 +440,8 @@ export function OpenTabsStrip({
               type="button"
               onClick={onReopenClosedTab}
               className="rw-btn rw-btn-ghost p-1"
-              title="重新打开已关闭标签"
-              aria-label="重新打开已关闭标签"
+              title={tr("重新打开已关闭标签", "Reopen closed tab")}
+              aria-label={tr("重新打开已关闭标签", "Reopen closed tab")}
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -452,9 +454,9 @@ export function OpenTabsStrip({
                 onCloseOtherTabs(activeTabId);
               }}
               className="text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
-              title="关闭除当前标签与固定标签外的其他标签"
+              title={tr("关闭除当前标签与固定标签外的其他标签", "Close other tabs except pinned")}
             >
-              关闭其他
+              {tr("关闭其他", "Close Others")}
             </button>
           )}
           {actionSlotRef && (
@@ -477,10 +479,10 @@ export function OpenTabsStrip({
             boxShadow: "var(--shadow-popover)",
           }}
           role="menu"
-          aria-label="标签操作菜单"
+          aria-label={tr("标签操作菜单", "Tab actions")}
         >
           <ContextMenuItem
-            label="关闭"
+            label={tr("关闭", "Close")}
             disabled={Boolean(menuTab.pinned)}
             onClick={() => {
               setContextMenu(null);
@@ -488,7 +490,7 @@ export function OpenTabsStrip({
             }}
           />
           <ContextMenuItem
-            label="关闭其他"
+            label={tr("关闭其他", "Close Others")}
             disabled={tabs.length <= 1}
             onClick={() => {
               setContextMenu(null);
@@ -497,7 +499,7 @@ export function OpenTabsStrip({
             }}
           />
           <ContextMenuItem
-            label="关闭右侧标签"
+            label={tr("关闭右侧标签", "Close Tabs to the Right")}
             disabled={!hasTabsToRight}
             onClick={() => {
               setContextMenu(null);
@@ -512,7 +514,7 @@ export function OpenTabsStrip({
           />
 
           <ContextMenuItem
-            label={menuTab.pinned ? "取消固定" : "固定标签"}
+            label={menuTab.pinned ? tr("取消固定", "Unpin Tab") : tr("固定标签", "Pin Tab")}
             icon={menuTab.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
             onClick={() => {
               setContextMenu(null);
@@ -522,7 +524,7 @@ export function OpenTabsStrip({
 
           {onSplitRight && (
             <ContextMenuItem
-              label="在右侧分栏打开"
+              label={tr("在右侧分栏打开", "Open to the Side")}
               icon={<SplitSquareHorizontal className="w-3.5 h-3.5" />}
               onClick={() => {
                 setContextMenu(null);
@@ -539,7 +541,7 @@ export function OpenTabsStrip({
               />
               {onCompareWithSaved && (
                 <ContextMenuItem
-                  label="与已保存版本比对"
+                  label={tr("与已保存版本比对", "Compare with Saved")}
                   icon={<GitCompareArrows className="w-3.5 h-3.5" />}
                   onClick={() => {
                     setContextMenu(null);
@@ -549,7 +551,7 @@ export function OpenTabsStrip({
               )}
               {onCompareWithGitHead && (
                 <ContextMenuItem
-                  label="与 Git HEAD 比对"
+                  label={tr("与 Git HEAD 比对", "Compare with Git HEAD")}
                   icon={<GitCompareArrows className="w-3.5 h-3.5" />}
                   onClick={() => {
                     setContextMenu(null);
@@ -567,7 +569,7 @@ export function OpenTabsStrip({
                 style={{ borderColor: "var(--border-subtle)" }}
               />
               <ContextMenuItem
-                label="复制相对路径"
+                label={tr("复制相对路径", "Copy Relative Path")}
                 icon={<Copy className="w-3.5 h-3.5" />}
                 onClick={() => {
                   setContextMenu(null);

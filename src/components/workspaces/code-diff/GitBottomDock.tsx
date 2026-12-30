@@ -36,6 +36,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   CommitFileChange,
@@ -128,6 +129,7 @@ export function GitBottomDock({
     restoreHiddenGitRepositories,
     refreshGitRepositories,
   } = useWorkbench();
+  const { tr, lang } = useI18n();
   const statusBarGitSlot = useStatusBarGitSlot();
   const renderInStatusBar = Boolean(isWorkspaceVisible && preferences.showStatusBar && statusBarGitSlot);
   const [drawerHeight, setDrawerHeight] = useState(276);
@@ -290,7 +292,7 @@ export function GitBottomDock({
       } catch (err) {
         if (request !== historyRequest.current) return;
         if (!append) { setCommits([]); setSelectedCommit(null); }
-        onNotify("warn", "加载提交历史失败", err instanceof Error ? err.message : String(err));
+        onNotify("warn", tr("加载提交历史失败", "Failed to load commit history"), err instanceof Error ? err.message : String(err));
       } finally {
         if (request === historyRequest.current) {
           setLoadingCommits(false);
@@ -443,9 +445,9 @@ export function GitBottomDock({
       setSelectedBranchRow(null);
       setNewBranchName("");
       await refreshAll();
-      onNotify("success", createNew ? "已创建并切换分支" : "已切换分支", name);
+      onNotify("success", createNew ? tr("已创建并切换分支", "Branch created & checked out") : tr("已切换分支", "Checked out branch"), name);
     } catch (err) {
-      onNotify("error", "分支切换失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("分支切换失败", "Failed to switch branch"), err instanceof Error ? err.message : String(err));
     } finally {
       setBranchBusy(false);
     }
@@ -458,13 +460,13 @@ export function GitBottomDock({
       const res = await riffwaveApi.gitMergeBranch(workspacePath, branchName);
       await refreshAll();
       if (res.status === "conflicted") {
-        onNotify("warn", `合并 ${branchName} 存在冲突`, `${res.conflictedFiles.length} 个文件待解决`);
+        onNotify("warn", tr(`合并 ${branchName} 存在冲突`, `Merge from ${branchName} has conflicts`), tr(`${res.conflictedFiles.length} 个文件待解决`, `${res.conflictedFiles.length} conflicted files`));
         onChangePanel("conflicts");
       } else {
-        onNotify("success", `已合并 ${branchName} 到当前分支`, res.message || undefined);
+        onNotify("success", tr(`已合并 ${branchName} 到当前分支`, `Merged ${branchName} into current branch`), res.message || undefined);
       }
     } catch (err) {
-      onNotify("error", "合并分支失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("合并分支失败", "Merge failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setBranchBusy(false);
     }
@@ -477,13 +479,13 @@ export function GitBottomDock({
       const res = await riffwaveApi.gitRebaseOntoBranch(workspacePath, upstreamRef);
       await refreshAll();
       if (res.status === "conflicted") {
-        onNotify("warn", `变基到 ${upstreamRef} 产生冲突`, `${res.conflictedFiles.length} 个文件`);
+        onNotify("warn", tr(`变基到 ${upstreamRef} 产生冲突`, `Rebase onto ${upstreamRef} has conflicts`), tr(`${res.conflictedFiles.length} 个文件`, `${res.conflictedFiles.length} files`));
         onChangePanel("conflicts");
       } else {
-        onNotify("success", `已变基到 ${upstreamRef}`, res.message || undefined);
+        onNotify("success", tr(`已变基到 ${upstreamRef}`, `Rebased onto ${upstreamRef}`), res.message || undefined);
       }
     } catch (err) {
-      onNotify("error", "变基失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("变基失败", "Rebase failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setBranchBusy(false);
     }
@@ -495,17 +497,17 @@ export function GitBottomDock({
       if (kind === "checkout") {
         await riffwaveApi.gitCheckoutDetached(workspacePath, tag.name);
         await refreshAll();
-        onNotify("info", "已检出标签 (游离 HEAD)", tag.name);
+        onNotify("info", tr("已检出标签 (游离 HEAD)", "Checked out tag (detached HEAD)"), tag.name);
       } else if (kind === "push") {
         const msg = await riffwaveApi.gitPushTag(workspacePath, null, tag.name);
-        onNotify("success", `已推送标签 ${tag.name}`, msg || undefined);
+        onNotify("success", tr(`已推送标签 ${tag.name}`, `Pushed tag ${tag.name}`), msg || undefined);
       } else {
         await riffwaveApi.gitDeleteTag(workspacePath, tag.name);
         await refreshAll();
-        onNotify("warn", "已删除本地标签", tag.name);
+        onNotify("warn", tr("已删除本地标签", "Deleted local tag"), tag.name);
       }
     } catch (err) {
-      onNotify("error", "标签操作失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("标签操作失败", "Tag action failed"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -521,39 +523,39 @@ export function GitBottomDock({
         const res = await riffwaveApi.gitCherryPick(workspacePath, commit.oid);
         await refreshAll();
         if (res.status === "conflicted") {
-          onNotify("warn", "Cherry-Pick 产生冲突", `${res.conflictedFiles.length} 个文件待解决`);
+          onNotify("warn", tr("Cherry-Pick 产生冲突", "Cherry-pick has conflicts"), tr(`${res.conflictedFiles.length} 个文件待解决`, `${res.conflictedFiles.length} conflicted files`));
           onChangePanel("conflicts");
         } else {
-          onNotify("success", "Cherry-Pick 成功", commit.shortOid);
+          onNotify("success", tr("Cherry-Pick 成功", "Cherry-pick succeeded"), commit.shortOid);
         }
       } else if (kind === "revert") {
         const res = await riffwaveApi.gitRevertCommit(workspacePath, commit.oid);
         await refreshAll();
         if (res.status === "conflicted") {
-          onNotify("warn", "撤销提交产生冲突", `${res.conflictedFiles.length} 个文件待解决`);
+          onNotify("warn", tr("撤销提交产生冲突", "Revert has conflicts"), tr(`${res.conflictedFiles.length} 个文件待解决`, `${res.conflictedFiles.length} conflicted files`));
           onChangePanel("conflicts");
         } else {
-          onNotify("success", "已生成撤销提交 (Revert)", commit.shortOid);
+          onNotify("success", tr("已生成撤销提交 (Revert)", "Commit reverted"), commit.shortOid);
         }
       } else if (kind === "checkout_detached") {
         await riffwaveApi.gitCheckoutDetached(workspacePath, commit.oid);
         await refreshAll();
-        onNotify("info", "已以游离 HEAD 检出该提交", commit.shortOid);
+        onNotify("info", tr("已以游离 HEAD 检出该提交", "Checked out commit (detached HEAD)"), commit.shortOid);
       } else if (kind === "uncommit") {
         await riffwaveApi.gitUncommitHead(workspacePath);
         await refreshAll();
-        onNotify("success", "已撤回最近一次提交", "改动保留在暂存区");
+        onNotify("success", tr("已撤回最近一次提交", "Uncommitted HEAD"), tr("改动保留在暂存区", "Changes kept in staged index"));
       } else if (kind === "push_up_to") {
         const msg = await riffwaveApi.gitPushUpToCommit(workspacePath, commit.oid);
         await refreshAll();
-        onNotify("success", `已推送至提交 ${commit.shortOid}`, msg || undefined);
+        onNotify("success", tr(`已推送至提交 ${commit.shortOid}`, `Pushed up to ${commit.shortOid}`), msg || undefined);
       } else if (kind === "export_patch") {
         const patch = await riffwaveApi.gitExportCommitPatch(workspacePath, commit.oid);
         await navigator.clipboard.writeText(patch);
-        onNotify("success", "已复制提交补丁 (.patch) 到剪贴板", commit.shortOid);
+        onNotify("success", tr("已复制提交补丁 (.patch) 到剪贴板", "Copied commit patch (.patch) to clipboard"), commit.shortOid);
       }
     } catch (err) {
-      onNotify("error", "提交操作失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("提交操作失败", "Commit action failed"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -567,22 +569,22 @@ export function GitBottomDock({
         if (!name) return;
         await riffwaveApi.gitCreateBranch(workspacePath, name, dialogState.startPoint, dialogChecked);
         await refreshAll();
-        onNotify("success", dialogChecked ? "已创建并切换分支" : "已创建分支", name);
+        onNotify("success", dialogChecked ? tr("已创建并切换分支", "Branch created & checked out") : tr("已创建分支", "Branch created"), name);
       } else if (dialogState.kind === "rename_branch") {
         const nextName = dialogInput1.trim();
         if (!nextName || nextName === dialogState.oldName) return;
         await riffwaveApi.gitRenameBranch(workspacePath, dialogState.oldName, nextName);
         await refreshAll();
-        onNotify("success", "已重命名分支", `${dialogState.oldName} → ${nextName}`);
+        onNotify("success", tr("已重命名分支", "Branch renamed"), `${dialogState.oldName} → ${nextName}`);
       } else if (dialogState.kind === "delete_branch") {
         await riffwaveApi.gitDeleteBranch(workspacePath, dialogState.branchName, dialogChecked);
         if (branchFilter === dialogState.branchName) setBranchFilter(null);
         await refreshAll();
-        onNotify("warn", "已删除本地分支", dialogState.branchName);
+        onNotify("warn", tr("已删除本地分支", "Deleted local branch"), dialogState.branchName);
       } else if (dialogState.kind === "delete_remote_branch") {
         await riffwaveApi.gitDeleteRemoteBranch(workspacePath, dialogState.remote, dialogState.branch);
         await refreshAll();
-        onNotify("warn", "已删除远程分支", dialogState.fullName);
+        onNotify("warn", tr("已删除远程分支", "Deleted remote branch"), dialogState.fullName);
       } else if (dialogState.kind === "create_tag") {
         const tag = dialogInput1.trim();
         if (!tag) return;
@@ -593,25 +595,25 @@ export function GitBottomDock({
           dialogInput2.trim() || undefined
         );
         await refreshAll();
-        onNotify("success", "已创建标签 Tag", tag);
+        onNotify("success", tr("已创建标签 Tag", "Tag created"), tag);
       } else if (dialogState.kind === "reword_commit") {
         const msg = dialogInput1.trim();
         if (!msg) return;
         await riffwaveApi.gitRewordCommit(workspacePath, dialogState.commit.oid, msg);
         await refreshAll();
-        onNotify("success", "已修改提交说明", dialogState.commit.shortOid);
+        onNotify("success", tr("已修改提交说明", "Commit reworded"), dialogState.commit.shortOid);
       } else if (dialogState.kind === "reset_commit") {
         await riffwaveApi.gitResetTo(workspacePath, dialogState.commit.oid, resetMode);
         await refreshAll();
         onNotify(
           "warn",
-          `已 Reset (${resetMode}) 至 ${dialogState.commit.shortOid}`,
+          tr(`已 Reset (${resetMode}) 至 ${dialogState.commit.shortOid}`, `Reset (${resetMode}) to ${dialogState.commit.shortOid}`),
           dialogState.commit.subject
         );
       }
       setDialogState(null);
     } catch (err) {
-      onNotify("error", "Git 操作失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("Git 操作失败", "Git operation failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setDialogBusy(false);
     }
@@ -623,12 +625,12 @@ export function GitBottomDock({
     try {
       const msg = await riffwaveApi.gitRemoteActionV2(workspacePath, { action });
       await refreshAll();
-      workbenchNotify("success", `Git ${action.toUpperCase()} 完成`, msg || undefined, {
-        action: { label: "查看日志", run: () => openBottomPanel("git-console") },
+      workbenchNotify("success", tr(`Git ${action.toUpperCase()} 完成`, `Git ${action.toUpperCase()} complete`), msg || undefined, {
+        action: { label: tr("查看日志", "View Log"), run: () => openBottomPanel("git-console") },
       });
     } catch (err) {
-      workbenchNotify("error", `Git ${action.toUpperCase()} 失败`, err instanceof Error ? err.message : String(err), {
-        action: { label: "查看日志", run: () => openBottomPanel("git-console") },
+      workbenchNotify("error", tr(`Git ${action.toUpperCase()} 失败`, `Git ${action.toUpperCase()} failed`), err instanceof Error ? err.message : String(err), {
+        action: { label: tr("查看日志", "View Log"), run: () => openBottomPanel("git-console") },
       });
     } finally {
       setRemoteBusy(null);
@@ -640,13 +642,13 @@ export function GitBottomDock({
   const ahead = gitStatus?.ahead ?? 0;
   const behind = gitStatus?.behind ?? 0;
 
-  const panelMeta: Record<Exclude<BottomDockPanel, null>, { title: string; fullView: GitSubView }> = {
-    history: { title: "提交历史 (Git Log)", fullView: "graph" },
-    conflicts: { title: "解决合并冲突", fullView: "conflicts" },
-    stash: { title: "临时贮藏 (Stash)", fullView: "stash" },
-    checkpoints: { title: "安全存档 / Reflog", fullView: "checkpoints" },
-    rebase: { title: "整理提交 (Rebase)", fullView: "rebase" },
-    worktrees: { title: "多工作树 (Worktrees)", fullView: "worktrees" },
+  const panelMeta: Record<Exclude<BottomDockPanel, null>, { title: string; short: string; fullView: GitSubView }> = {
+    history: { title: tr("提交历史 (Git Log)", "Commit History (Git Log)"), short: tr("提交历史", "History"), fullView: "graph" },
+    conflicts: { title: tr("解决合并冲突", "Merge Conflicts"), short: tr("冲突", "Conflicts"), fullView: "conflicts" },
+    stash: { title: tr("临时贮藏 (Stash)", "Stash"), short: tr("贮藏", "Stash"), fullView: "stash" },
+    checkpoints: { title: tr("安全存档 / Reflog", "Checkpoints / Reflog"), short: tr("存档", "Checkpoints"), fullView: "checkpoints" },
+    rebase: { title: tr("整理提交 (Rebase)", "Interactive Rebase"), short: tr("整理提交", "Rebase"), fullView: "rebase" },
+    worktrees: { title: tr("多工作树 (Worktrees)", "Worktrees"), short: tr("工作树", "Worktrees"), fullView: "worktrees" },
   };
 
   const renderBranchRow = (b: GitBranchInfo) => {
@@ -673,7 +675,10 @@ export function GitBottomDock({
             if (!isCur) void handleCheckout(b.name, b.isRemote, false);
           }}
           className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-          title="单击展开分支操作菜单（检出 / 新建 / 合并 / 变基 / 重命名 / 删除）；双击快速检出"
+          title={tr(
+            "单击展开分支操作菜单（检出 / 新建 / 合并 / 变基 / 重命名 / 删除）；双击快速检出",
+            "Click to expand branch actions (checkout / new / merge / rebase / rename / delete); double-click to checkout"
+          )}
         >
           <span className="flex items-center gap-1.5 min-w-0">
             {b.isRemote ? (
@@ -718,7 +723,7 @@ export function GitBottomDock({
                 className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer text-[var(--text-primary)] font-medium"
               >
                 <Check className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span>{b.isRemote ? "检出为本地追踪分支 (Checkout)" : "切换到此分支 (Checkout)"}</span>
+                <span>{b.isRemote ? tr("检出为本地追踪分支 (Checkout)", "Checkout as Tracking Branch") : tr("切换到此分支 (Checkout)", "Checkout")}</span>
               </button>
             )}
             <button
@@ -733,7 +738,7 @@ export function GitBottomDock({
               className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-3 h-3 text-[var(--status-ok)]" />
-              <span>基于 {b.name} 新建分支...</span>
+              <span>{tr(`基于 ${b.name} 新建分支...`, `New Branch from ${b.name}...`)}</span>
             </button>
             {!isCur && (
               <>
@@ -746,7 +751,7 @@ export function GitBottomDock({
                   }}
                   className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                 >
-                  <FileDiff className="w-3 h-3" />与当前分支比较
+                  <FileDiff className="w-3 h-3" />{tr("与当前分支比较", "Compare with Current")}
                 </button>
                 <button
                   type="button"
@@ -755,7 +760,7 @@ export function GitBottomDock({
                   className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   <GitMerge className="w-3 h-3 text-[var(--accent-cyan)]" />
-                  <span>合并到 {gitStatus?.branch} (Merge)</span>
+                  <span>{tr(`合并到 ${gitStatus?.branch} (Merge)`, `Merge into ${gitStatus?.branch}`)}</span>
                 </button>
                 <button
                   type="button"
@@ -764,7 +769,7 @@ export function GitBottomDock({
                   className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   <ListOrdered className="w-3 h-3 text-[var(--status-warn)]" />
-                  <span>将 {gitStatus?.branch} 变基到此分支 (Rebase)</span>
+                  <span>{tr(`将 ${gitStatus?.branch} 变基到此分支 (Rebase)`, `Rebase ${gitStatus?.branch} onto This`)}</span>
                 </button>
               </>
             )}
@@ -778,7 +783,7 @@ export function GitBottomDock({
               className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
             >
               <History className="w-3 h-3 text-[var(--text-secondary)]" />
-              <span>查看此分支提交历史</span>
+              <span>{tr("查看此分支提交历史", "Show Branch History")}</span>
             </button>
             {!b.isRemote && (
               <button
@@ -787,7 +792,7 @@ export function GitBottomDock({
                 className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Pencil className="w-3 h-3 text-[var(--text-secondary)]" />
-                <span>重命名分支...</span>
+                <span>{tr("重命名分支...", "Rename Branch...")}</span>
               </button>
             )}
             {!isCur && (
@@ -806,7 +811,7 @@ export function GitBottomDock({
                 className="w-full text-left px-2 py-1 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
-                <span>{b.isRemote ? "删除远程分支..." : "删除本地分支..."}</span>
+                <span>{b.isRemote ? tr("删除远程分支...", "Delete Remote Branch...") : tr("删除本地分支...", "Delete Branch...")}</span>
               </button>
             )}
           </div>
@@ -835,7 +840,7 @@ export function GitBottomDock({
               setResizing(true);
             }}
             className="h-[5px] shrink-0 cursor-row-resize flex items-center justify-center hover:bg-[var(--accent-primary-soft)] transition-colors"
-            title="上下拖拽调整底部面板高度"
+            title={tr("上下拖拽调整底部面板高度", "Drag to resize bottom panel")}
           >
             <div
               className="w-10 h-[2px] rounded-full"
@@ -877,17 +882,17 @@ export function GitBottomDock({
                       setBranchFilter(e.target.value === "__ALL__" ? null : e.target.value)
                     }
                     className="rw-input py-0 px-1.5 h-6 text-caption font-mono-code max-w-[160px]"
-                    title="按分支或标签筛选提交记录"
+                    title={tr("按分支或标签筛选提交记录", "Filter commits by branch or tag")}
                   >
-                    <option value="__ALL__">全部分支 (All Refs)</option>
-                    <option value="HEAD">仅当前分支 ({gitStatus.branch})</option>
+                    <option value="__ALL__">{tr("全部分支 (All Refs)", "All Branches & Tags")}</option>
+                    <option value="HEAD">{tr(`仅当前分支 (${gitStatus.branch})`, `Current Branch (${gitStatus.branch})`)}</option>
                     {gitStatus.branches
                       .map((b) => (
                         <option key={b.name} value={b.name}>
                           {b.name}
                         </option>
                       ))}
-                    {gitStatus.tags?.map((t) => <option key={t.name} value={`refs/tags/${t.name}`}>标签 · {t.name}</option>)}
+                    {gitStatus.tags?.map((t) => <option key={t.name} value={`refs/tags/${t.name}`}>{tr("标签 · ", "Tag · ")}{t.name}</option>)}
                   </select>
 
                   <div className="relative w-[190px] hidden md:block">
@@ -896,7 +901,7 @@ export function GitBottomDock({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="搜索提交信息或 SHA..."
+                      placeholder={tr("搜索提交信息或 SHA...", "Search commits or SHA...")}
                       className="rw-input w-full pl-6 pr-5 py-0 h-6 text-caption"
                     />
                     {searchQuery && (
@@ -919,7 +924,7 @@ export function GitBottomDock({
                   type="button"
                   onClick={() => void loadHistory(false)}
                   className="rw-btn rw-btn-ghost p-1"
-                  title="刷新提交历史"
+                  title={tr("刷新提交历史", "Refresh commit history")}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingCommits ? "animate-spin" : ""}`} />
                 </button>
@@ -928,16 +933,16 @@ export function GitBottomDock({
                 type="button"
                 onClick={() => onMaximizeGitView(panelMeta[activePanel].fullView)}
                 className="rw-btn py-0.5 px-2 text-caption"
-                title="在主区域最大化展开完整 Git 工具视图"
+                title={tr("在主区域最大化展开完整 Git 工具视图", "Expand full Git view in main area")}
               >
                 <Maximize2 className="w-3 h-3" />
-                <span>主区展开</span>
+                <span>{tr("主区展开", "Expand")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onChangePanel(null)}
                 className="rw-btn rw-btn-ghost p-1"
-                title="收起底部面板"
+                title={tr("收起底部面板", "Collapse panel")}
               >
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
@@ -948,7 +953,7 @@ export function GitBottomDock({
           {activePanel === "history" ? (
             !gitStatus ? (
               <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-                当前项目未初始化 Git 仓库。
+                {tr("当前项目未初始化 Git 仓库。", "No Git repository initialized in this project.")}
               </div>
             ) : (
               <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -960,11 +965,11 @@ export function GitBottomDock({
                 >
                   {loadingCommits ? (
                     <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-                      正在加载提交历史...
+                      {tr("正在加载提交历史...", "Loading commit history...")}
                     </div>
                   ) : commits.length === 0 ? (
                     <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-                      暂无匹配的提交记录
+                      {tr("暂无匹配的提交记录", "No matching commits")}
                     </div>
                   ) : (
                     <>
@@ -1082,7 +1087,10 @@ export function GitBottomDock({
                                 backgroundColor: isSel ? "var(--bg-selected)" : "transparent",
                                 borderColor: isSel ? "var(--border-default)" : "transparent",
                               }}
-                              title={`${c.subject}\n${c.shortOid} · ${c.author} · ${c.timestamp}\n右键打开完整提交操作菜单`}
+                              title={tr(
+                                `${c.subject}\n${c.shortOid} · ${c.author} · ${c.timestamp}\n右键打开完整提交操作菜单`,
+                                `${c.subject}\n${c.shortOid} · ${c.author} · ${c.timestamp}\nRight-click for commit actions`
+                              )}
                             >
                               <span className="font-mono-code text-caption text-[var(--accent-cyan)] shrink-0 tabular-nums">
                                 {c.shortOid}
@@ -1134,7 +1142,7 @@ export function GitBottomDock({
                                   openCommitContextMenu(c, r.left - 180, r.top - 120);
                                 }}
                                 className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
-                                title="更多提交操作"
+                                title={tr("更多提交操作", "More commit actions")}
                               >
                                 <MoreHorizontal className="w-3.5 h-3.5" />
                               </button>
@@ -1151,7 +1159,7 @@ export function GitBottomDock({
                             onClick={() => void loadHistory(true)}
                             className="rw-btn py-0.5 px-3 text-caption"
                           >
-                            {loadingMore ? "加载中..." : "加载更多 (+80)"}
+                            {loadingMore ? tr("加载中...", "Loading...") : tr("加载更多 (+80)", "Load More (+80)")}
                           </button>
                         </div>
                       )}
@@ -1191,7 +1199,7 @@ export function GitBottomDock({
                               setTimeout(() => setCopiedOid(null), 1500);
                             }}
                             className="rw-btn rw-btn-ghost p-1"
-                            title="复制完整 SHA"
+                            title={tr("复制完整 SHA", "Copy full SHA")}
                           >
                             {copiedOid === selectedCommit.oid ? (
                               <Check className="w-3 h-3 text-[var(--status-ok)]" />
@@ -1206,10 +1214,13 @@ export function GitBottomDock({
                               openCommitContextMenu(selectedCommit, r.left - 190, r.top - 140);
                             }}
                             className="rw-btn py-0.5 px-2 text-caption"
-                            title="更多提交操作（新建分支 / 打标签 / 拣选 / 改写 / 撤销 / 重置 / 导出补丁）"
+                            title={tr(
+                              "更多提交操作（新建分支 / 打标签 / 拣选 / 改写 / 撤销 / 重置 / 导出补丁）",
+                              "More commit actions (new branch / tag / cherry-pick / reword / revert / reset / export patch)"
+                            )}
                           >
                             <MoreHorizontal className="w-3 h-3" />
-                            <span>操作</span>
+                            <span>{tr("操作", "Actions")}</span>
                           </button>
                         </div>
                       </div>
@@ -1219,23 +1230,23 @@ export function GitBottomDock({
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
                         <span className="truncate">
-                          修改文件 ({changedFiles.length})
+                          {tr(`修改文件 (${changedFiles.length})`, `Changed Files (${changedFiles.length})`)}
                         </span>
                         <GitTreeToggle scope="commit" />
                         <button className="rw-btn text-caption shrink-0" onClick={() => onReview({
                           kind: "commit", oid: selectedCommit.oid, parent: selectedCommit.parents[0], subject: selectedCommit.subject
-                        })}>连续审阅</button>
+                        })}>{tr("连续审阅", "Review")}</button>
                         <button className="rw-btn text-caption shrink-0" onClick={() => onReview({
                           kind: "compare", base: selectedCommit.oid, target: "HEAD", label: `${selectedCommit.shortOid} → HEAD`
-                        })}>对比 HEAD</button>
+                        })}>{tr("对比 HEAD", "Compare HEAD")}</button>
                         <button className="rw-btn text-caption shrink-0" onClick={() => setRangeStart(selectedCommit.oid)}
-                          title="选定起点，再点击另一条提交比较两端的文件内容">设为起点</button>
+                          title={tr("选定起点，再点击另一条提交比较两端的文件内容", "Set start commit, then select another commit to compare")}>{tr("设为起点", "Set Base")}</button>
                         {changedFiles.length > 5 && (
                           <input
                             type="text"
                             value={fileFilter}
                             onChange={(e) => setFileFilter(e.target.value)}
-                            placeholder="筛选文件..."
+                            placeholder={tr("筛选文件...", "Filter files...")}
                             className="rw-input py-0 px-1.5 h-5 w-[110px] text-caption"
                           />
                         )}
@@ -1244,12 +1255,12 @@ export function GitBottomDock({
                       {rangeStart && (
                         <div className="px-2.5 py-1 flex gap-2 items-center bg-[var(--bg-selected)] shrink-0 text-caption">
                           <span className="font-mono-code truncate" title={rangeStart}>
-                            {rangeStart.slice(0, 7)} → {rangeStart === selectedCommit.oid ? "请选择终点" : selectedCommit.shortOid}
+                            {rangeStart.slice(0, 7)} → {rangeStart === selectedCommit.oid ? tr("请选择终点", "Select target") : selectedCommit.shortOid}
                           </span>
                           <button className="rw-btn text-caption ml-auto shrink-0" disabled={rangeStart === selectedCommit.oid}
                             onClick={() => onReview({ kind: "compare", base: rangeStart, target: selectedCommit.oid,
-                              label: `${rangeStart.slice(0, 7)} → ${selectedCommit.shortOid}` })}>比较两端</button>
-                          <button className="rw-btn text-caption" onClick={() => setRangeStart(null)}>取消</button>
+                              label: `${rangeStart.slice(0, 7)} → ${selectedCommit.shortOid}` })}>{tr("比较两端", "Compare")}</button>
+                          <button className="rw-btn text-caption" onClick={() => setRangeStart(null)}>{tr("取消", "Cancel")}</button>
                         </div>
                       )}
                       {selectedCommit.parents.length > 0 && (
@@ -1259,15 +1270,15 @@ export function GitBottomDock({
                             return (
                               <div key={oid} className="flex items-center gap-1 shrink-0">
                                 <button className="rw-btn text-caption" disabled={idx === undefined}
-                                  title={idx === undefined ? "该父提交不在当前列表中" : "定位父提交 " + oid}
+                                  title={idx === undefined ? tr("该父提交不在当前列表中", "Parent commit is not in current list") : tr("定位父提交 ", "Jump to parent ") + oid}
                                   onClick={() => {
                                     if (idx === undefined) return;
                                     setSelectedCommit(commits[idx]);
                                     graphList.current?.querySelectorAll<HTMLElement>("[data-commit-row]")[idx]?.scrollIntoView({ block: "nearest" });
-                                  }}>父 {i + 1} · {oid.slice(0, 7)}</button>
-                                <button className="rw-btn text-caption" title={"对比父提交 " + oid}
+                                  }}>{tr(`父 ${i + 1}`, `Parent ${i + 1}`)} · {oid.slice(0, 7)}</button>
+                                <button className="rw-btn text-caption" title={tr("对比父提交 ", "Compare with parent ") + oid}
                                   onClick={() => onReview({ kind: "compare", base: oid, target: selectedCommit.oid,
-                                    label: `${oid.slice(0, 7)} → ${selectedCommit.shortOid}` })}>对比</button>
+                                    label: `${oid.slice(0, 7)} → ${selectedCommit.shortOid}` })}>{tr("对比", "Compare")}</button>
                               </div>
                             );
                           })}
@@ -1277,11 +1288,11 @@ export function GitBottomDock({
                       <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
                         {loadingFiles ? (
                           <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-                            正在加载变更文件...
+                            {tr("正在加载变更文件...", "Loading changed files...")}
                           </div>
                         ) : visibleChangedFiles.length === 0 ? (
                           <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-                            无变更文件
+                            {tr("无变更文件", "No changed files")}
                           </div>
                         ) : (
                           <GitFileList files={visibleChangedFiles} scope="commit" controls={false} filter={fileFilter} activePath={visibleChangedFiles.find(cf => activeCommitFileKey === `${selectedCommit.oid}:${cf.path}`)?.path}>
@@ -1354,7 +1365,7 @@ export function GitBottomDock({
                                     data-git-action=""
                                     onClick={() => onOpenSourceFile(cf.path)}
                                     className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
-                                    title="直接在上方主区打开当前源文件"
+                                    title={tr("直接在上方主区打开当前源文件", "Open source file in editor")}
                                   >
                                     <ExternalLink className="w-3 h-3" />
                                   </button>
@@ -1367,7 +1378,7 @@ export function GitBottomDock({
                     </>
                   ) : (
                     <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-                      选择左侧一条提交查看修改的文件（右键提交支持完整 Git 操作）
+                      {tr("选择左侧一条提交查看修改的文件（右键提交支持完整 Git 操作）", "Select a commit to view changed files (right-click for Git actions)")}
                     </div>
                   )}
                 </div>
@@ -1378,7 +1389,7 @@ export function GitBottomDock({
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-                    正在加载 Git 视图...
+                    {tr("正在加载 Git 视图...", "Loading Git view...")}
                   </div>
                 }
               >
@@ -1408,10 +1419,10 @@ export function GitBottomDock({
                     ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                     : { color: "var(--text-secondary)" }
                 }
-                title="打开/收起底部提交历史（Git Log），在上方主区随时对比 Diff 并跳转源码"
+                title={tr("打开/收起底部提交历史（Git Log），在上方主区随时对比 Diff 并跳转源码", "Toggle bottom Commit History (Git Log)")}
               >
                 <GitCommitHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">提交历史</span>
+                <span className="hidden md:inline">{tr("提交历史", "History")}</span>
                 {activePanel === "history" ? (
                   <ChevronDown className="w-3 h-3" />
                 ) : (
@@ -1428,10 +1439,10 @@ export function GitBottomDock({
                     backgroundColor: "var(--status-err-soft)",
                     color: "var(--status-err)",
                   }}
-                  title="解决当前合并冲突"
+                  title={tr("解决当前合并冲突", "Resolve merge conflicts")}
                 >
                   <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>冲突 ({conflictCount})</span>
+                  <span>{tr(`冲突 (${conflictCount})`, `Conflicts (${conflictCount})`)}</span>
                 </button>
               )}
 
@@ -1449,13 +1460,13 @@ export function GitBottomDock({
                       ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                       : { color: "var(--text-muted)" }
                   }
-                  title="更多版本管理工具（贮藏、安全存档、整理提交、多工作树、全屏工作台）"
+                  title={tr("更多版本管理工具（贮藏、安全存档、整理提交、多工作树、全屏工作台）", "More Git tools (Stash, Checkpoints, Rebase, Worktrees, Full View)")}
                 >
                   <MoreHorizontal className="w-3.5 h-3.5" />
                   <span className={renderInStatusBar ? "hidden xl:inline" : ""}>
                     {activePanel && activePanel !== "history" && activePanel !== "conflicts"
-                      ? panelMeta[activePanel].title.split(" ")[0]
-                      : "Git 工具"}
+                      ? panelMeta[activePanel].short
+                      : tr("Git 工具", "Git Tools")}
                   </span>
                 </button>
 
@@ -1469,34 +1480,34 @@ export function GitBottomDock({
                     }}
                   >
                     <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
-                      进阶版本管理工具
+                      {tr("进阶版本管理工具", "Advanced Git Tools")}
                     </div>
                     {[
                       {
                         id: "stash" as const,
-                        label: "临时贮藏 (Stash)",
-                        desc: "暂存手头改动，方便切分支或拉代码",
+                        label: tr("临时贮藏 (Stash)", "Stash"),
+                        desc: tr("暂存手头改动，方便切分支或拉代码", "Shelve changes before switching branches"),
                         icon: Archive,
                         badge: stashCount,
                       },
                       {
                         id: "checkpoints" as const,
-                        label: "安全存档 / Reflog",
-                        desc: "历史操作快照，随时回溯防误操作",
+                        label: tr("安全存档 / Reflog", "Checkpoints / Reflog"),
+                        desc: tr("历史操作快照，随时回溯防误操作", "Snapshot history to safely undo mistakes"),
                         icon: History,
                         badge: checkpointsCount,
                       },
                       {
                         id: "rebase" as const,
-                        label: "整理提交 (Rebase)",
-                        desc: "合并、改写或重排最近几次提交",
+                        label: tr("整理提交 (Rebase)", "Interactive Rebase"),
+                        desc: tr("合并、改写或重排最近几次提交", "Squash, reword, or reorder recent commits"),
                         icon: ListOrdered,
                         badge: 0,
                       },
                       {
                         id: "worktrees" as const,
-                        label: "多工作树 (Worktrees)",
-                        desc: "同仓库多目录并行开发不同分支",
+                        label: tr("多工作树 (Worktrees)", "Worktrees"),
+                        desc: tr("同仓库多目录并行开发不同分支", "Work on multiple branches in parallel directories"),
                         icon: FolderGit2,
                         badge: 0,
                       },
@@ -1540,7 +1551,7 @@ export function GitBottomDock({
                       className="w-full text-left px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] flex items-center gap-2 text-footnote font-medium text-[var(--accent-primary)] cursor-pointer"
                     >
                       <Maximize2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>打开全屏 Git 工作台</span>
+                      <span>{tr("打开全屏 Git 工作台", "Open Full Git Workspace")}</span>
                     </button>
                   </div>
                 )}
@@ -1586,8 +1597,14 @@ export function GitBottomDock({
                     }}
                     title={
                       activeRepo
-                        ? `${activeRepo.name} · ${gitStatus.branch}（点击切换仓库或管理分支/标签）`
-                        : `当前分支：${gitStatus.branch}（点击管理分支：检出 / 新建 / 合并 / 变基 / 重命名 / 删除 / 标签）`
+                        ? tr(
+                            `${activeRepo.name} · ${gitStatus.branch}（点击切换仓库或管理分支/标签）`,
+                            `${activeRepo.name} · ${gitStatus.branch} (Click to switch repository or manage branches/tags)`
+                          )
+                        : tr(
+                            `当前分支：${gitStatus.branch}（点击管理分支：检出 / 新建 / 合并 / 变基 / 重命名 / 删除 / 标签）`,
+                            `Current branch: ${gitStatus.branch} (Click to manage branches & tags)`
+                          )
                     }
                   >
                     {activeRepo ? (
@@ -1651,7 +1668,7 @@ export function GitBottomDock({
                               }}
                             >
                               <GitBranch className="w-3 h-3" />
-                              <span>分支与标签</span>
+                              <span>{tr("分支与标签", "Branches & Tags")}</span>
                             </button>
                             <button
                               type="button"
@@ -1666,14 +1683,14 @@ export function GitBottomDock({
                               }}
                             >
                               <FolderGit2 className="w-3 h-3" />
-                              <span>仓库 ({gitRepositories.length})</span>
+                              <span>{tr(`仓库 (${gitRepositories.length})`, `Repos (${gitRepositories.length})`)}</span>
                             </button>
                           </div>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-caption font-semibold text-[var(--text-secondary)]">
-                            分支与标签管理（单击展开操作 · 双击检出）
+                            {tr("分支与标签管理（单击展开操作 · 双击检出）", "Branches & Tags (Click for actions · Double-click to checkout)")}
                           </span>
                         </div>
                       )}
@@ -1687,7 +1704,7 @@ export function GitBottomDock({
                               type="text"
                               value={repoSearch}
                               onChange={(e) => setRepoSearch(e.target.value)}
-                              placeholder="搜索仓库名、路径或分支..."
+                              placeholder={tr("搜索仓库名、路径或分支...", "Search repos, paths, or branches...")}
                               className="rw-input w-full pl-6 pr-6 py-1 text-footnote"
                             />
                             {repoSearch && (
@@ -1704,7 +1721,7 @@ export function GitBottomDock({
                           <div className="max-h-[280px] overflow-y-auto rw-scroll space-y-0.5 pr-0.5">
                             {filteredRepos.length === 0 ? (
                               <div className="py-6 text-center text-caption text-[var(--text-muted)]">
-                                无匹配仓库
+                                {tr("无匹配仓库", "No matching repositories")}
                               </div>
                             ) : (
                               filteredRepos.map((repo) => {
@@ -1790,7 +1807,7 @@ export function GitBottomDock({
                                             hideGitRepository(repo.repoRoot);
                                           }}
                                           className="p-0.5 rounded opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-active)] cursor-pointer"
-                                          title="隐藏此仓库"
+                                          title={tr("隐藏此仓库", "Hide repository")}
                                         >
                                           <X className="w-3 h-3" />
                                         </button>
@@ -1812,7 +1829,7 @@ export function GitBottomDock({
                               className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
                             >
                               <Plus className="w-3 h-3" />
-                              <span>添加仓库</span>
+                              <span>{tr("添加仓库", "Add Repo")}</span>
                             </button>
                             <div className="flex items-center gap-1">
                               {hiddenGitRepoCount > 0 && (
@@ -1821,7 +1838,7 @@ export function GitBottomDock({
                                   onClick={restoreHiddenGitRepositories}
                                   className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
                                 >
-                                  恢复 ({hiddenGitRepoCount})
+                                  {tr(`恢复 (${hiddenGitRepoCount})`, `Restore (${hiddenGitRepoCount})`)}
                                 </button>
                               )}
                               <button
@@ -1831,7 +1848,7 @@ export function GitBottomDock({
                                 className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
                               >
                                 <RefreshCw className={`w-3 h-3 ${gitReposScanning ? "animate-spin" : ""}`} />
-                                <span>重新扫描</span>
+                                <span>{tr("重新扫描", "Rescan")}</span>
                               </button>
                             </div>
                           </div>
@@ -1845,7 +1862,7 @@ export function GitBottomDock({
                           type="text"
                           value={branchSearch}
                           onChange={(e) => setBranchSearch(e.target.value)}
-                          placeholder="搜索本地分支、远程分支或标签..."
+                          placeholder={tr("搜索本地分支、远程分支或标签...", "Search local/remote branches or tags...")}
                           className="rw-input w-full pl-6 pr-6 py-1 text-footnote"
                         />
                         {branchSearch && (
@@ -1862,7 +1879,7 @@ export function GitBottomDock({
                       <div className="max-h-[300px] overflow-y-auto rw-scroll space-y-2 pr-0.5">
                         <div className="space-y-0.5">
                           <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                            <span>本地分支 Local</span>
+                            <span>{tr("本地分支 Local", "Local Branches")}</span>
                             <span className="font-mono-code tabular-nums">{localBranches.length}</span>
                           </div>
                           <BranchTree branches={localBranches} search={branchSearch} render={renderBranchRow} />
@@ -1874,7 +1891,7 @@ export function GitBottomDock({
                             style={{ borderColor: "var(--border-subtle)" }}
                           >
                             <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                              <span>远程分支 Remote</span>
+                              <span>{tr("远程分支 Remote", "Remote Branches")}</span>
                               <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
                             </div>
                             {remoteBranches.length > 0 && <BranchTree branches={remoteBranches} search={branchSearch} render={renderBranchRow} />}
@@ -1887,7 +1904,7 @@ export function GitBottomDock({
                             style={{ borderColor: "var(--border-subtle)" }}
                           >
                             <div className="px-1.5 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-                              <span>标签 Tags</span>
+                              <span>{tr("标签 Tags", "Tags")}</span>
                               <span className="font-mono-code tabular-nums">{filteredTags.length}</span>
                             </div>
                             {filteredTags.map((t) => {
@@ -1929,21 +1946,21 @@ export function GitBottomDock({
                                         onClick={() => void handleTagAction("checkout", t)}
                                         className="rw-btn py-0.5 px-2 text-caption"
                                       >
-                                        检出
+                                        {tr("检出", "Checkout")}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => void handleTagAction("push", t)}
                                         className="rw-btn py-0.5 px-2 text-caption"
                                       >
-                                        推送远端
+                                        {tr("推送远端", "Push")}
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => void handleTagAction("delete", t)}
                                         className="rw-btn rw-btn-danger py-0.5 px-2 text-caption ml-auto"
                                       >
-                                        删除
+                                        {tr("删除", "Delete")}
                                       </button>
                                     </div>
                                   )}
@@ -1968,7 +1985,7 @@ export function GitBottomDock({
                           type="text"
                           value={newBranchName}
                           onChange={(e) => setNewBranchName(e.target.value)}
-                          placeholder="基于当前 HEAD 新建分支..."
+                          placeholder={tr("基于当前 HEAD 新建分支...", "New branch from HEAD...")}
                           className="rw-input flex-1 py-1 text-caption font-mono-code"
                         />
                         <button
@@ -1977,7 +1994,7 @@ export function GitBottomDock({
                           className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                         >
                           <Plus className="w-3 h-3" />
-                          <span>新建</span>
+                          <span>{tr("新建", "Create")}</span>
                         </button>
                       </form>
                         </>
@@ -1995,7 +2012,7 @@ export function GitBottomDock({
                     disabled={remoteBusy !== null}
                     onClick={() => void handleRemoteSync("fetch")}
                     className="flex items-center gap-1 h-[22px] px-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                    title="拉取远端更新信息 (Fetch)"
+                    title={tr("拉取远端更新信息 (Fetch)", "Fetch from remote")}
                   >
                     <RefreshCw className={`w-3 h-3 ${remoteBusy === "fetch" ? "animate-spin" : ""}`} />
                   </button>
@@ -2005,7 +2022,7 @@ export function GitBottomDock({
                     onClick={() => void handleRemoteSync("pull")}
                     className="flex items-center gap-1 h-[22px] px-1.5 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ borderColor: "var(--border-subtle)" }}
-                    title={`拉取远端代码 (Pull，落后 ${behind})`}
+                    title={tr(`拉取远端代码 (Pull，落后 ${behind})`, `Pull from remote (${behind} behind)`)}
                   >
                     <CloudDownload className="w-3 h-3 text-[var(--accent-cyan)]" />
                     <span className="font-mono-code tabular-nums text-caption">↓{behind}</span>
@@ -2016,7 +2033,7 @@ export function GitBottomDock({
                     onClick={() => void handleRemoteSync("push")}
                     className="flex items-center gap-1 h-[22px] px-1.5 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ borderColor: "var(--border-subtle)" }}
-                    title={`推送本地提交 (Push，领先 ${ahead})`}
+                    title={tr(`推送本地提交 (Push，领先 ${ahead})`, `Push to remote (${ahead} ahead)`)}
                   >
                     <CloudUpload className="w-3 h-3 text-[var(--accent-primary)]" />
                     <span className="font-mono-code tabular-nums text-caption">↑{ahead}</span>
@@ -2084,7 +2101,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>在此提交新建分支...</span>
+            <span>{tr("在此提交新建分支...", "New Branch from Here...")}</span>
           </button>
 
           <button
@@ -2099,7 +2116,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Tag className="w-3.5 h-3.5 text-[var(--status-warn)]" />
-            <span>在此提交打标签 (Tag)...</span>
+            <span>{tr("在此提交打标签 (Tag)...", "Create Tag Here...")}</span>
           </button>
 
           <button
@@ -2108,7 +2125,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Crosshair className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>检出此提交 (游离 HEAD)</span>
+            <span>{tr("检出此提交 (游离 HEAD)", "Checkout Commit (Detached HEAD)")}</span>
           </button>
 
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
@@ -2119,7 +2136,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <GitCommitHorizontal className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-            <span>拣选到当前分支 (Cherry-Pick)</span>
+            <span>{tr("拣选到当前分支 (Cherry-Pick)", "Cherry-Pick to Current Branch")}</span>
           </button>
 
           <button
@@ -2128,7 +2145,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-            <span>修改提交说明 (Reword)...</span>
+            <span>{tr("修改提交说明 (Reword)...", "Reword Commit...")}</span>
           </button>
 
           <button
@@ -2137,7 +2154,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Undo2 className="w-3.5 h-3.5 text-[var(--status-warn)]" />
-            <span>撤销此提交 (Revert)</span>
+            <span>{tr("撤销此提交 (Revert)", "Revert Commit")}</span>
           </button>
 
           <button
@@ -2146,7 +2163,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>重置当前分支到此提交 (Reset)...</span>
+            <span>{tr("重置当前分支到此提交 (Reset)...", "Reset Current Branch to Here...")}</span>
           </button>
 
           {commitMenu.commit.oid === headCommitOid && (
@@ -2156,7 +2173,7 @@ export function GitBottomDock({
               className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              <span>撤回最近提交 (Uncommit HEAD)</span>
+              <span>{tr("撤回最近提交 (Uncommit HEAD)", "Uncommit HEAD")}</span>
             </button>
           )}
 
@@ -2171,7 +2188,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <ListOrdered className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>以此提交为基点整理后续提交 (Rebase)</span>
+            <span>{tr("以此提交为基点整理后续提交 (Rebase)", "Interactive Rebase from Here")}</span>
           </button>
 
           <button
@@ -2180,7 +2197,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <CloudUpload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>推送到此次提交 (Push up to)</span>
+            <span>{tr("推送到此次提交 (Push up to)", "Push up to Here")}</span>
           </button>
 
           <button
@@ -2189,7 +2206,7 @@ export function GitBottomDock({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <FileDiff className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>复制补丁 (.patch)</span>
+            <span>{tr("复制补丁 (.patch)", "Copy Patch (.patch)")}</span>
           </button>
 
           <button
@@ -2197,12 +2214,12 @@ export function GitBottomDock({
             onClick={() => {
               void navigator.clipboard.writeText(commitMenu.commit.oid).catch(() => {});
               setCommitMenu(null);
-              onNotify("info", "已复制完整 SHA", commitMenu.commit.shortOid);
+              onNotify("info", tr("已复制完整 SHA", "Copied full SHA"), commitMenu.commit.shortOid);
             }}
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>复制完整 SHA</span>
+            <span>{tr("复制完整 SHA", "Copy Full SHA")}</span>
           </button>
         </div>
       )}
@@ -2228,13 +2245,13 @@ export function GitBottomDock({
           <form onSubmit={(e) => void handleSubmitDialog(e)} className="p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-body font-semibold m-0">
-                {dialogState.kind === "create_branch" && "新建分支"}
-                {dialogState.kind === "rename_branch" && "重命名分支"}
-                {dialogState.kind === "delete_branch" && "删除本地分支"}
-                {dialogState.kind === "delete_remote_branch" && "删除远程分支"}
-                {dialogState.kind === "create_tag" && "创建标签 (Tag)"}
-                {dialogState.kind === "reword_commit" && "修改提交说明 (Reword)"}
-                {dialogState.kind === "reset_commit" && "重置当前分支到此提交 (Reset)"}
+                {dialogState.kind === "create_branch" && tr("新建分支", "Create Branch")}
+                {dialogState.kind === "rename_branch" && tr("重命名分支", "Rename Branch")}
+                {dialogState.kind === "delete_branch" && tr("删除本地分支", "Delete Local Branch")}
+                {dialogState.kind === "delete_remote_branch" && tr("删除远程分支", "Delete Remote Branch")}
+                {dialogState.kind === "create_tag" && tr("创建标签 (Tag)", "Create Tag")}
+                {dialogState.kind === "reword_commit" && tr("修改提交说明 (Reword)", "Reword Commit")}
+                {dialogState.kind === "reset_commit" && tr("重置当前分支到此提交 (Reset)", "Reset Branch to Commit")}
               </h3>
               <button
                 type="button"
@@ -2249,14 +2266,14 @@ export function GitBottomDock({
             {dialogState.kind === "create_branch" && (
               <div className="space-y-2.5">
                 <div className="text-footnote text-[var(--text-muted)]">
-                  起点：<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.label}</span>
+                  {tr("起点：", "Start point: ")}<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.label}</span>
                 </div>
                 <input
                   autoFocus
                   type="text"
                   value={dialogInput1}
                   onChange={(e) => setDialogInput1(e.target.value)}
-                  placeholder="例如：feat/new-feature"
+                  placeholder={tr("例如：feat/new-feature", "e.g. feat/new-feature")}
                   className="rw-input w-full py-1.5 px-2.5 font-mono-code text-footnote"
                 />
                 <label className="flex items-center gap-2 text-footnote cursor-pointer">
@@ -2265,7 +2282,7 @@ export function GitBottomDock({
                     checked={dialogChecked}
                     onChange={(e) => setDialogChecked(e.target.checked)}
                   />
-                  <span>创建后立即切换到新分支</span>
+                  <span>{tr("创建后立即切换到新分支", "Checkout new branch immediately")}</span>
                 </label>
               </div>
             )}
@@ -2273,14 +2290,14 @@ export function GitBottomDock({
             {dialogState.kind === "rename_branch" && (
               <div className="space-y-2">
                 <div className="text-footnote text-[var(--text-muted)]">
-                  原名称：<span className="font-mono-code">{dialogState.oldName}</span>
+                  {tr("原名称：", "Current name: ")}<span className="font-mono-code">{dialogState.oldName}</span>
                 </div>
                 <input
                   autoFocus
                   type="text"
                   value={dialogInput1}
                   onChange={(e) => setDialogInput1(e.target.value)}
-                  placeholder="输入新的分支名"
+                  placeholder={tr("输入新的分支名", "Enter new branch name")}
                   className="rw-input w-full py-1.5 px-2.5 font-mono-code text-footnote"
                 />
               </div>
@@ -2289,7 +2306,9 @@ export function GitBottomDock({
             {dialogState.kind === "delete_branch" && (
               <div className="space-y-2.5">
                 <div className="text-footnote text-[var(--text-secondary)]">
-                  确认删除本地分支 <code className="font-mono-code font-semibold">{dialogState.branchName}</code>？
+                  {tr("确认删除本地分支 ", "Delete local branch ")}
+                  <code className="font-mono-code font-semibold">{dialogState.branchName}</code>
+                  {tr("？", "?")}
                 </div>
                 <label className="flex items-center gap-2 text-footnote text-[var(--status-warn)] cursor-pointer">
                   <input
@@ -2297,36 +2316,46 @@ export function GitBottomDock({
                     checked={dialogChecked}
                     onChange={(e) => setDialogChecked(e.target.checked)}
                   />
-                  <span>强制删除未合并分支 (-D)</span>
+                  <span>{tr("强制删除未合并分支 (-D)", "Force delete unmerged branch (-D)")}</span>
                 </label>
               </div>
             )}
 
             {dialogState.kind === "delete_remote_branch" && (
               <div className="text-footnote text-[var(--status-err)] leading-relaxed">
-                警告：即将从远端 <code className="font-mono-code">{dialogState.remote}</code> 永久删除分支{" "}
-                <code className="font-mono-code font-semibold">{dialogState.branch}</code>，请确认操作。
+                {lang === "en" ? (
+                  <>
+                    Warning: This will permanently delete branch{" "}
+                    <code className="font-mono-code font-semibold">{dialogState.branch}</code> from remote{" "}
+                    <code className="font-mono-code">{dialogState.remote}</code>. Confirm to proceed.
+                  </>
+                ) : (
+                  <>
+                    警告：即将从远端 <code className="font-mono-code">{dialogState.remote}</code> 永久删除分支{" "}
+                    <code className="font-mono-code font-semibold">{dialogState.branch}</code>，请确认操作。
+                  </>
+                )}
               </div>
             )}
 
             {dialogState.kind === "create_tag" && (
               <div className="space-y-2">
                 <div className="text-footnote text-[var(--text-muted)]">
-                  目标提交：<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.label}</span>
+                  {tr("目标提交：", "Target commit: ")}<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.label}</span>
                 </div>
                 <input
                   autoFocus
                   type="text"
                   value={dialogInput1}
                   onChange={(e) => setDialogInput1(e.target.value)}
-                  placeholder="标签名，如 v1.2.0"
+                  placeholder={tr("标签名，如 v1.2.0", "Tag name, e.g. v1.2.0")}
                   className="rw-input w-full py-1.5 px-2.5 font-mono-code text-footnote"
                 />
                 <textarea
                   value={dialogInput2}
                   onChange={(e) => setDialogInput2(e.target.value)}
                   rows={2}
-                  placeholder="可选：附注说明（留空则创建轻量标签）"
+                  placeholder={tr("可选：附注说明（留空则创建轻量标签）", "Optional: annotation message (leave blank for lightweight tag)")}
                   className="rw-input w-full py-1.5 px-2.5 text-footnote resize-none"
                 />
               </div>
@@ -2335,7 +2364,7 @@ export function GitBottomDock({
             {dialogState.kind === "reword_commit" && (
               <div className="space-y-2">
                 <div className="text-footnote text-[var(--text-muted)]">
-                  提交：<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.commit.shortOid}</span>
+                  {tr("提交：", "Commit: ")}<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.commit.shortOid}</span>
                 </div>
                 <textarea
                   autoFocus
@@ -2350,14 +2379,14 @@ export function GitBottomDock({
             {dialogState.kind === "reset_commit" && (
               <div className="space-y-2">
                 <div className="text-footnote text-[var(--text-muted)]">
-                  目标：<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.commit.shortOid}</span>{" "}
+                  {tr("目标：", "Target: ")}<span className="font-mono-code text-[var(--accent-cyan)]">{dialogState.commit.shortOid}</span>{" "}
                   · {dialogState.commit.subject}
                 </div>
                 {(
                   [
-                    { id: "soft", label: "Soft（最安全）", desc: "回退指针，改动全部保留在暂存区" },
-                    { id: "mixed", label: "Mixed（默认）", desc: "回退指针，改动保留在工作区未暂存" },
-                    { id: "hard", label: "Hard（危险）", desc: "丢弃之后所有本地修改与未提交代码" },
+                    { id: "soft", label: tr("Soft（最安全）", "Soft (Safest)"), desc: tr("回退指针，改动全部保留在暂存区", "Move HEAD; keep all changes staged") },
+                    { id: "mixed", label: tr("Mixed（默认）", "Mixed (Default)"), desc: tr("回退指针，改动保留在工作区未暂存", "Move HEAD; keep changes unstaged in working tree") },
+                    { id: "hard", label: tr("Hard（危险）", "Hard (Destructive)"), desc: tr("丢弃之后所有本地修改与未提交代码", "Discard all subsequent local and uncommitted changes") },
                   ] as const
                 ).map((opt) => (
                   <label
@@ -2396,7 +2425,7 @@ export function GitBottomDock({
                 onClick={() => setDialogState(null)}
                 className="rw-btn text-footnote"
               >
-                取消
+                {tr("取消", "Cancel")}
               </button>
               <button
                 type="submit"
@@ -2409,7 +2438,7 @@ export function GitBottomDock({
                     : "rw-btn-primary"
                 }`}
               >
-                {dialogBusy ? "执行中..." : "确认执行"}
+                {dialogBusy ? tr("执行中...", "Running...") : tr("确认执行", "Confirm")}
               </button>
             </div>
           </form>

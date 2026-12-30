@@ -1,6 +1,7 @@
 import { GitFileList, GitTreeToggle, useGitFileOrder } from "./GitFileList";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "@/components/ui";
+import { useI18n } from "@/lib/i18n";
 import type { RiffDiffViewHandle } from "../code-diff/RiffDiffView";
 
 const LazyRiffDiffView = lazy(() =>
@@ -232,6 +233,7 @@ export function CommitGraphView({
   onOpenChanges,
   isVisible = true,
 }: CommitGraphViewProps) {
+  const { tr } = useI18n();
   // Pure-Diff 2-Column Layout:
   // Left Column = Top Branch Switcher + Upper Commit Graph + Lower Changed Files List (vertically resizable)
   // Right Workspace = 100% Full-Height Side-by-Side Diff with ↑/↓ Change Block Navigation!
@@ -456,13 +458,13 @@ export function CommitGraphView({
       const newer = multiSelectedCommits[0];
       const older = multiSelectedCommits[1];
       return {
-        title: `双提交对比 ${older.shortOid} → ${newer.shortOid}`,
+        title: tr(`双提交对比 ${older.shortOid} → ${newer.shortOid}`, `Compare ${older.shortOid} → ${newer.shortOid}`),
         baseRef: older.oid,
         targetRef: newer.oid,
       };
     }
     return null;
-  }, [compareState, multiSelectedCommits]);
+  }, [compareState, multiSelectedCommits, tr]);
 
   // Fetch real changed files
   useEffect(() => {
@@ -876,7 +878,10 @@ export function CommitGraphView({
             else if (!b.isCurrent) void onCheckoutBranch(b.name, false);
           }}
           className="flex-1 min-w-0 flex items-center justify-between gap-1.5 px-2 py-1 text-left cursor-pointer"
-          title={`单击切换图谱筛选；双击检出；右键/⋯ 更多操作\n${b.name} (${b.tipOid})`}
+          title={tr(
+            `单击切换图谱筛选；双击检出；右键/⋯ 更多操作\n${b.name} (${b.tipOid})`,
+            `Click to filter · Double-click to checkout · Right-click/⋯ for more\n${b.name} (${b.tipOid})`
+          )}
         >
           <span className="flex items-center gap-1.5 min-w-0">
             {b.isRemote ? (
@@ -913,7 +918,7 @@ export function CommitGraphView({
           className={`p-0.5 rounded text-[var(--status-warn)] cursor-pointer ${
             isFav ? "opacity-100" : "opacity-0 group-hover:opacity-70"
           }`}
-          title={isFav ? "取消收藏" : "收藏分支"}
+          title={isFav ? tr("取消收藏", "Remove favorite") : tr("收藏分支", "Star branch")}
         >
           <Star className="w-2.5 h-2.5" fill={isFav ? "currentColor" : "none"} />
         </button>
@@ -926,7 +931,7 @@ export function CommitGraphView({
             openMenuAt({ kind: "branch", branch: b, x: rect.right + 4, y: rect.top });
           }}
           className="p-1 mr-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 cursor-pointer"
-          title="分支操作（检出 / 合并 / 变基 / 对比 / 重命名 / 删除）"
+          title={tr("分支操作（检出 / 合并 / 变基 / 对比 / 重命名 / 删除）", "Branch actions (checkout / merge / rebase / compare / rename / delete)")}
         >
           <MoreHorizontal className="w-3 h-3" />
         </button>
@@ -965,19 +970,21 @@ export function CommitGraphView({
   const activeDiffFileMeta = changedFiles.find((f) => f.path === selectedDiffFile) ?? null;
   const activeDiffPathParts = selectedDiffFile ? splitFilePath(selectedDiffFile) : null;
   const leftDiffLabel = effectiveCompare
-    ? `${effectiveCompare.baseRef.slice(0, 12)}（旧）`
+    ? tr(`${effectiveCompare.baseRef.slice(0, 12)}（旧）`, `${effectiveCompare.baseRef.slice(0, 12)} (Before)`)
     : selectedCommit?.parents[0]
-      ? `父提交 ${selectedCommit.parents[0].slice(0, 7)}（修改前）`
-      : "修改前 (Before)";
+      ? tr(`父提交 ${selectedCommit.parents[0].slice(0, 7)}（修改前）`, `Parent ${selectedCommit.parents[0].slice(0, 7)} (Before)`)
+      : tr("修改前 (Before)", "Before");
   const rightDiffLabel = effectiveCompare
-    ? `${effectiveCompare.targetRef ? effectiveCompare.targetRef.slice(0, 12) : "本地工作区"}（新）`
+    ? effectiveCompare.targetRef
+      ? tr(`${effectiveCompare.targetRef.slice(0, 12)}（新）`, `${effectiveCompare.targetRef.slice(0, 12)} (After)`)
+      : tr("本地工作区（新）", "Working Tree (After)")
     : selectedCommit
-      ? `提交 ${selectedCommit.shortOid}（修改后）`
-      : "修改后 (After)";
+      ? tr(`提交 ${selectedCommit.shortOid}（修改后）`, `Commit ${selectedCommit.shortOid} (After)`)
+      : tr("修改后 (After)", "After");
 
   const activeRefDisplay =
     filters.branch === null
-      ? "全部提交 (All Refs)"
+      ? tr("全部提交 (All Refs)", "All Refs")
       : filters.branch === "HEAD"
         ? `HEAD (${gitStatus.branch})`
         : filters.branch;
@@ -993,7 +1000,7 @@ export function CommitGraphView({
             backgroundColor: "var(--bg-panel)",
             borderColor: "var(--border-subtle)",
           }}
-          aria-label="分支筛选与提交记录列表"
+          aria-label={tr("分支筛选与提交记录列表", "Branch filter and commit history")}
         >
           {/* TOP OF LEFT COLUMN: BRANCH / REF SWITCHER BAR (Replaces permanent 216px sidebar!) */}
           <div
@@ -1015,7 +1022,10 @@ export function CommitGraphView({
                   borderColor: refDropdownOpen ? "var(--border-strong)" : "var(--border-default)",
                   color: "var(--text-primary)",
                 }}
-                title="点击切换分支 / 远端 / 标签筛选，或在菜单中直接检出、合并、变基、对比分支"
+                title={tr(
+                  "点击切换分支 / 远端 / 标签筛选，或在菜单中直接检出、合并、变基、对比分支",
+                  "Filter by branch / remote / tag, or checkout, merge, rebase & compare"
+                )}
               >
                 <span className="flex items-center gap-1.5 min-w-0">
                   <GitBranch className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
@@ -1042,9 +1052,9 @@ export function CommitGraphView({
                       ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", fontWeight: 600 }
                       : { color: "var(--text-muted)" }
                   }
-                  title="显示全部分支与标签的提交拓扑"
+                  title={tr("显示全部分支与标签的提交拓扑", "Show commits from all branches and tags")}
                 >
-                  全部
+                  {tr("全部", "All")}
                 </button>
                 <button
                   type="button"
@@ -1055,7 +1065,7 @@ export function CommitGraphView({
                       ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", fontWeight: 600 }
                       : { color: "var(--text-muted)" }
                   }
-                  title={`仅显示当前分支 (${gitStatus.branch})`}
+                  title={tr(`仅显示当前分支 (${gitStatus.branch})`, `Show current branch only (${gitStatus.branch})`)}
                 >
                   HEAD
                 </button>
@@ -1071,7 +1081,7 @@ export function CommitGraphView({
                   })
                 }
                 className="rw-btn p-1 shrink-0"
-                title="基于当前 HEAD 新建分支"
+                title={tr("基于当前 HEAD 新建分支", "New branch from HEAD")}
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -1095,7 +1105,7 @@ export function CommitGraphView({
                       type="text"
                       value={refSearch}
                       onChange={(e) => setRefSearch(e.target.value)}
-                      placeholder="搜索本地分支、远程分支或标签..."
+                      placeholder={tr("搜索本地分支、远程分支或标签...", "Search branches or tags...")}
                       className="rw-input w-full pl-7 pr-6 py-1 text-footnote"
                     />
                     {refSearch && (
@@ -1117,7 +1127,7 @@ export function CommitGraphView({
                         ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                         : undefined
                     }
-                    title={groupBranchesByDir ? "已按目录分组" : "按分支前缀目录分组"}
+                    title={groupBranchesByDir ? tr("已按目录分组", "Grouped by prefix") : tr("按分支前缀目录分组", "Group by prefix")}
                   >
                     <FolderTree className="w-3.5 h-3.5" />
                   </button>
@@ -1128,7 +1138,7 @@ export function CommitGraphView({
                     <div className="space-y-0.5">
                       <div className="px-1.5 py-0.5 text-caption font-semibold text-[var(--status-warn)] flex items-center gap-1">
                         <Star className="w-3 h-3" fill="currentColor" />
-                        <span>收藏分支</span>
+                        <span>{tr("收藏分支", "Starred")}</span>
                       </div>
                       {favoriteBranchItems.map((b) => renderBranchItem(b))}
                     </div>
@@ -1136,7 +1146,7 @@ export function CommitGraphView({
 
                   <div className="space-y-0.5">
                     <div className="px-1.5 py-0.5 flex items-center justify-between text-caption font-semibold text-[var(--text-muted)]">
-                      <span>本地分支 Local（单击筛选 · 双击检出 · ⋯ 操作）</span>
+                      <span>{tr("本地分支 Local（单击筛选 · 双击检出 · ⋯ 操作）", "Local branches (click filter · 2x checkout · ⋯)")}</span>
                       <span className="font-mono-code tabular-nums">{localBranches.length}</span>
                     </div>
                     {renderBranchGroups(localBranchGroups, "local")}
@@ -1145,7 +1155,7 @@ export function CommitGraphView({
                   {remoteBranches.length > 0 && (
                     <div className="space-y-0.5 pt-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                       <div className="px-1.5 py-0.5 flex items-center justify-between text-caption font-semibold text-[var(--text-muted)]">
-                        <span>远程分支 Remote</span>
+                        <span>{tr("远程分支 Remote", "Remote branches")}</span>
                         <span className="font-mono-code tabular-nums">{remoteBranches.length}</span>
                       </div>
                       {renderBranchGroups(remoteBranchGroups, "remote")}
@@ -1154,7 +1164,7 @@ export function CommitGraphView({
 
                   <div className="space-y-0.5 pt-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                     <div className="px-1.5 py-0.5 flex items-center justify-between text-caption font-semibold text-[var(--text-muted)]">
-                      <span>标签 Tags ({tags.length})</span>
+                      <span>{tr(`标签 Tags (${tags.length})`, `Tags (${tags.length})`)}</span>
                       {tags.length > 0 && (
                         <button
                           type="button"
@@ -1164,12 +1174,12 @@ export function CommitGraphView({
                           }}
                           className="text-micro text-[var(--accent-primary)] hover:underline cursor-pointer"
                         >
-                          推送全部标签
+                          {tr("推送全部标签", "Push all tags")}
                         </button>
                       )}
                     </div>
                     {tags.length === 0 ? (
-                      <div className="px-2 py-1 text-caption text-[var(--text-muted)]">暂无标签</div>
+                      <div className="px-2 py-1 text-caption text-[var(--text-muted)]">{tr("暂无标签", "No tags")}</div>
                     ) : (
                       tags.map((t) => {
                         const active = filters.branch === t.name;
@@ -1232,7 +1242,7 @@ export function CommitGraphView({
                   type="text"
                   value={filters.search}
                   onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-                  placeholder="搜索提交信息、SHA..."
+                  placeholder={tr("搜索提交信息、SHA...", "Search commits, SHA...")}
                   className="rw-input w-full pl-7 pr-6 py-1 text-footnote"
                 />
                 {filters.search && (
@@ -1255,7 +1265,7 @@ export function CommitGraphView({
                     ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                     : undefined
                 }
-                title="正则匹配"
+                title={tr("正则匹配", "Regex")}
               >
                 .*
               </button>
@@ -1270,7 +1280,7 @@ export function CommitGraphView({
                     ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                     : undefined
                 }
-                title="区分大小写"
+                title={tr("区分大小写", "Match case")}
               >
                 Aa
               </button>
@@ -1289,7 +1299,7 @@ export function CommitGraphView({
                     ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                     : undefined
                 }
-                title="高级筛选（作者 / 文件路径 / 日期 / 拓扑）"
+                title={tr("高级筛选（作者 / 文件路径 / 日期 / 拓扑）", "Advanced filters (author / path / date / topology)")}
               >
                 <Filter className="w-3.5 h-3.5" />
               </button>
@@ -1298,9 +1308,9 @@ export function CommitGraphView({
                   type="button"
                   onClick={resetFilters}
                   className="rw-btn rw-btn-ghost py-1 px-1.5 text-caption shrink-0"
-                  title="清除所有筛选"
+                  title={tr("清除所有筛选", "Clear all filters")}
                 >
-                  重置
+                  {tr("重置", "Reset")}
                 </button>
               )}
             </div>
@@ -1314,7 +1324,7 @@ export function CommitGraphView({
                       type="text"
                       value={filters.author}
                       onChange={(e) => onFiltersChange({ ...filters, author: e.target.value })}
-                      placeholder="作者..."
+                      placeholder={tr("作者...", "Author...")}
                       className="rw-input w-full pl-6 py-0.5 text-caption"
                     />
                   </div>
@@ -1324,7 +1334,7 @@ export function CommitGraphView({
                       type="text"
                       value={filters.path}
                       onChange={(e) => onFiltersChange({ ...filters, path: e.target.value })}
-                      placeholder="文件路径..."
+                      placeholder={tr("文件路径...", "File path...")}
                       className="rw-input w-full pl-6 py-0.5 text-caption font-mono-code"
                     />
                   </div>
@@ -1334,7 +1344,7 @@ export function CommitGraphView({
                       type="text"
                       value={filters.since}
                       onChange={(e) => onFiltersChange({ ...filters, since: e.target.value })}
-                      placeholder="起始 (7 days ago)"
+                      placeholder={tr("起始 (7 days ago)", "Since (7 days ago)")}
                       className="rw-input w-full pl-6 py-0.5 text-caption"
                     />
                   </div>
@@ -1344,7 +1354,7 @@ export function CommitGraphView({
                       type="text"
                       value={filters.until}
                       onChange={(e) => onFiltersChange({ ...filters, until: e.target.value })}
-                      placeholder="截止 (YYYY-MM-DD)"
+                      placeholder={tr("截止 (YYYY-MM-DD)", "Until (YYYY-MM-DD)")}
                       className="rw-input w-full pl-6 py-0.5 text-caption"
                     />
                   </div>
@@ -1367,7 +1377,7 @@ export function CommitGraphView({
                     <span>--no-merges</span>
                   </label>
                   <span className="ml-auto font-mono-code text-caption text-[var(--text-muted)] tabular-nums">
-                    {commits.length}{hasMore ? "+" : ""} 条
+                    {tr(`${commits.length}${hasMore ? "+" : ""} 条`, `${commits.length}${hasMore ? "+" : ""} commits`)}
                   </span>
                 </div>
               </div>
@@ -1383,8 +1393,10 @@ export function CommitGraphView({
                 }}
               >
                 <span className="text-caption font-medium text-[var(--text-primary)]">
-                  已选 {multiSelectedCommits.length} 条
-                  {multiSelectedCommits.length === 2 ? " · 右侧对比中" : ""}
+                  {tr(
+                    `已选 ${multiSelectedCommits.length} 条${multiSelectedCommits.length === 2 ? " · 右侧对比中" : ""}`,
+                    `${multiSelectedCommits.length} selected${multiSelectedCommits.length === 2 ? " · Comparing" : ""}`
+                  )}
                 </span>
                 <div className="flex items-center gap-1">
                   <button
@@ -1427,7 +1439,7 @@ export function CommitGraphView({
                 backgroundColor: "var(--accent-primary-soft)",
                 borderColor: "var(--border-default)",
               }}
-              title="查看当前未提交的修改文件、进行左右差异替换并提交代码"
+              title={tr("查看当前未提交的修改文件、进行左右差异替换并提交代码", "View uncommitted changes and commit")}
             >
               <span className="flex items-center gap-1.5 min-w-0">
                 <span
@@ -1435,11 +1447,14 @@ export function CommitGraphView({
                   style={{ backgroundColor: "var(--accent-primary)" }}
                 />
                 <span className="text-footnote font-semibold text-[var(--text-primary)] truncate">
-                  未提交的更改 ({gitStatus.files.length} 个文件)
+                  {tr(
+                    `未提交的更改 (${gitStatus.files.length} 个文件)`,
+                    `Uncommitted changes (${gitStatus.files.length} ${gitStatus.files.length === 1 ? "file" : "files"})`
+                  )}
                 </span>
               </span>
               <span className="flex items-center gap-0.5 text-caption font-medium text-[var(--accent-primary)] shrink-0">
-                <span>去提交</span>
+                <span>{tr("去提交", "Commit")}</span>
                 <ArrowRight className="w-3 h-3" />
               </span>
             </button>
@@ -1449,17 +1464,17 @@ export function CommitGraphView({
           <div ref={graphScrollRef} className="flex-1 min-h-[150px] overflow-y-auto rw-scroll">
             {loading ? (
               <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                正在加载提交拓扑图...
+                {tr("正在加载提交拓扑图...", "Loading commit graph...")}
               </div>
             ) : commits.length === 0 ? (
               <div className="py-12 text-center space-y-2 px-4">
                 <GitBranch className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
                 <div className="text-footnote text-[var(--text-secondary)]">
-                  {hasActiveFilters ? "未找到符合条件的提交" : "当前仓库暂无提交记录"}
+                  {hasActiveFilters ? tr("未找到符合条件的提交", "No matching commits") : tr("当前仓库暂无提交记录", "No commits in repository")}
                 </div>
                 {hasActiveFilters && (
                   <button type="button" onClick={resetFilters} className="rw-btn text-caption">
-                    清除筛选
+                    {tr("清除筛选", "Clear filters")}
                   </button>
                 )}
               </div>
@@ -1573,7 +1588,7 @@ export function CommitGraphView({
                           backgroundColor: isSelected ? "var(--bg-selected)" : "transparent",
                           borderColor: isSelected ? "var(--border-default)" : "transparent",
                         }}
-                        title={`${c.subject}\n${c.shortOid} · ${c.author} · ${c.timestamp}\n（Ctrl/Shift+点击多选对比/合并；右键操作）`}
+                        title={`${c.subject}\n${c.shortOid} · ${c.author} · ${c.timestamp}\n${tr("（Ctrl/Shift+点击多选对比/合并；右键操作）", "(Ctrl/Shift+Click to multi-select; right-click for actions)")}`}
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -1651,7 +1666,7 @@ export function CommitGraphView({
                       onClick={() => void onLoadMore()}
                       className="rw-btn py-1 px-3.5 text-footnote"
                     >
-                      {loadingMore ? "加载中..." : "加载更多提交 (+100)"}
+                      {loadingMore ? tr("加载中...", "Loading...") : tr("加载更多提交 (+100)", "Load more (+100)")}
                     </button>
                   </div>
                 )}
@@ -1674,7 +1689,7 @@ export function CommitGraphView({
                     borderColor: resizing === "filesH" ? "var(--accent-primary)" : "var(--border-subtle)",
                     backgroundColor: "var(--bg-inset)",
                   }}
-                  title="上下拖拽调整提交记录与变更文件列表高度比例"
+                  title={tr("上下拖拽调整提交记录与变更文件列表高度比例", "Drag to resize commit list and changed files")}
                 >
                   <div
                     className="w-8 h-[2px] rounded-full"
@@ -1708,7 +1723,7 @@ export function CommitGraphView({
                     ) : (
                       <ChevronUp className="w-3 h-3" />
                     )}
-                    <span>本次修改的文件 ({changedFiles.length})</span>
+                    <span>{tr(`本次修改的文件 (${changedFiles.length})`, `Changed files (${changedFiles.length})`)}</span>
                   </button>
                   {filesDrawerOpen && <GitTreeToggle scope="commit" />}
                   {filesDrawerOpen && changedFiles.length > 5 && (
@@ -1716,7 +1731,7 @@ export function CommitGraphView({
                       type="text"
                       value={fileSearch}
                       onChange={(e) => setFileSearch(e.target.value)}
-                      placeholder="筛选文件..."
+                      placeholder={tr("筛选文件...", "Filter files...")}
                       className="rw-input py-0 px-1.5 text-caption w-[112px] h-5"
                     />
                   )}
@@ -1726,11 +1741,11 @@ export function CommitGraphView({
                   <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1 space-y-0.5">
                     {loadingFiles ? (
                       <div className="py-4 text-center text-caption text-[var(--text-muted)]">
-                        正在加载变更文件...
+                        {tr("正在加载变更文件...", "Loading changed files...")}
                       </div>
                     ) : visibleChangedFiles.length === 0 ? (
                       <div className="py-4 text-center text-caption text-[var(--text-muted)]">
-                        {fileSearch ? "无匹配文件" : "无变更文件"}
+                        {fileSearch ? tr("无匹配文件", "No matching files") : tr("无变更文件", "No changed files")}
                       </div>
                     ) : (
                       <GitFileList files={visibleChangedFiles} scope="commit" controls={false} filter={fileSearch} activePath={selectedDiffFile}>
@@ -1813,7 +1828,7 @@ export function CommitGraphView({
               setResizing("leftCol");
             }}
             className="absolute top-0 right-[-3px] bottom-0 w-[6px] cursor-col-resize z-20"
-            title="左右拖拽调整提交列表与右侧 Diff 宽度比例"
+            title={tr("左右拖拽调整提交列表与右侧 Diff 宽度比例", "Drag to resize sidebar and diff pane")}
           >
             <div
               className="mx-auto w-[2px] h-full"
@@ -1827,7 +1842,7 @@ export function CommitGraphView({
       <section
         className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden"
         style={{ backgroundColor: "var(--bg-canvas)" }}
-        aria-label="左右分栏代码差异对比主视图"
+        aria-label={tr("左右分栏代码差异对比主视图", "Commit diff workbench")}
       >
         {effectiveCompare || selectedCommit ? (
           <>
@@ -1844,7 +1859,10 @@ export function CommitGraphView({
                       {effectiveCompare.title}
                     </span>
                     <span className="font-mono-code text-caption text-[var(--text-muted)] shrink-0">
-                      共 {changedFiles.length} 个文件
+                      {tr(
+                        `共 ${changedFiles.length} 个文件`,
+                        `${changedFiles.length} ${changedFiles.length === 1 ? "file" : "files"}`
+                      )}
                     </span>
                   </div>
                   {compareState && (
@@ -1853,7 +1871,7 @@ export function CommitGraphView({
                       onClick={() => setCompareState(null)}
                       className="rw-btn py-0.5 px-2 text-caption"
                     >
-                      退出对比
+                      {tr("退出对比", "Exit compare")}
                     </button>
                   )}
                 </div>
@@ -1884,7 +1902,7 @@ export function CommitGraphView({
                             onClick={() => setBodyExpanded((v) => !v)}
                             className="text-caption text-[var(--accent-primary)] hover:underline shrink-0 cursor-pointer"
                           >
-                            {bodyExpanded ? "收起详情" : "详情"}
+                            {bodyExpanded ? tr("收起详情", "Hide details") : tr("详情", "Details")}
                           </button>
                         )}
                       </div>
@@ -1895,7 +1913,7 @@ export function CommitGraphView({
                           type="button"
                           onClick={() => void handleCopyText(selectedCommit.oid)}
                           className="rw-btn rw-btn-ghost p-1"
-                          title={`复制完整 SHA (${selectedCommit.shortOid})`}
+                          title={tr(`复制完整 SHA (${selectedCommit.shortOid})`, `Copy full SHA (${selectedCommit.shortOid})`)}
                         >
                           {copiedOid === selectedCommit.oid ? (
                             <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -1915,10 +1933,13 @@ export function CommitGraphView({
                             });
                           }}
                           className="rw-btn py-0.5 px-2 text-caption"
-                          title="更多操作：撤销此提交 / 重置到此版本 / 修改说明 / Cherry-Pick / 建分支 / 打标签"
+                          title={tr(
+                            "更多操作：撤销此提交 / 重置到此版本 / 修改说明 / Cherry-Pick / 建分支 / 打标签",
+                            "More actions: Uncommit / Reset / Reword / Cherry-Pick / Branch / Tag"
+                          )}
                         >
                           <MoreHorizontal className="w-3.5 h-3.5" />
-                          <span>操作</span>
+                          <span>{tr("操作", "Actions")}</span>
                         </button>
                       </div>
                     </div>
@@ -1935,7 +1956,9 @@ export function CommitGraphView({
                           <span>{selectedCommit.author}</span>
                           <span className="font-mono-code">{selectedCommit.timestamp}</span>
                           {selectedCommit.parents.length > 0 && (
-                            <span>父提交 {selectedCommit.parents.map((p) => p.slice(0, 7)).join(", ")}</span>
+                            <span>
+                              {tr("父提交", "Parents")} {selectedCommit.parents.map((p) => p.slice(0, 7)).join(", ")}
+                            </span>
                           )}
                         </div>
                         {selectedCommit.body}
@@ -1961,7 +1984,7 @@ export function CommitGraphView({
                       type="button"
                       onClick={() => stepSelectedFile(-1)}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                      title="上一个文件"
+                      title={tr("上一个文件", "Previous file")}
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -1975,7 +1998,7 @@ export function CommitGraphView({
                       type="button"
                       onClick={() => stepSelectedFile(1)}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                      title="下一个文件"
+                      title={tr("下一个文件", "Next file")}
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -2005,7 +2028,7 @@ export function CommitGraphView({
                       </span>
                     </>
                   ) : (
-                    <span className="text-[var(--text-muted)]">选择左侧文件查看差异</span>
+                    <span className="text-[var(--text-muted)]">{tr("选择左侧文件查看差异", "Select a file on the left to view diff")}</span>
                   )}
                 </div>
 
@@ -2024,13 +2047,13 @@ export function CommitGraphView({
                   <div
                     className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
                     style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-panel)" }}
-                    title="跳转上一处/下一处差异 (Alt+↑ / Alt+↓ 或 F7)"
+                    title={tr("跳转上一处/下一处差异 (Alt+↑ / Alt+↓ 或 F7)", "Previous/Next diff (Alt+↑ / Alt+↓ or F7)")}
                   >
                     <button
                       type="button"
                       onClick={() => monacoDiffRef.current?.jumpPrev()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                      title="跳到上一处不同 (Alt+↑ / Shift+F7)"
+                      title={tr("跳到上一处不同 (Alt+↑ / Shift+F7)", "Previous diff (Alt+↑ / Shift+F7)")}
                     >
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
@@ -2044,7 +2067,7 @@ export function CommitGraphView({
                       type="button"
                       onClick={() => monacoDiffRef.current?.jumpNext()}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
-                      title="跳到下一处不同 (Alt+↓ / F7)"
+                      title={tr("跳到下一处不同 (Alt+↓ / F7)", "Next diff (Alt+↓ / F7)")}
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
@@ -2060,7 +2083,11 @@ export function CommitGraphView({
                       ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                       : undefined
                   }
-                  title={softWrap ? "已开启自动换行（完整显示长行）" : "当前水平滚动，点击开启自动换行"}
+                  title={
+                    softWrap
+                      ? tr("已开启自动换行（完整显示长行）", "Word wrap on (click for horizontal scroll)")
+                      : tr("当前水平滚动，点击开启自动换行", "Horizontal scroll (click for word wrap)")
+                  }
                 >
                   <WrapText className="w-3 h-3" />
                 </button>
@@ -2079,7 +2106,7 @@ export function CommitGraphView({
                       ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                       : undefined
                   }
-                  title="忽略空白符差异 (git diff -w)"
+                  title={tr("忽略空白符差异 (git diff -w)", "Ignore whitespace (git diff -w)")}
                 >
                   -w
                 </button>
@@ -2090,11 +2117,11 @@ export function CommitGraphView({
                     onDiffOptionsChange({ ...diffOptions, contextLines: Number(e.target.value) })
                   }
                   className="rw-input py-0.5 px-1.5 text-caption"
-                  title="上下文行数（3行折叠未改动代码 / 全文件完整对比）"
+                  title={tr("上下文行数（3行折叠未改动代码 / 全文件完整对比）", "Diff context lines (3 lines folded / full file)")}
                 >
-                  <option value={3}>折叠未改动</option>
-                  <option value={10}>10行上下文</option>
-                  <option value={5000}>全文件</option>
+                  <option value={3}>{tr("折叠未改动", "Fold unchanged")}</option>
+                  <option value={10}>{tr("10行上下文", "10 context lines")}</option>
+                  <option value={5000}>{tr("全文件", "Full file")}</option>
                 </select>
 
                 <div
@@ -2110,10 +2137,10 @@ export function CommitGraphView({
                         ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", fontWeight: 600 }
                         : { color: "var(--text-muted)" }
                     }
-                    title="左右并排对比"
+                    title={tr("左右并排对比", "Side-by-side diff")}
                   >
                     <Columns2 className="w-3 h-3" />
-                    <span className="hidden lg:inline">左右</span>
+                    <span className="hidden lg:inline">{tr("左右", "Split")}</span>
                   </button>
                   <button
                     type="button"
@@ -2124,10 +2151,10 @@ export function CommitGraphView({
                         ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)", fontWeight: 600 }
                         : { color: "var(--text-muted)" }
                     }
-                    title="单栏视图"
+                    title={tr("单栏视图", "Unified view")}
                   >
                     <Rows2 className="w-3 h-3" />
-                    <span className="hidden lg:inline">单栏</span>
+                    <span className="hidden lg:inline">{tr("单栏", "Unified")}</span>
                   </button>
                 </div>
 
@@ -2137,7 +2164,7 @@ export function CommitGraphView({
                       type="button"
                       onClick={() => onOpenFileHistory(selectedDiffFile, "history")}
                       className="rw-btn py-0.5 px-1.5 text-caption"
-                      title="文件历史"
+                      title={tr("文件历史", "File history")}
                     >
                       <History className="w-3 h-3" />
                     </button>
@@ -2145,7 +2172,7 @@ export function CommitGraphView({
                       type="button"
                       onClick={() => onOpenFileHistory(selectedDiffFile, "blame")}
                       className="rw-btn py-0.5 px-1.5 text-caption"
-                      title="逐行追溯 (Blame)"
+                      title={tr("逐行追溯 (Blame)", "Git Blame")}
                     >
                       <ListTree className="w-3 h-3" />
                     </button>
@@ -2157,7 +2184,7 @@ export function CommitGraphView({
                   onClick={() => setFullscreenDiffOpen(true)}
                   disabled={!selectedDiffFile}
                   className="rw-btn py-0.5 px-1.5 text-caption"
-                  title="全屏查看对比"
+                  title={tr("全屏查看对比", "Fullscreen diff")}
                 >
                   <Maximize2 className="w-3 h-3" />
                 </button>
@@ -2203,8 +2230,8 @@ export function CommitGraphView({
             ) : (
               <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]">
                 {selectedFileDiff?.isBinary
-                  ? "二进制文件，无法进行文本行级对比。"
-                  : "选择左侧提交及修改文件，即可在此主视野进行左右并排对比。"}
+                  ? tr("二进制文件，无法进行文本行级对比。", "Binary file — text diff unavailable.")
+                  : tr("选择左侧提交及修改文件，即可在此主视野进行左右并排对比。", "Select a commit and file on the left to view the diff.")}
               </div>
             )}
           </>
@@ -2213,10 +2240,13 @@ export function CommitGraphView({
             <div className="space-y-1.5">
               <GitCommitHorizontal className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
               <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                选择左侧任意提交记录
+                {tr("选择左侧任意提交记录", "Select a commit on the left")}
               </div>
               <div className="text-footnote text-[var(--text-muted)]">
-                右侧将展示完整变更文件与左右并排词级高亮 Diff；按住 Ctrl 点击两条提交可直接对比。
+                {tr(
+                  "右侧将展示完整变更文件与左右并排词级高亮 Diff；按住 Ctrl 点击两条提交可直接对比。",
+                  "Changed files and side-by-side diff appear here. Ctrl+Click two commits to compare them."
+                )}
               </div>
             </div>
           </div>
@@ -2260,10 +2290,11 @@ export function CommitGraphView({
               className="rw-btn py-1 px-2.5 text-footnote"
             >
               <X className="w-3.5 h-3.5" />
-              <span>关闭全屏 (Esc)</span>
+              <span>{tr("关闭全屏 (Esc)", "Close (Esc)")}</span>
             </button>
           </div>
 
+          {fullscreenDiffOpen && (
           <div className="flex-1 flex min-h-0 overflow-hidden">
             <aside
               className="w-[270px] shrink-0 border-r flex flex-col min-h-0"
@@ -2273,7 +2304,7 @@ export function CommitGraphView({
                 className="px-3 py-2 border-b text-footnote font-semibold text-[var(--text-secondary)] shrink-0"
                 style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}
               >
-                变更文件 ({changedFiles.length})
+                {tr(`变更文件 (${changedFiles.length})`, `Changed files (${changedFiles.length})`)}
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
                 <GitFileList files={changedFiles} scope="commit" activePath={selectedDiffFile}>
@@ -2352,10 +2383,11 @@ export function CommitGraphView({
               </div>
             ) : (
               <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-canvas)" }}>
-                二进制文件或暂无文本差异。
+                {tr("二进制文件或暂无文本差异。", "Binary file or no text diff available.")}
               </div>
             )}
           </div>
+          )}
         </div>
       </dialog>
 
@@ -2388,7 +2420,7 @@ export function CommitGraphView({
                   className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   <Undo2 className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  <span>Uncommit 撤回最近提交</span>
+                  <span>{tr("Uncommit 撤回最近提交", "Uncommit latest commit")}</span>
                 </button>
               )}
               <button
@@ -2397,7 +2429,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Pencil className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span>Reword 改写提交说明...</span>
+                <span>{tr("Reword 改写提交说明...", "Reword commit message...")}</span>
               </button>
               <button
                 type="button"
@@ -2409,7 +2441,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <GitCommitHorizontal className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-                <span>Cherry-Pick 到当前分支</span>
+                <span>{tr("Cherry-Pick 到当前分支", "Cherry-pick to current branch")}</span>
               </button>
               <button
                 type="button"
@@ -2421,7 +2453,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Undo2 className="w-3.5 h-3.5 text-[var(--status-warn)]" />
-                <span>Revert 反向提交撤销</span>
+                <span>{tr("Revert 反向提交撤销", "Revert commit")}</span>
               </button>
               <button
                 type="button"
@@ -2433,7 +2465,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Wrench className="w-3.5 h-3.5 text-[var(--accent-violet)]" />
-                <span>Fixup 暂存区到此提交</span>
+                <span>{tr("Fixup 暂存区到此提交", "Fixup staged changes into commit")}</span>
               </button>
               <button
                 type="button"
@@ -2441,7 +2473,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                <span>Reset 当前分支到此...</span>
+                <span>{tr("Reset 当前分支到此...", "Reset current branch here...")}</span>
               </button>
               <button
                 type="button"
@@ -2453,7 +2485,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <ListOrdered className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span>从此提交交互式 Rebase</span>
+                <span>{tr("从此提交交互式 Rebase", "Interactive rebase from here")}</span>
               </button>
               {multiSelectedCommits.length >= 2 ? (
                 <>
@@ -2465,7 +2497,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                   >
                     <Layers className="w-3.5 h-3.5 text-[var(--accent-violet)]" />
-                    <span>Squash 合并已选 {multiSelectedCommits.length} 条</span>
+                    <span>{tr(`Squash 合并已选 ${multiSelectedCommits.length} 条`, `Squash ${multiSelectedCommits.length} selected`)}</span>
                   </button>
                   <button
                     type="button"
@@ -2475,7 +2507,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Drop 丢弃已选 {multiSelectedCommits.length} 条</span>
+                    <span>{tr(`Drop 丢弃已选 ${multiSelectedCommits.length} 条`, `Drop ${multiSelectedCommits.length} selected`)}</span>
                   </button>
                 </>
               ) : (
@@ -2485,7 +2517,7 @@ export function CommitGraphView({
                   className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Drop 丢弃此提交...</span>
+                  <span>{tr("Drop 丢弃此提交...", "Drop commit...")}</span>
                 </button>
               )}
 
@@ -2500,7 +2532,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <CloudUpload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                <span>Push 仅推送到此提交</span>
+                <span>{tr("Push 仅推送到此提交", "Push up to this commit")}</span>
               </button>
               <button
                 type="button"
@@ -2514,7 +2546,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                <span>基于此提交新建分支...</span>
+                <span>{tr("基于此提交新建分支...", "Create branch here...")}</span>
               </button>
               <button
                 type="button"
@@ -2528,7 +2560,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Tag className="w-3.5 h-3.5" />
-                <span>在此提交创建标签 Tag...</span>
+                <span>{tr("在此提交创建标签 Tag...", "Create tag here...")}</span>
               </button>
               <button
                 type="button"
@@ -2540,7 +2572,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5" />
-                <span>检出此版本 (Detached HEAD)</span>
+                <span>{tr("检出此版本 (Detached HEAD)", "Checkout (Detached HEAD)")}</span>
               </button>
               <button
                 type="button"
@@ -2548,7 +2580,7 @@ export function CommitGraphView({
                   const c = ctxMenu.commit;
                   setCtxMenu(null);
                   setCompareState({
-                    title: `对比 ${c.shortOid} ↔ 本地工作区`,
+                    title: tr(`对比 ${c.shortOid} ↔ 本地工作区`, `Compare ${c.shortOid} ↔ Working Tree`),
                     baseRef: c.oid,
                     targetRef: null,
                   });
@@ -2556,7 +2588,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <GitCompareArrows className="w-3.5 h-3.5" />
-                <span>与当前本地工作区对比</span>
+                <span>{tr("与当前本地工作区对比", "Compare with working tree")}</span>
               </button>
               <button
                 type="button"
@@ -2568,7 +2600,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <FileDiff className="w-3.5 h-3.5" />
-                <span>复制为 .patch 补丁</span>
+                <span>{tr("复制为 .patch 补丁", "Copy as .patch")}</span>
               </button>
               <button
                 type="button"
@@ -2580,7 +2612,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>复制完整 SHA</span>
+                <span>{tr("复制完整 SHA", "Copy full SHA")}</span>
               </button>
             </>
           )}
@@ -2601,7 +2633,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Crosshair className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span>定位图谱到此分支</span>
+                <span>{tr("定位图谱到此分支", "Reveal in commit graph")}</span>
               </button>
               {!ctxMenu.branch.isCurrent && (
                 <button
@@ -2616,7 +2648,7 @@ export function CommitGraphView({
                   className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                  <span>{ctxMenu.branch.isRemote ? "检出为本地追踪分支" : "切换到此分支"}</span>
+                  <span>{ctxMenu.branch.isRemote ? tr("检出为本地追踪分支", "Checkout as local branch") : tr("切换到此分支", "Checkout branch")}</span>
                 </button>
               )}
               <button
@@ -2631,7 +2663,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>基于此创建新分支...</span>
+                <span>{tr("基于此创建新分支...", "New branch from here...")}</span>
               </button>
               {!ctxMenu.branch.isCurrent && (
                 <>
@@ -2646,7 +2678,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                   >
                     <GitMerge className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-                    <span>合并到当前分支 ({gitStatus.branch})</span>
+                    <span>{tr(`合并到当前分支 (${gitStatus.branch})`, `Merge into ${gitStatus.branch}`)}</span>
                   </button>
                   <button
                     type="button"
@@ -2659,7 +2691,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                   >
                     <ListOrdered className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                    <span>将当前分支变基到此</span>
+                    <span>{tr("将当前分支变基到此", `Rebase ${gitStatus.branch} onto this`)}</span>
                   </button>
                   <button
                     type="button"
@@ -2668,7 +2700,7 @@ export function CommitGraphView({
                       setCtxMenu(null);
                       setRefDropdownOpen(false);
                       setCompareState({
-                        title: `对比 ${gitStatus.branch} ↔ ${name}`,
+                        title: tr(`对比 ${gitStatus.branch} ↔ ${name}`, `Compare ${gitStatus.branch} ↔ ${name}`),
                         baseRef: "HEAD",
                         targetRef: name,
                       });
@@ -2676,7 +2708,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                   >
                     <GitCompareArrows className="w-3.5 h-3.5" />
-                    <span>与当前分支对比差异</span>
+                    <span>{tr("与当前分支对比差异", "Compare with current branch")}</span>
                   </button>
                 </>
               )}
@@ -2691,7 +2723,7 @@ export function CommitGraphView({
                     className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    <span>重命名分支...</span>
+                    <span>{tr("重命名分支...", "Rename branch...")}</span>
                   </button>
                   {!ctxMenu.branch.isCurrent && (
                     <button
@@ -2702,7 +2734,7 @@ export function CommitGraphView({
                       className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>删除本地分支...</span>
+                      <span>{tr("删除本地分支...", "Delete local branch...")}</span>
                     </button>
                   )}
                 </>
@@ -2723,7 +2755,7 @@ export function CommitGraphView({
                   className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>删除远程分支...</span>
+                  <span>{tr("删除远程分支...", "Delete remote branch...")}</span>
                 </button>
               )}
               <button
@@ -2736,7 +2768,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
-                <span>复制分支名</span>
+                <span>{tr("复制分支名", "Copy branch name")}</span>
               </button>
             </>
           )}
@@ -2757,7 +2789,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Crosshair className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                <span>定位图谱到此标签</span>
+                <span>{tr("定位图谱到此标签", "Reveal in commit graph")}</span>
               </button>
               <button
                 type="button"
@@ -2770,7 +2802,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <CloudUpload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                <span>推送此标签到远端</span>
+                <span>{tr("推送此标签到远端", "Push tag to remote")}</span>
               </button>
               <button
                 type="button"
@@ -2783,7 +2815,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>检出此标签 (Detached HEAD)</span>
+                <span>{tr("检出此标签 (Detached HEAD)", "Checkout tag (Detached HEAD)")}</span>
               </button>
               <button
                 type="button"
@@ -2797,7 +2829,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                <span>基于此标签创建分支...</span>
+                <span>{tr("基于此标签创建分支...", "Create branch from tag...")}</span>
               </button>
               <button
                 type="button"
@@ -2810,7 +2842,7 @@ export function CommitGraphView({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>删除本地标签</span>
+                <span>{tr("删除本地标签", "Delete local tag")}</span>
               </button>
             </>
           )}
@@ -2839,9 +2871,11 @@ export function CommitGraphView({
             {inlineDialog.kind === "create_branch" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0">新建分支</h3>
+                  <h3 className="text-body font-semibold m-0">{tr("新建分支", "Create branch")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    基于 <code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.label}</code> 创建本地分支
+                    {tr("基于", "Create local branch from")}{" "}
+                    <code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.label}</code>
+                    {tr(" 创建本地分支", "")}
                   </p>
                 </div>
                 <input
@@ -2858,12 +2892,12 @@ export function CommitGraphView({
                     checked={dialogChecked}
                     onChange={(e) => setDialogChecked(e.target.checked)}
                   />
-                  <span>创建后立即检出该分支</span>
+                  <span>{tr("创建后立即检出该分支", "Checkout branch after creating")}</span>
                 </label>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={!dialogInput1.trim() || dialogBusy} className="rw-btn rw-btn-primary">
-                    {dialogBusy ? "创建中..." : "创建分支"}
+                    {dialogBusy ? tr("创建中...", "Creating...") : tr("创建分支", "Create branch")}
                   </button>
                 </div>
               </>
@@ -2872,9 +2906,9 @@ export function CommitGraphView({
             {inlineDialog.kind === "rename_branch" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0">重命名分支</h3>
+                  <h3 className="text-body font-semibold m-0">{tr("重命名分支", "Rename branch")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    原分支名：<code className="font-mono-code">{inlineDialog.oldName}</code>
+                    {tr("原分支名：", "Current name: ")}<code className="font-mono-code">{inlineDialog.oldName}</code>
                   </p>
                 </div>
                 <input
@@ -2885,13 +2919,13 @@ export function CommitGraphView({
                   className="rw-input w-full font-mono-code text-footnote"
                 />
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button
                     type="submit"
                     disabled={!dialogInput1.trim() || dialogInput1.trim() === inlineDialog.oldName || dialogBusy}
                     className="rw-btn rw-btn-primary"
                   >
-                    {dialogBusy ? "重命名中..." : "确认重命名"}
+                    {dialogBusy ? tr("重命名中...", "Renaming...") : tr("确认重命名", "Rename")}
                   </button>
                 </div>
               </>
@@ -2900,9 +2934,9 @@ export function CommitGraphView({
             {inlineDialog.kind === "create_tag" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0">创建标签 Tag</h3>
+                  <h3 className="text-body font-semibold m-0">{tr("创建标签 Tag", "Create tag")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    目标提交：<code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.label}</code>
+                    {tr("目标提交：", "Target commit: ")}<code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.label}</code>
                   </p>
                 </div>
                 <input
@@ -2910,20 +2944,20 @@ export function CommitGraphView({
                   type="text"
                   value={dialogInput1}
                   onChange={(e) => setDialogInput1(e.target.value)}
-                  placeholder="标签名（如 v1.2.0）"
+                  placeholder={tr("标签名（如 v1.2.0）", "Tag name (e.g. v1.2.0)")}
                   className="rw-input w-full font-mono-code text-footnote"
                 />
                 <textarea
                   rows={2}
                   value={dialogInput2}
                   onChange={(e) => setDialogInput2(e.target.value)}
-                  placeholder="附注说明（可选，留空则创建轻量标签）"
+                  placeholder={tr("附注说明（可选，留空则创建轻量标签）", "Annotation message (optional; leave empty for lightweight tag)")}
                   className="rw-input w-full resize-none text-footnote"
                 />
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={!dialogInput1.trim() || dialogBusy} className="rw-btn rw-btn-primary">
-                    {dialogBusy ? "创建中..." : "创建标签"}
+                    {dialogBusy ? tr("创建中...", "Creating...") : tr("创建标签", "Create tag")}
                   </button>
                 </div>
               </>
@@ -2932,9 +2966,11 @@ export function CommitGraphView({
             {inlineDialog.kind === "reword_commit" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0">改写提交说明 (Reword)</h3>
+                  <h3 className="text-body font-semibold m-0">{tr("改写提交说明 (Reword)", "Reword commit message")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    提交 <code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.commit.shortOid}</code>（执行前将自动创建安全存档）
+                    {tr("提交", "Commit")}{" "}
+                    <code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.commit.shortOid}</code>
+                    {tr("（执行前将自动创建安全存档）", " (auto checkpoint created before running)")}
                   </p>
                 </div>
                 <textarea
@@ -2945,9 +2981,9 @@ export function CommitGraphView({
                   className="rw-input w-full text-footnote leading-relaxed"
                 />
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={!dialogInput1.trim() || dialogBusy} className="rw-btn rw-btn-primary">
-                    {dialogBusy ? "改写中..." : "确认改写"}
+                    {dialogBusy ? tr("改写中...", "Updating...") : tr("确认改写", "Save")}
                   </button>
                 </div>
               </>
@@ -2957,10 +2993,13 @@ export function CommitGraphView({
               <>
                 <div className="space-y-1">
                   <h3 className="text-body font-semibold m-0">
-                    Squash 合并 {inlineDialog.commits.length} 条提交
+                    {tr(`Squash 合并 ${inlineDialog.commits.length} 条提交`, `Squash ${inlineDialog.commits.length} commits`)}
                   </h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    将选中的 {inlineDialog.commits.length} 条提交压缩为一条干净提交（执行前自动创建安全存档）：
+                    {tr(
+                      `将选中的 ${inlineDialog.commits.length} 条提交压缩为一条干净提交（执行前自动创建安全存档）：`,
+                      `Combine ${inlineDialog.commits.length} selected commits into one (auto checkpoint created before running):`
+                    )}
                   </p>
                 </div>
                 <textarea
@@ -2971,9 +3010,9 @@ export function CommitGraphView({
                   className="rw-input w-full text-footnote leading-relaxed"
                 />
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={!dialogInput1.trim() || dialogBusy} className="rw-btn rw-btn-primary">
-                    {dialogBusy ? "合并中..." : "确认 Squash"}
+                    {dialogBusy ? tr("合并中...", "Squashing...") : tr("确认 Squash", "Squash")}
                   </button>
                 </div>
               </>
@@ -2983,10 +3022,13 @@ export function CommitGraphView({
               <>
                 <div className="space-y-1">
                   <h3 className="text-body font-semibold m-0 text-[var(--status-err)]">
-                    Drop 丢弃 {inlineDialog.commits.length} 条提交
+                    {tr(
+                      `Drop 丢弃 ${inlineDialog.commits.length} 条提交`,
+                      `Drop ${inlineDialog.commits.length} ${inlineDialog.commits.length === 1 ? "commit" : "commits"}`
+                    )}
                   </h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    将从当前分支历史中移除以下提交（执行前自动创建安全存档）：
+                    {tr("将从当前分支历史中移除以下提交（执行前自动创建安全存档）：", "These commits will be removed from the current branch (auto checkpoint created first):")}
                   </p>
                 </div>
                 <div
@@ -3001,9 +3043,9 @@ export function CommitGraphView({
                   ))}
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={dialogBusy} className="rw-btn rw-btn-danger">
-                    {dialogBusy ? "执行中..." : "确认丢弃"}
+                    {dialogBusy ? tr("执行中...", "Dropping...") : tr("确认丢弃", "Drop")}
                   </button>
                 </div>
               </>
@@ -3012,9 +3054,11 @@ export function CommitGraphView({
             {inlineDialog.kind === "delete_branch" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0 text-[var(--status-err)]">删除本地分支</h3>
+                  <h3 className="text-body font-semibold m-0 text-[var(--status-err)]">{tr("删除本地分支", "Delete local branch")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    即将删除本地分支 <code className="font-mono-code text-[var(--text-primary)]">{inlineDialog.branchName}</code>。
+                    {tr("即将删除本地分支", "Delete local branch")}{" "}
+                    <code className="font-mono-code text-[var(--text-primary)]">{inlineDialog.branchName}</code>
+                    {tr("。", ".")}
                   </p>
                 </div>
                 <label className="flex items-center gap-2 text-footnote text-[var(--status-warn)] cursor-pointer select-none">
@@ -3023,12 +3067,12 @@ export function CommitGraphView({
                     checked={dialogChecked}
                     onChange={(e) => setDialogChecked(e.target.checked)}
                   />
-                  <span>强制删除 (-D)</span>
+                  <span>{tr("强制删除 (-D)", "Force delete (-D)")}</span>
                 </label>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={dialogBusy} className="rw-btn rw-btn-danger">
-                    {dialogBusy ? "删除中..." : "确认删除"}
+                    {dialogBusy ? tr("删除中...", "Deleting...") : tr("确认删除", "Delete")}
                   </button>
                 </div>
               </>
@@ -3037,15 +3081,17 @@ export function CommitGraphView({
             {inlineDialog.kind === "delete_remote_branch" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0 text-[var(--status-err)]">删除远程分支</h3>
+                  <h3 className="text-body font-semibold m-0 text-[var(--status-err)]">{tr("删除远程分支", "Delete remote branch")}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    即将执行 <code className="font-mono-code text-[var(--text-primary)]">git push {inlineDialog.remote} --delete {inlineDialog.branch}</code>。
+                    {tr("即将执行", "Run")}{" "}
+                    <code className="font-mono-code text-[var(--text-primary)]">git push {inlineDialog.remote} --delete {inlineDialog.branch}</code>
+                    {tr("。", ".")}
                   </p>
                 </div>
                 <div className="flex justify-end gap-2 pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                   <button type="submit" disabled={dialogBusy} className="rw-btn rw-btn-danger">
-                    {dialogBusy ? "删除中..." : "确认删除"}
+                    {dialogBusy ? tr("删除中...", "Deleting...") : tr("确认删除", "Delete")}
                   </button>
                 </div>
               </>
@@ -3054,9 +3100,9 @@ export function CommitGraphView({
             {inlineDialog.kind === "reset_commit" && (
               <>
                 <div className="space-y-1">
-                  <h3 className="text-body font-semibold m-0">重置当前分支 ({gitStatus.branch})</h3>
+                  <h3 className="text-body font-semibold m-0">{tr(`重置当前分支 (${gitStatus.branch})`, `Reset current branch (${gitStatus.branch})`)}</h3>
                   <p className="text-footnote text-[var(--text-muted)] m-0">
-                    目标提交：<code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.commit.shortOid}</code> — {inlineDialog.commit.subject}
+                    {tr("目标提交：", "Target: ")}<code className="font-mono-code text-[var(--accent-cyan)]">{inlineDialog.commit.shortOid}</code> — {inlineDialog.commit.subject}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -3074,8 +3120,8 @@ export function CommitGraphView({
                     className="w-full text-left p-2.5 rounded-[var(--radius-sm)] border hover:bg-[var(--bg-hover)] cursor-pointer space-y-0.5"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-footnote font-semibold text-[var(--status-ok)]">Soft (--soft) · 最安全</div>
-                    <div className="text-caption text-[var(--text-muted)]">仅移动 HEAD，保留暂存区和工作区代码。</div>
+                    <div className="text-footnote font-semibold text-[var(--status-ok)]">{tr("Soft (--soft) · 最安全", "Soft (--soft) · Safest")}</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("仅移动 HEAD，保留暂存区和工作区代码。", "Move HEAD only; keep index and working tree.")}</div>
                   </button>
                   <button
                     type="button"
@@ -3091,8 +3137,8 @@ export function CommitGraphView({
                     className="w-full text-left p-2.5 rounded-[var(--radius-sm)] border hover:bg-[var(--bg-hover)] cursor-pointer space-y-0.5"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <div className="text-footnote font-semibold text-[var(--accent-cyan)]">Mixed (--mixed) · 默认</div>
-                    <div className="text-caption text-[var(--text-muted)]">移动 HEAD 并清空暂存区，改动保留在工作区。</div>
+                    <div className="text-footnote font-semibold text-[var(--accent-cyan)]">{tr("Mixed (--mixed) · 默认", "Mixed (--mixed) · Default")}</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("移动 HEAD 并清空暂存区，改动保留在工作区。", "Move HEAD and reset index; keep working tree changes.")}</div>
                   </button>
                   <button
                     type="button"
@@ -3109,13 +3155,13 @@ export function CommitGraphView({
                     style={{ borderColor: "var(--border-default)" }}
                   >
                     <div className="text-footnote font-semibold text-[var(--status-err)]">
-                      Hard (--hard) · 高危（自动先建安全存档）
+                      {tr("Hard (--hard) · 高危（自动先建安全存档）", "Hard (--hard) · Destructive (auto checkpoint first)")}
                     </div>
-                    <div className="text-caption text-[var(--text-muted)]">丢弃未提交改动并完全重置到此提交。</div>
+                    <div className="text-caption text-[var(--text-muted)]">{tr("丢弃未提交改动并完全重置到此提交。", "Discard all uncommitted changes and reset to this commit.")}</div>
                   </button>
                 </div>
                 <div className="flex justify-end pt-1">
-                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">取消</button>
+                  <button type="button" onClick={() => setInlineDialog(null)} className="rw-btn">{tr("取消", "Cancel")}</button>
                 </div>
               </>
             )}

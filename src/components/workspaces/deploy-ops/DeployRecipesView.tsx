@@ -15,6 +15,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { DeployRecipeDto, DiagnosticContext, HostProfileDto } from "@/types/riffwave";
 
 interface DeployRecipesViewProps {
@@ -44,6 +45,7 @@ export function DeployRecipesView({
   onSendFailureToAi,
   onAddHost,
 }: DeployRecipesViewProps) {
+  const { tr, lang } = useI18n();
   const [hostScope, setHostScope] = useState<"all" | "selected">("all");
   const [confirmRunId, setConfirmRunId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -80,10 +82,13 @@ export function DeployRecipesView({
           <div className="space-y-1 min-w-0">
             <h2 className="text-title font-semibold text-[var(--text-primary)] m-0 flex items-center gap-2">
               <Rocket className="w-4 h-4 text-[var(--accent-primary)]" />
-              发布配方流水线
+              {tr("发布配方流水线", "Deploy Recipes")}
             </h2>
             <p className="text-footnote text-[var(--text-muted)] m-0">
-              定义目标服务器、工作目录与有序 Shell 命令，执行前支持 Shadow Checkpoint 安全存档并通过纯 Rust russh 通道执行。
+              {tr(
+                "定义目标服务器、工作目录与有序 Shell 命令，执行前支持 Shadow Checkpoint 安全存档并通过纯 Rust russh 通道执行。",
+                "Define target servers, working directories, and ordered shell steps with optional pre-deploy Shadow Checkpoints over native Rust russh."
+              )}
             </p>
           </div>
 
@@ -103,7 +108,7 @@ export function DeployRecipesView({
                       : { color: "var(--text-muted)" }
                   }
                 >
-                  全部 ({recipes.length})
+                  {tr(`全部 (${recipes.length})`, `All (${recipes.length})`)}
                 </button>
                 <button
                   type="button"
@@ -115,7 +120,7 @@ export function DeployRecipesView({
                       : { color: "var(--text-muted)" }
                   }
                 >
-                  当前主机
+                  {tr("当前主机", "Current Host")}
                 </button>
               </div>
             )}
@@ -126,7 +131,7 @@ export function DeployRecipesView({
               className="rw-btn rw-btn-primary"
             >
               <Plus className="w-3.5 h-3.5" />
-              新建发布配方
+              {tr("新建发布配方", "New Recipe")}
             </button>
           </div>
         </div>
@@ -139,16 +144,29 @@ export function DeployRecipesView({
           >
             <div className="flex items-center gap-2 text-[var(--text-secondary)]">
               <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-              <span>
-                当前处于浏览器预览模式：可随时创建、编辑与持久化保存发布配方；真实远端 SSH 发布需运行{" "}
-                <code
-                  className="font-mono-code px-1 py-0.5 rounded text-caption"
-                  style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}
-                >
-                  pnpm tauri dev
-                </code>{" "}
-                启动桌面端执行。
-              </span>
+              {lang === "en" ? (
+                <span>
+                  Browser preview mode: create, edit, and save deploy recipes anytime. Run{" "}
+                  <code
+                    className="font-mono-code px-1 py-0.5 rounded text-caption"
+                    style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}
+                  >
+                    pnpm tauri dev
+                  </code>{" "}
+                  in the desktop app to execute live SSH deployments.
+                </span>
+              ) : (
+                <span>
+                  当前处于浏览器预览模式：可随时创建、编辑与持久化保存发布配方；真实远端 SSH 发布需运行{" "}
+                  <code
+                    className="font-mono-code px-1 py-0.5 rounded text-caption"
+                    style={{ backgroundColor: "var(--inline-code-bg)", color: "var(--inline-code-fg)" }}
+                  >
+                    pnpm tauri dev
+                  </code>{" "}
+                  启动桌面端执行。
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -171,10 +189,15 @@ export function DeployRecipesView({
             </div>
             <div className="space-y-1 max-w-[420px] mx-auto">
               <h3 className="text-reading font-semibold text-[var(--text-primary)] m-0">
-                {recipes.length === 0 ? "尚未创建任何发布配方" : `主机「${selectedHost?.name}」暂无关联配方`}
+                {recipes.length === 0
+                  ? tr("尚未创建任何发布配方", "No deploy recipes yet")
+                  : tr(`主机「${selectedHost?.name}」暂无关联配方`, `No recipes for "${selectedHost?.name}"`)}
               </h3>
               <p className="text-footnote text-[var(--text-muted)] m-0 leading-relaxed">
-                将拉取代码、构建产物、重启容器与健康检查编排为一份可复用配方，发布前自动创建 Shadow Checkpoint 兜底。
+                {tr(
+                  "将拉取代码、构建产物、重启容器与健康检查编排为一份可复用配方，发布前自动创建 Shadow Checkpoint 兜底。",
+                  "Bundle git pulls, builds, container restarts, and health checks into a reusable recipe with automatic pre-deploy Shadow Checkpoints."
+                )}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2.5 flex-wrap">
@@ -184,12 +207,12 @@ export function DeployRecipesView({
                 className="rw-btn rw-btn-primary px-4 py-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                新建发布配方
+                {tr("新建发布配方", "New Recipe")}
               </button>
               {hosts.length === 0 && (
                 <button type="button" onClick={onAddHost} className="rw-btn px-3.5 py-1.5">
                   <Server className="w-3.5 h-3.5" />
-                  先添加远程服务器
+                  {tr("先添加远程服务器", "Add Server First")}
                 </button>
               )}
               {recipes.length > 0 && hostScope === "selected" && (
@@ -198,7 +221,7 @@ export function DeployRecipesView({
                   onClick={() => setHostScope("all")}
                   className="rw-btn px-3.5 py-1.5"
                 >
-                  查看全部配方 ({recipes.length})
+                  {tr(`查看全部配方 (${recipes.length})`, `View All Recipes (${recipes.length})`)}
                 </button>
               )}
             </div>
@@ -240,7 +263,7 @@ export function DeployRecipesView({
                             }}
                           >
                             <ShieldCheck className="w-3 h-3" />
-                            发布前自动存档
+                            {tr("发布前自动存档", "Auto-Checkpoint")}
                           </span>
                         )}
                       </div>
@@ -275,7 +298,7 @@ export function DeployRecipesView({
                             }}
                           >
                             <AlertCircle className="w-3 h-3" />
-                            未绑定有效主机（点击编辑绑定）
+                            {tr("未绑定有效主机（点击编辑绑定）", "No valid host bound (click to edit)")}
                           </button>
                         )}
 
@@ -302,14 +325,14 @@ export function DeployRecipesView({
                             onClick={() => void handleConfirmDelete(recipe.id)}
                             className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
                           >
-                            {isDeleting ? "删除中..." : "确认删除"}
+                            {isDeleting ? tr("删除中...", "Deleting...") : tr("确认删除", "Confirm Delete")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
                           >
-                            取消
+                            {tr("取消", "Cancel")}
                           </button>
                         </div>
                       ) : confirmingRun ? (
@@ -324,14 +347,14 @@ export function DeployRecipesView({
                             className="rw-btn rw-btn-primary py-1 px-3 text-footnote"
                           >
                             <Rocket className="w-3.5 h-3.5" />
-                            确认执行生产发布
+                            {tr("确认执行生产发布", "Confirm Production Deploy")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRunId(null)}
                             className="rw-btn py-1 px-2.5 text-footnote"
                           >
-                            取消
+                            {tr("取消", "Cancel")}
                           </button>
                         </div>
                       ) : (
@@ -341,8 +364,8 @@ export function DeployRecipesView({
                             disabled={isRunning}
                             onClick={() => onEditRecipe(recipe)}
                             className="rw-btn rw-btn-ghost p-1.5"
-                            title="编辑发布配方"
-                            aria-label={`编辑配方 ${recipe.name}`}
+                            title={tr("编辑发布配方", "Edit deploy recipe")}
+                            aria-label={tr(`编辑配方 ${recipe.name}`, `Edit recipe ${recipe.name}`)}
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -354,8 +377,8 @@ export function DeployRecipesView({
                               setConfirmDeleteId(recipe.id);
                             }}
                             className="rw-btn rw-btn-ghost p-1.5 text-[var(--text-muted)] hover:text-[var(--status-err)]"
-                            title="删除发布配方"
-                            aria-label={`删除配方 ${recipe.name}`}
+                            title={tr("删除发布配方", "Delete deploy recipe")}
+                            aria-label={tr(`删除配方 ${recipe.name}`, `Delete recipe ${recipe.name}`)}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -367,17 +390,17 @@ export function DeployRecipesView({
                               setConfirmRunId(recipe.id);
                             }}
                             className="rw-btn rw-btn-primary py-1.5 px-3 text-footnote"
-                            title={!targetHost ? "请先为此配方绑定目标服务器" : "执行发布配方"}
+                            title={!targetHost ? tr("请先为此配方绑定目标服务器", "Bind a target server first") : tr("执行发布配方", "Run deploy recipe")}
                           >
                             {isRunning ? (
                               <>
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                正在执行...
+                                {tr("正在执行...", "Running...")}
                               </>
                             ) : (
                               <>
                                 <Rocket className="w-3.5 h-3.5" />
-                                一键发布
+                                {tr("一键发布", "Deploy")}
                               </>
                             )}
                           </button>
@@ -394,7 +417,10 @@ export function DeployRecipesView({
                     >
                       <div className="min-w-0">
                         <div className="text-footnote font-semibold text-[var(--status-err)]">
-                          上次发布失败 — 可将失败日志直接移交 AI Studio 诊断修复
+                          {tr(
+                            "上次发布失败 — 可将失败日志直接移交 AI Studio 诊断修复",
+                            "Last deploy failed — hand off failure logs to AI Studio for diagnosis"
+                          )}
                         </div>
                         <div className="text-caption text-[var(--text-secondary)] truncate">
                           {recipe.failureDiagnostic.summary}
@@ -406,7 +432,7 @@ export function DeployRecipesView({
                         className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote shrink-0"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        交给 AI 诊断修复
+                        {tr("交给 AI 诊断修复", "Diagnose with AI")}
                       </button>
                     </div>
                   )}
@@ -488,7 +514,7 @@ export function DeployRecipesView({
                                 }}
                               >
                                 <CheckCircle2 className="w-3 h-3" />
-                                成功
+                                {tr("成功", "Success")}
                               </span>
                             )}
                             {status === "failed" && (
@@ -500,7 +526,7 @@ export function DeployRecipesView({
                                 }}
                               >
                                 <XCircle className="w-3 h-3" />
-                                失败
+                                {tr("失败", "Failed")}
                               </span>
                             )}
                             {status === "running" && (
@@ -512,13 +538,13 @@ export function DeployRecipesView({
                                 }}
                               >
                                 <Loader2 className="w-3 h-3 animate-spin" />
-                                执行中
+                                {tr("执行中", "Running")}
                               </span>
                             )}
                             {status === "pending" && (
                               <span className="inline-flex items-center gap-1 text-caption text-[var(--text-muted)]">
                                 <Circle className="w-3 h-3" />
-                                待执行
+                                {tr("待执行", "Pending")}
                               </span>
                             )}
                           </div>

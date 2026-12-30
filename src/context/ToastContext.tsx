@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 export interface ToastAction {
   label: string;
@@ -130,13 +130,30 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         return next.length > 120 ? next.slice(-120) : next;
       });
       setToasts((prev) => {
+        if (prev.length >= 5) {
+          const evicted = prev.slice(0, prev.length - 4);
+          for (const item of evicted) {
+            clearTimer(item.id);
+          }
+        }
         const trimmed = prev.length >= 5 ? prev.slice(-4) : prev;
         return [...trimmed, { id, tone, title, detail, action: opts?.action, durationMs: duration }];
       });
       scheduleDismiss(id, duration);
     },
-    [scheduleDismiss]
+    [clearTimer, scheduleDismiss]
   );
+
+  // Clear all active timers on unmount
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const meta of timers.values()) {
+        if (meta.timerId !== null) window.clearTimeout(meta.timerId);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const value = useMemo<ToastContextValue>(
     () => ({ toasts, toastHistory, clearToastHistory, notify, dismissToast, pauseToast, resumeToast }),

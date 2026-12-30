@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Code2, Copy, Loader2, Play, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 interface SqlPreviewModalProps {
   open: boolean;
@@ -12,12 +13,14 @@ interface SqlPreviewModalProps {
 
 export function SqlPreviewModal({
   open,
-  title = "预览待提交 SQL",
+  title,
   statements,
   busy = false,
   onClose,
   onConfirm,
 }: SqlPreviewModalProps) {
+  const { tr } = useI18n();
+  const displayTitle = title ?? tr("预览待提交 SQL", "Preview Pending SQL");
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [copied, setCopied] = useState(false);
 
@@ -54,12 +57,12 @@ export function SqlPreviewModal({
         >
           <div className="flex items-center gap-2">
             <Code2 className="w-4 h-4 text-[var(--accent-primary)]" />
-            <span className="text-body-sm font-semibold">{title}</span>
+            <span className="text-body-sm font-semibold">{displayTitle}</span>
             <span
               className="rw-badge text-micro font-mono-code tabular-nums"
               style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
             >
-              {statements.length} 条语句
+              {tr(`${statements.length} 条语句`, `${statements.length} statements`)}
             </span>
           </div>
           <button
@@ -67,7 +70,7 @@ export function SqlPreviewModal({
             disabled={busy}
             onClick={onClose}
             className="rw-btn rw-btn-ghost p-1"
-            aria-label="关闭预览"
+            aria-label={tr("关闭预览", "Close preview")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -78,7 +81,7 @@ export function SqlPreviewModal({
             className="m-0 p-3.5 rounded-[var(--radius-sm)] border font-mono-code text-caption whitespace-pre-wrap break-all selectable leading-relaxed"
             style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)", color: "var(--code-text)" }}
           >
-            {combined || "-- 无待执行 SQL"}
+            {combined || tr("-- 无待执行 SQL", "-- No SQL to execute")}
           </pre>
         </div>
 
@@ -96,12 +99,12 @@ export function SqlPreviewModal({
             className="rw-btn py-1.5 px-3 text-footnote"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Copy className="w-3.5 h-3.5" />}
-            复制全部 SQL
+            {tr("复制全部 SQL", "Copy All SQL")}
           </button>
 
           <div className="flex items-center gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="rw-btn py-1.5 px-3 text-footnote">
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button
               type="button"
@@ -110,7 +113,7 @@ export function SqlPreviewModal({
               className="rw-btn rw-btn-primary py-1.5 px-3.5 text-footnote"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-              确认提交执行
+              {tr("确认提交执行", "Confirm & Execute")}
             </button>
           </div>
         </div>

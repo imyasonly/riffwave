@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { Presence } from "@/components/ui";
 import { useToasts, type ToastNotice } from "@/context/ToastContext";
+import { useI18n } from "@/lib/i18n";
 
 const SUPPORTS_POPOVER =
   typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
@@ -13,6 +14,7 @@ interface RenderedToast {
 
 export function ToastStack() {
   const { toasts, dismissToast, pauseToast, resumeToast } = useToasts();
+  const { tr } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<RenderedToast[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -87,7 +89,7 @@ export function ToastStack() {
       ref={containerRef}
       className="rw-toast-layer"
       role="region"
-      aria-label="应用通知"
+      aria-label={tr("应用通知", "Notifications")}
       aria-live="polite"
       {...(SUPPORTS_POPOVER
         ? ({ popover: "manual" } as Record<string, string>)
@@ -176,7 +178,7 @@ export function ToastStack() {
                     type="button"
                     onClick={() => dismissToast(t.id)}
                     className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-0.5 rounded"
-                    aria-label="关闭通知"
+                    aria-label={tr("关闭通知", "Dismiss notification")}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

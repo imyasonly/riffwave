@@ -97,7 +97,7 @@ export function TopHeader() {
       try {
         const max = await win.isMaximized();
         if (active) setIsMaximized(max);
-        unlisten = await win.onResized(async () => {
+        const fn = await win.onResized(async () => {
           try {
             const next = await win.isMaximized();
             if (active) setIsMaximized(next);
@@ -105,6 +105,11 @@ export function TopHeader() {
             // ignore
           }
         });
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch {
         // ignore
       }
@@ -143,6 +148,11 @@ export function TopHeader() {
     if (!openMenu) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // Let inner inputs inside a header popover (e.g. RunConfigsWidget inline editor) handle Escape first
+        const t = e.target as HTMLElement | null;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {
+          return;
+        }
         e.stopPropagation();
         setOpenMenu(null);
       }
@@ -176,7 +186,7 @@ export function TopHeader() {
       {/* Transparent click-shield backdrop when any header popover is open — prevents accidental click-through */}
       {openMenu && (
         <div
-          className="fixed inset-0 z-30"
+          className="fixed inset-0 z-[39]"
           aria-hidden="true"
           onPointerDown={() => setOpenMenu(null)}
         />
@@ -303,7 +313,7 @@ export function TopHeader() {
             {openMenu === "workspace" && (
               <div
                 role="dialog"
-                aria-label="项目工作区切换"
+                aria-label={tr("项目工作区切换", "Switch workspace")}
                 className="absolute left-0 top-8 w-[390px] max-w-[92vw] rounded-[var(--radius-md)] border p-3 z-50 rw-popover space-y-3"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
@@ -361,7 +371,14 @@ export function TopHeader() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!draftPath.trim()) {
-                      notify("warn", "路径不能为空", "请输入有效的本地项目路径，或点击「关闭当前项目」。");
+                      notify(
+                        "warn",
+                        tr("路径不能为空", "Path cannot be empty"),
+                        tr(
+                          "请输入有效的本地项目路径，或点击「关闭当前项目」。",
+                          "Enter a valid local project path, or click Close Project."
+                        )
+                      );
                       return;
                     }
                     void requestOpenWorkspace(draftPath);

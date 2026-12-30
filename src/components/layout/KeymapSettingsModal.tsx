@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useKeymap } from "@/context/KeymapContext";
+import { useI18n } from "@/lib/i18n";
 import {
   DOUBLE_SHIFT_CHORD,
   DOUBLE_SHIFT_WINDOW_MS,
@@ -22,6 +23,7 @@ import {
   type KeymapActionId,
   type KeymapCategory,
   type KeymapImportResult,
+  type KeymapPresetId,
 } from "@/lib/keymap";
 
 type RecorderTarget =
@@ -31,11 +33,163 @@ type RecorderTarget =
 
 const CATEGORIES: ("全部" | KeymapCategory)[] = ["全部", "工作台", "导航与搜索", "编辑与差异"];
 
-function formatImportFormatLabel(format: KeymapImportResult["format"]): string {
+const CATEGORY_EN: Record<"全部" | KeymapCategory, string> = {
+  "全部": "All",
+  "工作台": "Workbench",
+  "导航与搜索": "Navigation & Search",
+  "编辑与差异": "Editing & Diff",
+};
+
+const PRESET_COPY_EN: Record<KeymapPresetId, { name: string; description: string }> = {
+  idea: {
+    name: "IntelliJ IDEA",
+    description: "JetBrains defaults (Double Shift Search Everywhere, Ctrl+B Definition, Alt+F7 Usages, Alt+1 Sidebar)",
+  },
+  vscode: {
+    name: "VS Code",
+    description: "VS Code classics (Ctrl+Shift+P Palette, Ctrl+P Quick Open, F12 Definition, Ctrl+K Ctrl+S Keymap)",
+  },
+  riffwave: {
+    name: "RiffWave Classic",
+    description: "RiffWave classic bindings (Ctrl+K Palette, Alt+1..5 Modules, Ctrl+B Sidebar, Ctrl+P Quick Open)",
+  },
+  eclipse: {
+    name: "Eclipse",
+    description: "Eclipse defaults (Ctrl+3 Quick Access, Ctrl+Shift+R Open Resource, F3 Definition, Ctrl+H Search)",
+  },
+};
+
+const ACTION_COPY_EN: Record<KeymapActionId, { title: string; description: string }> = {
+  "workbench.commandPalette": {
+    title: "Command Palette / Search Everywhere",
+    description: "Quickly search modules, actions, themes, and global commands",
+  },
+  "workbench.settings": {
+    title: "Open Settings",
+    description: "Configure appearance, modules, editor, terminal, Git, and updates",
+  },
+  "workbench.keymapSettings": {
+    title: "Open Keymap Settings",
+    description: "Switch presets, customize bindings, and import/export keymaps",
+  },
+  "workbench.modelHub": {
+    title: "Model Providers & Gateway Hub",
+    description: "Manage model configs, local gateway, and CLI detection",
+  },
+  "workbench.toggleSidebar": {
+    title: "Toggle Left Sidebar",
+    description: "Show or hide the left thread list or file explorer",
+  },
+  "workbench.toggleInspector": {
+    title: "Toggle Right Inspector",
+    description: "Show or hide the right context & tool inspector drawer",
+  },
+  "workbench.toggleTerminal": {
+    title: "Toggle Bottom Terminal & Console",
+    description: "Open system shell, Git console, and output logs from any module",
+  },
+  "workbench.navAi": {
+    title: "Go to AI Studio",
+    description: "Switch to chat & multi-protocol orchestration workspace",
+  },
+  "workbench.navCode": {
+    title: "Go to Code & Diff",
+    description: "Switch to code browsing, editing, and diff workspace",
+  },
+  "workbench.navGit": {
+    title: "Go to Git Pro",
+    description: "Switch to commit graph & 3-way merge workspace",
+  },
+  "workbench.navApi": {
+    title: "Go to API Lab",
+    description: "Switch to native HTTP client & route testing workspace",
+  },
+  "workbench.navOps": {
+    title: "Go to Deploy & Ops",
+    description: "Switch to server operations & SFTP workspace",
+  },
+  "workbench.navDb": {
+    title: "Go to DB Studio",
+    description: "Switch to database manager, query console & MCP workspace",
+  },
+  "code.findInFiles": {
+    title: "Find in Files",
+    description: "Open project-wide search (supports regex and path filters)",
+  },
+  "code.replaceInFiles": {
+    title: "Replace in Files",
+    description: "Open project-wide find and batch replace",
+  },
+  "code.quickOpen": {
+    title: "Quick Open File",
+    description: "Jump by filename, :line, or @symbol",
+  },
+  "code.find": {
+    title: "Find in File",
+    description: "Search text inside the active file",
+  },
+  "code.replace": {
+    title: "Replace in File",
+    description: "Find and replace text inside the active file",
+  },
+  "code.goToLine": {
+    title: "Go to Line",
+    description: "Jump to a specific line number in the active file",
+  },
+  "code.goToDefinition": {
+    title: "Go to Definition",
+    description: "Find and jump to the definition of the symbol at cursor",
+  },
+  "code.findUsages": {
+    title: "Find Usages",
+    description: "Search all references to the symbol at cursor across workspace",
+  },
+  "code.fileOutline": {
+    title: "File Structure / Outline",
+    description: "List and jump to functions, types, and symbols in the active file",
+  },
+  "code.formatDocument": {
+    title: "Format Document",
+    description: "Format the active file using the configured formatter",
+  },
+  "code.save": {
+    title: "Save File",
+    description: "Write active editor changes to disk",
+  },
+  "code.closeTab": {
+    title: "Close Active Tab",
+    description: "Close the currently active file or diff tab",
+  },
+  "code.reopenClosedTab": {
+    title: "Reopen Closed Tab",
+    description: "Restore the most recently closed code or diff tab",
+  },
+  "code.splitEditor": {
+    title: "Split Editor Right",
+    description: "Open or toggle side-by-side split editor view",
+  },
+  "code.compareDiff": {
+    title: "Compare Diff",
+    description: "Run word-level diff against Git HEAD or saved file",
+  },
+  "code.nextDiff": {
+    title: "Next Diff Hunk",
+    description: "Jump to the next changed hunk in diff view",
+  },
+  "code.prevDiff": {
+    title: "Previous Diff Hunk",
+    description: "Jump to the previous changed hunk in diff view",
+  },
+};
+
+function formatImportFormatLabel(
+  format: KeymapImportResult["format"],
+  tr: (zh: string, en: string) => string
+): string {
   if (format === "idea-xml") return "IntelliJ IDEA XML";
   if (format === "vscode-json") return "VS Code keybindings.json";
   if (format === "riffwave-json") return "RiffWave JSON";
-  return "未知格式";
+  return tr("未知格式", "Unknown format");
 }
 
 export function KeymapSettingsModal() {
@@ -54,6 +208,7 @@ export function KeymapSettingsModal() {
     exportJson,
     importBindings,
   } = useKeymap();
+  const { isEn, tr } = useI18n();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -110,10 +265,15 @@ export function KeymapSettingsModal() {
         .map((c) => `${c} ${formatChord(c)}`)
         .join(" ")
         .toLowerCase();
+      const enCopy = ACTION_COPY_EN[action.id];
+      const catEn = CATEGORY_EN[action.category];
       return (
         action.title.toLowerCase().includes(q) ||
         action.description.toLowerCase().includes(q) ||
         action.category.toLowerCase().includes(q) ||
+        enCopy.title.toLowerCase().includes(q) ||
+        enCopy.description.toLowerCase().includes(q) ||
+        catEn.toLowerCase().includes(q) ||
         action.id.toLowerCase().includes(q) ||
         chordsText.includes(q)
       );
@@ -323,7 +483,7 @@ export function KeymapSettingsModal() {
     <dialog
       ref={dialogRef}
       className="rw-dialog w-[860px] h-[640px]"
-      aria-label="快捷键与键位方案设置"
+      aria-label={tr("快捷键与键位方案设置", "Keymap & Shortcuts Settings")}
       onCancel={(e) => {
         e.preventDefault();
         if (recorder) {
@@ -355,10 +515,13 @@ export function KeymapSettingsModal() {
           </div>
           <div className="min-w-0">
             <h2 className="text-body font-semibold text-[var(--text-primary)] m-0 leading-tight">
-              快捷键与键位方案
+              {tr("快捷键与键位方案", "Keymap & Shortcuts")}
             </h2>
             <p className="text-caption text-[var(--text-muted)] m-0">
-              默认 IntelliJ IDEA 键位，支持按键录制、冲突检测及 IDEA XML / VS Code JSON 导入
+              {tr(
+                "默认 IntelliJ IDEA 键位，支持按键录制、冲突检测及 IDEA XML / VS Code JSON 导入",
+                "IntelliJ IDEA defaults with live keystroke recording, conflict detection, and IDEA XML / VS Code JSON import"
+              )}
             </p>
           </div>
         </div>
@@ -368,18 +531,18 @@ export function KeymapSettingsModal() {
             type="button"
             onClick={() => void handleCopyExport()}
             className="rw-btn text-footnote py-1 px-2.5"
-            title="复制当前键位配置 JSON"
+            title={tr("复制当前键位配置 JSON", "Copy current keymap JSON")}
           >
             {copiedJson ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Download className="w-3.5 h-3.5" />}
-            <span>{copiedJson ? "已复制 JSON" : "复制 JSON"}</span>
+            <span>{copiedJson ? tr("已复制 JSON", "Copied JSON") : tr("复制 JSON", "Copy JSON")}</span>
           </button>
           <button
             type="button"
             onClick={handleDownloadExport}
             className="rw-btn text-footnote py-1 px-2.5"
-            title="导出为 JSON 文件"
+            title={tr("导出为 JSON 文件", "Export as JSON file")}
           >
-            导出
+            {tr("导出", "Export")}
           </button>
           <button
             type="button"
@@ -395,13 +558,13 @@ export function KeymapSettingsModal() {
             }
           >
             <Upload className="w-3.5 h-3.5" />
-            导入
+            {tr("导入", "Import")}
           </button>
           <button
             type="button"
             onClick={closeKeymapModal}
             className="rw-btn rw-btn-ghost p-1.5"
-            aria-label="关闭快捷键设置"
+            aria-label={tr("关闭快捷键设置", "Close keymap settings")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -414,7 +577,9 @@ export function KeymapSettingsModal() {
         style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-caption font-medium text-[var(--text-muted)] mr-1">方案：</span>
+          <span className="text-caption font-medium text-[var(--text-muted)] mr-1">
+            {tr("方案：", "Preset:")}
+          </span>
           {KEYMAP_PRESETS.map((preset) => {
             const active = preset.id === presetId;
             return (
@@ -426,7 +591,7 @@ export function KeymapSettingsModal() {
                   setRecorder(null);
                   setPendingStrokes([]);
                 }}
-                title={preset.description}
+                title={isEn ? PRESET_COPY_EN[preset.id].description : preset.description}
                 className="px-2.5 py-1 rounded-[var(--radius-sm)] border text-footnote font-medium transition-colors cursor-pointer"
                 style={
                   active
@@ -444,7 +609,9 @@ export function KeymapSettingsModal() {
               >
                 {preset.shortName}
                 {preset.isDefault && (
-                  <span className="ml-1 text-micro text-[var(--text-muted)]">(默认)</span>
+                  <span className="ml-1 text-micro text-[var(--text-muted)]">
+                    {tr("(默认)", "(Default)")}
+                  </span>
                 )}
               </button>
             );
@@ -464,14 +631,14 @@ export function KeymapSettingsModal() {
               }}
             >
               <AlertTriangle className="w-3 h-3" />
-              <span>{conflicts.length} 处冲突</span>
+              <span>{tr(`${conflicts.length} 处冲突`, `${conflicts.length} conflict(s)`)}</span>
             </button>
           ) : (
             <span
               className="rw-badge"
               style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
             >
-              无冲突
+              {tr("无冲突", "No Conflicts")}
             </span>
           )}
 
@@ -480,10 +647,10 @@ export function KeymapSettingsModal() {
               type="button"
               onClick={resetAll}
               className="rw-btn rw-btn-ghost text-caption py-1 px-2"
-              title="清除全部自定义覆盖，恢复当前方案默认键位"
+              title={tr("清除全部自定义覆盖，恢复当前方案默认键位", "Clear all custom overrides and restore preset defaults")}
             >
               <RotateCcw className="w-3 h-3" />
-              重置全部 ({overrideCount})
+              {tr(`重置全部 (${overrideCount})`, `Reset All (${overrideCount})`)}
             </button>
           )}
         </div>
@@ -497,17 +664,20 @@ export function KeymapSettingsModal() {
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="text-footnote font-medium text-[var(--text-primary)]">
-              粘贴或选择文件导入（自动识别 RiffWave JSON / IDEA XML / VS Code keybindings.json）
+              {tr(
+                "粘贴或选择文件导入（自动识别 RiffWave JSON / IDEA XML / VS Code keybindings.json）",
+                "Paste or choose a file to import (auto-detects RiffWave JSON / IDEA XML / VS Code keybindings.json)"
+              )}
             </div>
             <div className="flex items-center gap-2">
               <select
                 value={importMode}
                 onChange={(e) => setImportMode(e.target.value as "merge" | "replace")}
                 className="rw-input text-footnote py-1 px-2"
-                aria-label="导入合并方式"
+                aria-label={tr("导入合并方式", "Import merge mode")}
               >
-                <option value="merge">合并到当前覆盖</option>
-                <option value="replace">替换全部覆盖</option>
+                <option value="merge">{tr("合并到当前覆盖", "Merge with current overrides")}</option>
+                <option value="replace">{tr("替换全部覆盖", "Replace all overrides")}</option>
               </select>
               <input
                 ref={fileInputRef}
@@ -521,7 +691,7 @@ export function KeymapSettingsModal() {
                 onClick={() => fileInputRef.current?.click()}
                 className="rw-btn text-footnote py-1 px-2.5"
               >
-                选择文件
+                {tr("选择文件", "Choose File")}
               </button>
             </div>
           </div>
@@ -530,7 +700,10 @@ export function KeymapSettingsModal() {
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
             rows={4}
-            placeholder='粘贴 IDEA keymap XML（<keymap parent="$default">...）、VS Code keybindings.json 或 RiffWave JSON...'
+            placeholder={tr(
+              '粘贴 IDEA keymap XML（<keymap parent="$default">...）、VS Code keybindings.json 或 RiffWave JSON...',
+              'Paste IDEA keymap XML (<keymap parent="$default">...), VS Code keybindings.json, or RiffWave JSON...'
+            )}
             className="rw-input w-full font-mono-code text-footnote resize-none selectable"
           />
 
@@ -543,11 +716,17 @@ export function KeymapSettingsModal() {
                   }}
                 >
                   {importFeedback.ok
-                    ? `已导入 ${formatImportFormatLabel(importFeedback.format)}：应用 ${importFeedback.appliedCount} 项` +
-                      (importFeedback.skippedItems.length > 0
-                        ? `，跳过 ${importFeedback.skippedItems.length} 项未映射或不支持的条目`
-                        : "")
-                    : importFeedback.error || "导入失败"}
+                    ? tr(
+                        `已导入 ${formatImportFormatLabel(importFeedback.format, tr)}：应用 ${importFeedback.appliedCount} 项` +
+                          (importFeedback.skippedItems.length > 0
+                            ? `，跳过 ${importFeedback.skippedItems.length} 项未映射或不支持的条目`
+                            : ""),
+                        `Imported ${formatImportFormatLabel(importFeedback.format, tr)}: applied ${importFeedback.appliedCount} item(s)` +
+                          (importFeedback.skippedItems.length > 0
+                            ? `, skipped ${importFeedback.skippedItems.length} unmapped/unsupported item(s)`
+                            : "")
+                      )
+                    : importFeedback.error || tr("导入失败", "Import failed")}
                 </span>
               )}
             </div>
@@ -560,7 +739,7 @@ export function KeymapSettingsModal() {
                 }}
                 className="rw-btn rw-btn-ghost text-footnote py-1 px-2.5"
               >
-                收起
+                {tr("收起", "Collapse")}
               </button>
               <button
                 type="button"
@@ -568,7 +747,7 @@ export function KeymapSettingsModal() {
                 disabled={!importText.trim()}
                 className="rw-btn rw-btn-primary text-footnote py-1 px-3"
               >
-                解析并应用
+                {tr("解析并应用", "Parse & Apply")}
               </button>
             </div>
           </div>
@@ -593,7 +772,7 @@ export function KeymapSettingsModal() {
               setQuery(e.target.value);
               if (e.target.value) setChordFilter(null);
             }}
-            placeholder="搜索命令名称、分类或快捷键..."
+            placeholder={tr("搜索命令名称、分类或快捷键...", "Search action name, category, or shortcut...")}
             className="flex-1 bg-transparent border-0 text-footnote text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
           />
           {query && (
@@ -601,7 +780,7 @@ export function KeymapSettingsModal() {
               type="button"
               onClick={() => setQuery("")}
               className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="清空搜索"
+              aria-label={tr("清空搜索", "Clear search")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -629,15 +808,15 @@ export function KeymapSettingsModal() {
                 }
               : undefined
           }
-          title="按下组合键或连按两次 Shift 反查绑定命令"
+          title={tr("按下组合键或连按两次 Shift 反查绑定命令", "Press a key combo or Double Shift to find bound actions")}
         >
           <Keyboard className="w-3.5 h-3.5" />
           <span>
             {recorder?.kind === "filter"
-              ? "请按下要反查的按键..."
+              ? tr("请按下要反查的按键...", "Press keys to look up...")
               : chordFilter
-                ? `反查：${formatChord(chordFilter)}`
-                : "按按键反查"}
+                ? tr(`反查：${formatChord(chordFilter)}`, `Filter: ${formatChord(chordFilter)}`)
+                : tr("按按键反查", "Find by Shortcut")}
           </span>
         </button>
 
@@ -647,7 +826,7 @@ export function KeymapSettingsModal() {
             onClick={() => setChordFilter(null)}
             className="rw-btn rw-btn-ghost h-8 text-caption px-2"
           >
-            清除筛选
+            {tr("清除筛选", "Clear Filter")}
           </button>
         )}
 
@@ -666,7 +845,7 @@ export function KeymapSettingsModal() {
                     : { color: "var(--text-muted)" }
                 }
               >
-                {cat}
+                {tr(cat, CATEGORY_EN[cat])}
               </button>
             );
           })}
@@ -706,46 +885,54 @@ export function KeymapSettingsModal() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-body-sm font-medium text-[var(--text-primary)] truncate">
-                    {action.title}
+                    {tr(action.title, ACTION_COPY_EN[action.id].title)}
                   </span>
                   <span
                     className="text-micro px-1.5 py-0.5 rounded-[var(--radius-xs)] shrink-0"
                     style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
                   >
-                    {action.category}
+                    {tr(action.category, CATEGORY_EN[action.category])}
                   </span>
                   {customized && (
                     <span
                       className="text-micro px-1.5 py-0.5 rounded-[var(--radius-xs)] shrink-0"
                       style={{ backgroundColor: "var(--accent-primary-soft)", color: "var(--accent-primary)" }}
                     >
-                      已自定义
+                      {tr("已自定义", "Customized")}
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                   <span className="text-caption text-[var(--text-muted)] truncate">
-                    {action.description}
+                    {tr(action.description, ACTION_COPY_EN[action.id].description)}
                   </span>
-                  {itemConflicts.map((c, idx) => (
-                    <button
-                      key={`${c.chord}-${idx}`}
-                      type="button"
-                      onClick={() => {
-                        const target = c.others[0];
-                        if (target) jumpToAction(target);
-                      }}
-                      className="inline-flex items-center gap-1 text-caption px-1.5 py-0.5 rounded-[var(--radius-xs)] cursor-pointer hover:underline"
-                      style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
-                      title="点击跳转到冲突命令"
-                    >
-                      <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
-                      <span>
-                        与「{KEYMAP_ACTION_MAP[c.others[0]]?.title ?? c.others[0]}」冲突 ({formatChord(c.chord)})
-                      </span>
-                    </button>
-                  ))}
+                  {itemConflicts.map((c, idx) => {
+                    const otherId = c.others[0];
+                    const otherTitle = otherId
+                      ? tr(KEYMAP_ACTION_MAP[otherId]?.title ?? otherId, ACTION_COPY_EN[otherId]?.title ?? otherId)
+                      : "";
+                    return (
+                      <button
+                        key={`${c.chord}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (otherId) jumpToAction(otherId);
+                        }}
+                        className="inline-flex items-center gap-1 text-caption px-1.5 py-0.5 rounded-[var(--radius-xs)] cursor-pointer hover:underline"
+                        style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
+                        title={tr("点击跳转到冲突命令", "Click to jump to conflicting action")}
+                      >
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span>
+                          {tr(
+                            `与「${otherTitle}」冲突 (${formatChord(c.chord)})`,
+                            `Conflicts with "${otherTitle}" (${formatChord(c.chord)})`
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -761,8 +948,14 @@ export function KeymapSettingsModal() {
                     }}
                   >
                     {pendingStrokes.length > 0
-                      ? `${formatChord(pendingStrokes[0])} … (再按第二键或 Enter)`
-                      : "按下快捷键或双击 Shift · Esc 取消 · Backspace 清空"}
+                      ? tr(
+                          `${formatChord(pendingStrokes[0])} … (再按第二键或 Enter)`,
+                          `${formatChord(pendingStrokes[0])} … (press 2nd key or Enter)`
+                        )
+                      : tr(
+                          "按下快捷键或双击 Shift · Esc 取消 · Backspace 清空",
+                          "Press shortcut or Double Shift · Esc cancel · Backspace clear"
+                        )}
                   </div>
                 ) : (
                   <>
@@ -781,7 +974,7 @@ export function KeymapSettingsModal() {
                             borderColor: "var(--border-default)",
                             color: "var(--text-primary)",
                           }}
-                          title="点击重新录制此快捷键"
+                          title={tr("点击重新录制此快捷键", "Click to re-record shortcut")}
                         >
                           {formatChord(chord)}
                         </button>
@@ -800,7 +993,7 @@ export function KeymapSettingsModal() {
                           color: "var(--text-muted)",
                         }}
                       >
-                        未绑定
+                        {tr("未绑定", "Unbound")}
                       </button>
                     )}
 
@@ -815,7 +1008,7 @@ export function KeymapSettingsModal() {
                         setPendingStrokes([]);
                       }}
                       className="rw-btn rw-btn-ghost text-caption px-1.5 py-0.5"
-                      title={chords.length > 0 ? "添加备选快捷键" : "录制快捷键"}
+                      title={chords.length > 0 ? tr("添加备选快捷键", "Add alternate shortcut") : tr("录制快捷键", "Record shortcut")}
                     >
                       +
                     </button>
@@ -825,8 +1018,11 @@ export function KeymapSettingsModal() {
                         type="button"
                         onClick={() => setOverride(action.id, [])}
                         className="rw-btn rw-btn-ghost p-1"
-                        title="清空绑定"
-                        aria-label={`清空 ${action.title} 的快捷键`}
+                        title={tr("清空绑定", "Clear shortcut")}
+                        aria-label={tr(
+                          `清空 ${action.title} 的快捷键`,
+                          `Clear shortcut for ${ACTION_COPY_EN[action.id].title}`
+                        )}
                       >
                         <Trash2 className="w-3 h-3 text-[var(--text-muted)]" />
                       </button>
@@ -837,8 +1033,11 @@ export function KeymapSettingsModal() {
                         type="button"
                         onClick={() => resetAction(action.id)}
                         className="rw-btn rw-btn-ghost p-1"
-                        title="恢复方案默认值"
-                        aria-label={`重置 ${action.title} 为默认快捷键`}
+                        title={tr("恢复方案默认值", "Restore preset default")}
+                        aria-label={tr(
+                          `重置 ${action.title} 为默认快捷键`,
+                          `Reset ${ACTION_COPY_EN[action.id].title} to default`
+                        )}
                       >
                         <RotateCcw className="w-3 h-3 text-[var(--accent-primary)]" />
                       </button>
@@ -852,7 +1051,7 @@ export function KeymapSettingsModal() {
 
         {filteredActions.length === 0 && (
           <div className="py-12 text-center text-body-sm text-[var(--text-muted)]">
-            没有找到匹配的快捷键命令
+            {tr("没有找到匹配的快捷键命令", "No matching actions found")}
           </div>
         )}
       </div>
@@ -863,10 +1062,14 @@ export function KeymapSettingsModal() {
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
         <span>
-          共 {filteredActions.length} / {KEYMAP_ACTIONS.length} 条命令
-          {overrideCount > 0 ? ` · ${overrideCount} 项已自定义` : ""}
+          {tr(
+            `共 ${filteredActions.length} / ${KEYMAP_ACTIONS.length} 条命令${overrideCount > 0 ? ` · ${overrideCount} 项已自定义` : ""}`,
+            `${filteredActions.length} / ${KEYMAP_ACTIONS.length} commands${overrideCount > 0 ? ` · ${overrideCount} customized` : ""}`
+          )}
         </span>
-        <span className="font-mono-code">点击按键胶囊即可重录 · Esc 关闭</span>
+        <span className="font-mono-code">
+          {tr("点击按键胶囊即可重录 · Esc 关闭", "Click any key pill to rebind · Esc to close")}
+        </span>
       </div>
     </dialog>
   );

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import type { AiSessionThread } from "@/types/riffwave";
 
@@ -28,12 +29,12 @@ interface ThreadSidebarProps {
 
 type DateGroupKey = "pinned" | "today" | "yesterday" | "week" | "older";
 
-const GROUP_LABELS: Record<DateGroupKey, string> = {
-  pinned: "置顶",
-  today: "今天",
-  yesterday: "昨天",
-  week: "7 天内",
-  older: "更早",
+const GROUP_LABELS: Record<DateGroupKey, { zh: string; en: string }> = {
+  pinned: { zh: "置顶", en: "Pinned" },
+  today: { zh: "今天", en: "Today" },
+  yesterday: { zh: "昨天", en: "Yesterday" },
+  week: { zh: "7 天内", en: "Last 7 Days" },
+  older: { zh: "更早", en: "Older" },
 };
 
 function classifyDateGroup(t: AiSessionThread, startOfToday: number): DateGroupKey {
@@ -57,6 +58,7 @@ export function ThreadSidebar({
   onDeleteThread,
 }: ThreadSidebarProps) {
   const { workspacePath, hasWorkspace, providers, gatewayStatus, openModelHub } = useWorkbench();
+  const { tr } = useI18n();
 
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<"workspace" | "all">("workspace");
@@ -103,9 +105,9 @@ export function ThreadSidebar({
 
     const order: DateGroupKey[] = ["pinned", "today", "yesterday", "week", "older"];
     return order
-      .map((key) => ({ key, label: GROUP_LABELS[key], items: buckets[key] }))
+      .map((key) => ({ key, label: tr(GROUP_LABELS[key].zh, GROUP_LABELS[key].en), items: buckets[key] }))
       .filter((g) => g.items.length > 0);
-  }, [hasWorkspace, scope, search, threads, workspacePath]);
+  }, [hasWorkspace, scope, search, threads, tr, workspacePath]);
 
   const commitRename = (id: string) => {
     const trimmed = renameDraft.trim();
@@ -117,7 +119,7 @@ export function ThreadSidebar({
     <aside
       className="w-[244px] shrink-0 border-r flex flex-col min-h-0"
       style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
-      aria-label="AI 会话线程列表"
+      aria-label={tr("AI 会话线程列表", "AI Session Threads")}
     >
       {/* Top Action + Search */}
       <div className="p-2.5 border-b space-y-2 shrink-0" style={{ borderColor: "var(--border-subtle)" }}>
@@ -129,7 +131,7 @@ export function ThreadSidebar({
         >
           <span className="flex items-center gap-1.5 font-medium">
             <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            新建会话
+            {tr("新建会话", "New Thread")}
           </span>
           <kbd className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl N</kbd>
         </button>
@@ -140,7 +142,7 @@ export function ThreadSidebar({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索会话标题或内容..."
+            placeholder={tr("搜索会话标题或内容...", "Search threads or messages...")}
             className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
           />
           {search && (
@@ -148,7 +150,7 @@ export function ThreadSidebar({
               type="button"
               onClick={() => setSearch("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="清空搜索"
+              aria-label={tr("清空搜索", "Clear search")}
             >
               <X className="w-3 h-3" />
             </button>
@@ -167,7 +169,7 @@ export function ThreadSidebar({
                 : { color: "var(--text-muted)" }
             }
           >
-            {hasWorkspace ? "当前项目" : "无项目便签"}
+            {hasWorkspace ? tr("当前项目", "Workspace") : tr("无项目便签", "Scratchpad")}
           </button>
           <button
             type="button"
@@ -179,7 +181,7 @@ export function ThreadSidebar({
                 : { color: "var(--text-muted)" }
             }
           >
-            全部 ({threads.length})
+            {tr(`全部 (${threads.length})`, `All (${threads.length})`)}
           </button>
         </div>
       </div>
@@ -188,9 +190,11 @@ export function ThreadSidebar({
       <div className="flex-1 overflow-y-auto rw-scroll p-2 space-y-3">
         {groupedThreads.length === 0 ? (
           <div className="px-3 py-8 text-center text-footnote text-[var(--text-muted)] space-y-1">
-            <div>{search ? "没有匹配的会话" : "暂无历史会话"}</div>
+            <div>{search ? tr("没有匹配的会话", "No matching threads") : tr("暂无历史会话", "No threads yet")}</div>
             <div className="text-caption text-[var(--text-muted)]">
-              {search ? "尝试换一个关键词" : "点击上方「新建会话」开始协作"}
+              {search
+                ? tr("尝试换一个关键词", "Try a different keyword")
+                : tr("点击上方「新建会话」开始协作", "Click New Thread above to get started")}
             </div>
           </div>
         ) : (
@@ -230,7 +234,7 @@ export function ThreadSidebar({
                           type="button"
                           onClick={() => commitRename(t.id)}
                           className="p-1 rounded text-[var(--status-ok)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                          aria-label="确认重命名"
+                          aria-label={tr("确认重命名", "Confirm rename")}
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -247,7 +251,7 @@ export function ThreadSidebar({
                               <span
                                 className="w-2 h-2 rounded-full rw-pulse shrink-0"
                                 style={{ backgroundColor: "var(--accent-primary)" }}
-                                aria-label="运行中"
+                                aria-label={tr("运行中", "Running")}
                               />
                             ) : t.pinned ? (
                               <Pin className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
@@ -266,7 +270,7 @@ export function ThreadSidebar({
                           </div>
 
                           <div className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] font-mono-code pl-[18px]">
-                            <span>{t.messages.length} 条消息</span>
+                            <span>{tr(`${t.messages.length} 条消息`, `${t.messages.length} msgs`)}</span>
                             {t.useWorktree && t.workspacePath && (
                               <span className="inline-flex items-center gap-0.5 text-[var(--accent-primary)]">
                                 <GitFork className="w-2.5 h-2.5" /> wt
@@ -274,7 +278,10 @@ export function ThreadSidebar({
                             )}
                             {scope === "all" && (
                               <span className="truncate">
-                                · {t.workspacePath ? t.workspacePath.split(/[\\/]/).filter(Boolean).pop() : "无项目"}
+                                ·{" "}
+                                {t.workspacePath
+                                  ? t.workspacePath.split(/[\\/]/).filter(Boolean).pop()
+                                  : tr("无项目", "No project")}
                               </span>
                             )}
                           </div>
@@ -286,8 +293,8 @@ export function ThreadSidebar({
                             type="button"
                             onClick={() => onTogglePinThread(t.id)}
                             className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                            title={t.pinned ? "取消置顶" : "置顶会话"}
-                            aria-label={t.pinned ? "取消置顶" : "置顶会话"}
+                            title={t.pinned ? tr("取消置顶", "Unpin thread") : tr("置顶会话", "Pin thread")}
+                            aria-label={t.pinned ? tr("取消置顶", "Unpin thread") : tr("置顶会话", "Pin thread")}
                           >
                             <Pin className="w-3 h-3" />
                           </button>
@@ -298,8 +305,8 @@ export function ThreadSidebar({
                               setRenameDraft(t.title);
                             }}
                             className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                            title="重命名会话"
-                            aria-label="重命名会话"
+                            title={tr("重命名会话", "Rename thread")}
+                            aria-label={tr("重命名会话", "Rename thread")}
                           >
                             <Edit3 className="w-3 h-3" />
                           </button>
@@ -307,8 +314,8 @@ export function ThreadSidebar({
                             type="button"
                             onClick={() => onDeleteThread(t.id)}
                             className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer"
-                            title="删除会话（可撤销）"
-                            aria-label="删除会话"
+                            title={tr("删除会话（可撤销）", "Delete thread (undoable)")}
+                            aria-label={tr("删除会话", "Delete thread")}
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -341,7 +348,7 @@ export function ThreadSidebar({
                 }}
               />
               <span className="text-footnote font-medium text-[var(--text-primary)] truncate">
-                模型与本地路由
+                {tr("模型与本地路由", "Models & Local Routing")}
               </span>
             </div>
             <div className="mt-0.5 text-caption font-mono-code text-[var(--text-muted)] truncate">
@@ -349,9 +356,12 @@ export function ThreadSidebar({
                 const active =
                   readyProviders.find((p) => p.id === gatewayStatus?.activeProviderId) ??
                   readyProviders[0];
-                if (!active) return "点击添加预设或导入配置";
+                if (!active) return tr("点击添加预设或导入配置", "Add preset or import config");
                 const gwTail = gatewayStatus?.running ? ` · :${gatewayStatus.port}` : "";
-                return `${active.name} · ${readyProviders.length} 线路${gwTail}`;
+                return tr(
+                  `${active.name} · ${readyProviders.length} 线路${gwTail}`,
+                  `${active.name} · ${readyProviders.length} routes${gwTail}`
+                );
               })()}
             </div>
           </div>

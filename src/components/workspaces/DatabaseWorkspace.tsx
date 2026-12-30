@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -100,6 +101,7 @@ export interface OpenObjectTab {
 
 export function DatabaseWorkspace() {
   const { isTauri, activeTab, launchpadOpen, sidebarOpen, setSidebarOpen, handoffToAi, notify } = useWorkbench();
+  const { tr } = useI18n();
   const isWorkspaceVisible = !launchpadOpen && activeTab === "db";
 
   const [activeView, setActiveView] = useState<ActiveViewKind>({ kind: "overview" });
@@ -184,13 +186,6 @@ export function DatabaseWorkspace() {
         ? openObjectTabs.find((t) => t.key === activeTableKey)?.obj ?? null
         : openObjectTabs[0]?.obj ?? null,
     [activeTableKey, openObjectTabs]
-  );
-  const activeDesignObj = useMemo(
-    () =>
-      activeView.kind === "design"
-        ? openDesignTabs.find((o) => objectKeyOf(o) === activeView.key) ?? null
-        : null,
-    [activeView, openDesignTabs]
   );
 
   useEffect(() => {
@@ -291,7 +286,7 @@ export function DatabaseWorkspace() {
         const msg = metricsRes.reason instanceof Error ? metricsRes.reason.message : String(metricsRes.reason);
         next.metricsError = msg;
         if (showErrToast && activeConnIdRef.current === connId) {
-          notify("warn", "采集数据库状态失败", msg);
+          notify("warn", tr("采集数据库状态失败", "Failed to fetch database status"), msg);
         }
       }
       cacheRef.current.set(connId, next);
@@ -304,7 +299,7 @@ export function DatabaseWorkspace() {
         void refreshConnections();
       }
     },
-    [isTauri, notify, refreshConnections]
+    [isTauri, notify, refreshConnections, tr]
   );
 
   const handleExpandDatabase = useCallback(
@@ -342,12 +337,12 @@ export function DatabaseWorkspace() {
           return nextTree;
         });
       } catch (err) {
-        notify("warn", `展开数据库 ${dbName} 失败`, err instanceof Error ? err.message : String(err));
+        notify("warn", tr(`展开数据库 ${dbName} 失败`, `Failed to expand database ${dbName}`), err instanceof Error ? err.message : String(err));
       } finally {
         setExpandingDb((cur) => (cur === dbName ? null : cur));
       }
     },
-    [isTauri, notify]
+    [isTauri, notify, tr]
   );
 
   useEffect(() => {
@@ -363,6 +358,10 @@ export function DatabaseWorkspace() {
     setMetrics(snap?.metrics ?? null);
     setMetricsError(snap?.metricsError ?? null);
     setObjectsDbFilter(null);
+    // Reset connection-scoped table/design view when switching connections to prevent blank canvas
+    setActiveView((cur) =>
+      cur.kind === "table" || cur.kind === "design" ? { kind: "overview" } : cur
+    );
     void refreshSavedAndHistory(cid);
     if (isTauri && (!snap || Date.now() - snap.updatedAt > 20_000)) {
       void loadSchemaAndMetrics(cid, false);
@@ -376,30 +375,36 @@ export function DatabaseWorkspace() {
     const updated = await riffwaveApi.dbSaveConnection(dto);
     setConnections(updated);
     if (opts?.select !== false) setSelectedConnId(dto.id);
-    if (!opts?.silent) notify("success", editingConn ? "已更新数据库连接" : "已添加数据库连接", dto.name);
+    if (!opts?.silent) {
+      notify(
+        "success",
+        editingConn ? tr("已更新数据库连接", "Database connection updated") : tr("已添加数据库连接", "Database connection added"),
+        dto.name
+      );
+    }
   };
 
   const handleDuplicateConnection = async (conn: DbConnectionProfileDto) => {
     const copy: DbConnectionProfileDto = {
       ...conn,
       id: `db-${Date.now()}`,
-      name: `${conn.name} (副本)`,
+      name: tr(`${conn.name} (副本)`, `${conn.name} (Copy)`),
       lastConnectedAt: null,
       status: "unknown",
     };
     await handleSaveConnection(copy, { select: true, silent: true });
-    notify("success", "已复制数据库连接", copy.name);
+    notify("success", tr("已复制数据库连接", "Database connection duplicated"), copy.name);
   };
 
   const handleQuickTestConnection = async (conn: DbConnectionProfileDto) => {
     setTestingConnId(conn.id);
     try {
       const res = await riffwaveApi.dbTestConnection(conn.id);
-      if (res.ok) notify("success", `连接成功 (${res.latencyMs} ms)`, res.serverVersion || conn.name);
-      else notify("error", `连接失败：${conn.name}`, res.error || "请检查网络或认证信息");
+      if (res.ok) notify("success", tr(`连接成功 (${res.latencyMs} ms)`, `Connected (${res.latencyMs} ms)`), res.serverVersion || conn.name);
+      else notify("error", tr(`连接失败：${conn.name}`, `Connection failed: ${conn.name}`), res.error || tr("请检查网络或认证信息", "Check network or credentials"));
       await refreshConnections();
     } catch (err) {
-      notify("error", "测试连接失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("测试连接失败", "Connection test failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setTestingConnId(null);
     }
@@ -408,10 +413,10 @@ export function DatabaseWorkspace() {
   const handleDisconnectConnection = async (conn: DbConnectionProfileDto) => {
     try {
       await riffwaveApi.dbDisconnect(conn.id);
-      notify("info", `已断开连接：${conn.name}`);
+      notify("info", tr(`已断开连接：${conn.name}`, `Disconnected: ${conn.name}`));
       await refreshConnections();
     } catch (err) {
-      notify("error", "断开连接失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("断开连接失败", "Disconnect failed"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -423,7 +428,7 @@ export function DatabaseWorkspace() {
     setOpenObjectsByConn((prev) => { const n = { ...prev }; delete n[id]; return n; });
     setOpenDesignsByConn((prev) => { const n = { ...prev }; delete n[id]; return n; });
     setSelectedConnId((prev) => (prev === id ? (updated[0]?.id ?? "") : prev));
-    notify("info", "已删除数据库连接", target?.name);
+    notify("info", tr("已删除数据库连接", "Database connection deleted"), target?.name);
   };
 
   const handleSelectObject = useCallback(
@@ -582,7 +587,12 @@ export function DatabaseWorkspace() {
         database: pendingTableAction.obj.database ?? selectedConn.database ?? null,
         maxRows: 1,
       });
-      notify("success", `${pendingTableAction.action === "truncate" ? "已清空表" : "已删除表"}：${pendingTableAction.obj.name}`);
+      notify(
+        "success",
+        pendingTableAction.action === "truncate"
+          ? tr(`已清空表：${pendingTableAction.obj.name}`, `Table truncated: ${pendingTableAction.obj.name}`)
+          : tr(`已删除表：${pendingTableAction.obj.name}`, `Table dropped: ${pendingTableAction.obj.name}`)
+      );
       if (pendingTableAction.action === "drop") {
         handleCloseObjectTab(objectKeyOf(pendingTableAction.obj));
         handleCloseDesignTab(objectKeyOf(pendingTableAction.obj));
@@ -590,7 +600,7 @@ export function DatabaseWorkspace() {
       setPendingTableAction(null);
       await loadSchemaAndMetrics(selectedConn.id, false);
     } catch (err) {
-      notify("error", "执行表操作失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("执行表操作失败", "Table action failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setRunningTableAction(false);
     }
@@ -613,11 +623,11 @@ export function DatabaseWorkspace() {
           maxRows: 1,
         });
       }
-      notify("success", `已复制表：${dupName.trim()}`);
+      notify("success", tr(`已复制表：${dupName.trim()}`, `Table duplicated: ${dupName.trim()}`));
       setDupTarget(null);
       await loadSchemaAndMetrics(selectedConn.id, false);
     } catch (err) {
-      notify("error", "复制表失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("复制表失败", "Failed to duplicate table"), err instanceof Error ? err.message : String(err));
     } finally {
       setDupBusy(false);
     }
@@ -713,7 +723,7 @@ export function DatabaseWorkspace() {
             max={440}
             defaultValue={280}
             onChange={setSidebarWidth}
-            ariaLabel="调整数据库连接栏宽度"
+            ariaLabel={tr("调整数据库连接栏宽度", "Resize connections sidebar")}
           />
         </>
       )}
@@ -729,8 +739,8 @@ export function DatabaseWorkspace() {
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
               className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-              title={sidebarOpen ? "收起连接栏" : "展开连接栏"}
-              aria-label="切换数据库连接侧边栏"
+              title={sidebarOpen ? tr("收起连接栏", "Collapse sidebar") : tr("展开连接栏", "Expand sidebar")}
+              aria-label={tr("切换数据库连接侧边栏", "Toggle connections sidebar")}
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -772,12 +782,12 @@ export function DatabaseWorkspace() {
                 style={activeView.kind === "query" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
               >
                 <TerminalSquare className="w-3.5 h-3.5" />
-                <span>查询</span>
+                <span>{tr("查询", "Query")}</span>
               </button>
               {isSqlEngine && !selectedConn.readOnly && (
                 <button type="button" onClick={() => setCreateTableOpen(true)} className="rw-btn py-1 px-2 text-caption shrink-0">
                   <Plus className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-                  <span>新建表</span>
+                  <span>{tr("新建表", "New Table")}</span>
                 </button>
               )}
               {isSqlEngine && (
@@ -789,7 +799,7 @@ export function DatabaseWorkspace() {
                     style={activeView.kind === "er" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
                   >
                     <GitFork className="w-3.5 h-3.5" />
-                    <span>ER 模型</span>
+                    <span>{tr("ER 模型", "ER Model")}</span>
                   </button>
                   <button
                     type="button"
@@ -797,7 +807,7 @@ export function DatabaseWorkspace() {
                     className="rw-btn py-1 px-2 text-caption shrink-0 hidden md:inline-flex"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>转储</span>
+                    <span>{tr("转储", "Dump")}</span>
                   </button>
                   <button
                     type="button"
@@ -805,7 +815,7 @@ export function DatabaseWorkspace() {
                     className="rw-btn py-1 px-2 text-caption shrink-0 hidden lg:inline-flex"
                   >
                     <FileCode2 className="w-3.5 h-3.5" />
-                    <span>运行 SQL</span>
+                    <span>{tr("运行 SQL", "Run SQL")}</span>
                   </button>
                   <button
                     type="button"
@@ -813,7 +823,7 @@ export function DatabaseWorkspace() {
                     className="rw-btn py-1 px-2 text-caption shrink-0 hidden xl:inline-flex"
                   >
                     <GitCompareArrows className="w-3.5 h-3.5" />
-                    <span>对比</span>
+                    <span>{tr("对比", "Compare")}</span>
                   </button>
                 </>
               )}
@@ -824,7 +834,7 @@ export function DatabaseWorkspace() {
                 style={activeView.kind === "overview" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
               >
                 <Activity className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">监控</span>
+                <span className="hidden sm:inline">{tr("监控", "Monitor")}</span>
               </button>
               <button
                 type="button"
@@ -839,8 +849,8 @@ export function DatabaseWorkspace() {
                 type="button"
                 onClick={() => setQuickOpen(true)}
                 className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-                title="快速跳转 (Ctrl+Shift+O)"
-                aria-label="快速跳转"
+                title={tr("快速跳转 (Ctrl+Shift+O)", "Quick Open (Ctrl+Shift+O)")}
+                aria-label={tr("快速跳转", "Quick Open")}
               >
                 <Search className="w-3.5 h-3.5" />
               </button>
@@ -849,8 +859,8 @@ export function DatabaseWorkspace() {
                 disabled={loadingSchema || loadingMetrics}
                 onClick={() => void loadSchemaAndMetrics(selectedConn.id, true)}
                 className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-                title="刷新连接与 Schema"
-                aria-label="刷新"
+                title={tr("刷新连接与 Schema", "Refresh Connection & Schema")}
+                aria-label={tr("刷新", "Refresh")}
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingSchema || loadingMetrics ? "animate-spin" : ""}`} />
               </button>
@@ -877,7 +887,7 @@ export function DatabaseWorkspace() {
                 }}
               >
                 <Database className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span>对象{objectsDbFilter ? ` · ${objectsDbFilter}` : ""}</span>
+                <span>{tr("对象", "Objects")}{objectsDbFilter ? ` · ${objectsDbFilter}` : ""}</span>
               </button>
 
               {openObjectTabs.map((t) => {
@@ -907,7 +917,7 @@ export function DatabaseWorkspace() {
                       <span>{t.obj.name}</span>
                       {dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />}
                     </button>
-                    <button type="button" onClick={() => handleCloseObjectTab(t.key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={`关闭 ${t.obj.name}`}>
+                    <button type="button" onClick={() => handleCloseObjectTab(t.key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={tr(`关闭 ${t.obj.name}`, `Close ${t.obj.name}`)}>
                       <X className="w-2.5 h-2.5" />
                     </button>
                   </div>
@@ -933,16 +943,16 @@ export function DatabaseWorkspace() {
                   >
                     <button
                       type="button"
-                      title={o.comment ? `设计表：${o.name} — ${o.comment}` : `设计表：${o.name}`}
+                      title={o.comment ? tr(`设计表：${o.name} — ${o.comment}`, `Design: ${o.name} — ${o.comment}`) : tr(`设计表：${o.name}`, `Design: ${o.name}`)}
                       onClick={() => setActiveView({ kind: "design", key })}
                       className="inline-flex items-center gap-1.5 cursor-pointer font-mono-code whitespace-nowrap"
                       style={{ fontWeight: active ? 600 : 500 }}
                     >
                       <Wrench className="w-3 h-3 text-[var(--accent-primary)]" />
-                      <span>设计 · {o.name}</span>
+                      <span>{tr("设计", "Design")} · {o.name}</span>
                       {dirty && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: "var(--accent-primary)" }} />}
                     </button>
-                    <button type="button" onClick={() => handleCloseDesignTab(key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={`关闭设计 ${o.name}`}>
+                    <button type="button" onClick={() => handleCloseDesignTab(key)} className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer" aria-label={tr(`关闭设计 ${o.name}`, `Close designer ${o.name}`)}>
                       <X className="w-2.5 h-2.5" />
                     </button>
                   </div>
@@ -962,7 +972,7 @@ export function DatabaseWorkspace() {
                   }}
                 >
                   <TerminalSquare className="w-3 h-3 text-[var(--accent-primary)]" />
-                  <span>查询台</span>
+                  <span>{tr("查询台", "Query Console")}</span>
                 </button>
               )}
 
@@ -979,7 +989,7 @@ export function DatabaseWorkspace() {
                   }}
                 >
                   <GitFork className="w-3 h-3 text-[var(--accent-cyan)]" />
-                  <span>ER 模型</span>
+                  <span>{tr("ER 模型", "ER Diagram")}</span>
                 </button>
               )}
             </div>
@@ -989,9 +999,9 @@ export function DatabaseWorkspace() {
                 type="button"
                 onClick={handleCloseAllDocTabs}
                 className="text-micro text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
-                title="关闭所有表与设计标签"
+                title={tr("关闭所有表与设计标签", "Close all table & designer tabs")}
               >
-                关闭全部
+                {tr("关闭全部", "Close All")}
               </button>
             )}
           </div>
@@ -1064,45 +1074,60 @@ export function DatabaseWorkspace() {
             />
           )}
 
-          {activeView.kind === "table" && selectedConn && (
-            <DataBrowserView
-              connection={selectedConn}
-              isVisible={isWorkspaceVisible}
-              schemaTree={schemaTree}
-              selectedObject={selectedObject}
-              openTabs={openObjectTabs}
-              dirtyObjectKeys={dirtyObjectKeys}
-              initialSubMode={browserSubMode}
-              openImportNonce={importNonce}
-              hideInternalTabs
-              onStructureLoaded={handleStructureLoaded}
-              onSelectObject={(obj, mode, opts) => handleSelectObject(obj, mode ?? "data", opts)}
-              onOpenDesignTable={handleOpenDesignTable}
-              onOpenQueryWithSql={handleOpenQueryWithSql}
-              onCloseTab={handleCloseObjectTab}
-              onDirtyChange={handleObjectDirtyChange}
-              onSchemaChanged={() => void loadSchemaAndMetrics(selectedConn.id, false)}
-              onOpenCreateTable={() => setCreateTableOpen(true)}
-              onNotify={notify}
-            />
+          {selectedConn && openObjectTabs.length > 0 && (
+            <div
+              className={activeView.kind === "table" ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"}
+              aria-hidden={activeView.kind !== "table" || undefined}
+            >
+              <DataBrowserView
+                connection={selectedConn}
+                isVisible={isWorkspaceVisible && activeView.kind === "table"}
+                schemaTree={schemaTree}
+                selectedObject={selectedObject}
+                openTabs={openObjectTabs}
+                dirtyObjectKeys={dirtyObjectKeys}
+                initialSubMode={browserSubMode}
+                openImportNonce={importNonce}
+                hideInternalTabs
+                onStructureLoaded={handleStructureLoaded}
+                onSelectObject={(obj, mode, opts) => handleSelectObject(obj, mode ?? "data", opts)}
+                onOpenDesignTable={handleOpenDesignTable}
+                onOpenQueryWithSql={handleOpenQueryWithSql}
+                onCloseTab={handleCloseObjectTab}
+                onDirtyChange={handleObjectDirtyChange}
+                onSchemaChanged={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+                onOpenCreateTable={() => setCreateTableOpen(true)}
+                onNotify={notify}
+              />
+            </div>
           )}
 
-          {activeView.kind === "design" && selectedConn && activeDesignObj && (
-            <TableDesignerView
-              key={`${selectedConn.id}:${activeView.key}`}
-              connection={selectedConn}
-              schemaTree={schemaTree}
-              target={activeDesignObj}
-              onSaved={() => void loadSchemaAndMetrics(selectedConn.id, false)}
-              onDuplicateTable={handleOpenDuplicate}
-              onDropped={() => {
-                handleCloseObjectTab(activeView.key);
-                handleCloseDesignTab(activeView.key);
-              }}
-              onDirtyChange={(dirty) => handleDesignDirtyChange(activeView.key, dirty)}
-              onNotify={notify}
-            />
-          )}
+          {selectedConn &&
+            openDesignTabs.map((designObj) => {
+              const designKey = objectKeyOf(designObj);
+              const isActiveDesign = activeView.kind === "design" && activeView.key === designKey;
+              return (
+                <div
+                  key={`${selectedConn.id}:${designKey}`}
+                  className={isActiveDesign ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"}
+                  aria-hidden={!isActiveDesign || undefined}
+                >
+                  <TableDesignerView
+                    connection={selectedConn}
+                    schemaTree={schemaTree}
+                    target={designObj}
+                    onSaved={() => void loadSchemaAndMetrics(selectedConn.id, false)}
+                    onDuplicateTable={handleOpenDuplicate}
+                    onDropped={() => {
+                      handleCloseObjectTab(designKey);
+                      handleCloseDesignTab(designKey);
+                    }}
+                    onDirtyChange={(dirty) => handleDesignDirtyChange(designKey, dirty)}
+                    onNotify={notify}
+                  />
+                </div>
+              );
+            })}
 
           {queryMounted && selectedConn && (
             <div className={activeView.kind === "query" ? "rw-workspace-pane" : "rw-workspace-pane rw-workspace-pane--inactive"} aria-hidden={activeView.kind !== "query" || undefined}>
@@ -1110,7 +1135,7 @@ export function DatabaseWorkspace() {
                 fallback={
                   <div className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-canvas)" }}>
                     <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-                    <span>加载 SQL 控制台…</span>
+                    <span>{tr("加载 SQL 控制台…", "Loading SQL Console…")}</span>
                   </div>
                 }
               >
@@ -1199,12 +1224,15 @@ export function DatabaseWorkspace() {
                 id: `diag-db-sql-${Date.now()}`,
                 source: "db_query_error",
                 severity: "error",
-                title: `SQL 脚本执行失败：${selectedConn.name}`,
+                title: tr(`SQL 脚本执行失败：${selectedConn.name}`, `SQL script failed: ${selectedConn.name}`),
                 summary: errMsg,
                 createdAt: new Date().toLocaleTimeString(),
                 metadata: { engine: selectedConn.engine, database: sqlRunnerDb },
                 rawExcerpt: `${sql}\n\nERROR:\n${errMsg}`,
-                suggestedPromptZh: "请分析这条 SQL 脚本执行失败的原因并给出修复后的 SQL。",
+                suggestedPromptZh: tr(
+                  "请分析这条 SQL 脚本执行失败的原因并给出修复后的 SQL。",
+                  "Analyze why this SQL script failed and provide the fixed SQL."
+                ),
               });
             }}
             onFinished={() => void loadSchemaAndMetrics(selectedConn.id, false)}
@@ -1235,23 +1263,23 @@ export function DatabaseWorkspace() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-body-sm font-semibold">
                 <Copy className="w-4 h-4 text-[var(--accent-primary)]" />
-                复制表：{dupTarget.name}
+                {tr(`复制表：${dupTarget.name}`, `Duplicate Table: ${dupTarget.name}`)}
               </div>
               <button type="button" onClick={() => setDupTarget(null)} className="rw-btn rw-btn-ghost p-1"><X className="w-4 h-4" /></button>
             </div>
             <label className="block space-y-1">
-              <span className="text-caption text-[var(--text-muted)]">新表名</span>
+              <span className="text-caption text-[var(--text-muted)]">{tr("新表名", "New Table Name")}</span>
               <input autoFocus type="text" value={dupName} onChange={(e) => setDupName(e.target.value)} className="rw-input w-full py-1.5 px-2.5 font-mono-code text-footnote" />
             </label>
             <label className="inline-flex items-center gap-2 text-footnote cursor-pointer">
               <input type="checkbox" checked={dupIncludeData} onChange={(e) => setDupIncludeData(e.target.checked)} />
-              同时复制表内数据（结构 + 数据）
+              {tr("同时复制表内数据（结构 + 数据）", "Copy table data as well (structure + data)")}
             </label>
             <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-              <button type="button" disabled={dupBusy} onClick={() => setDupTarget(null)} className="rw-btn py-1 px-3 text-footnote">取消</button>
+              <button type="button" disabled={dupBusy} onClick={() => setDupTarget(null)} className="rw-btn py-1 px-3 text-footnote">{tr("取消", "Cancel")}</button>
               <button type="button" disabled={dupBusy || !dupName.trim()} onClick={() => void handleConfirmDuplicate()} className="rw-btn rw-btn-primary py-1 px-4 text-footnote">
                 {dupBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                确认复制
+                {tr("确认复制", "Duplicate")}
               </button>
             </div>
           </div>
@@ -1262,8 +1290,8 @@ export function DatabaseWorkspace() {
         open={Boolean(pendingTableAction)}
         title={
           pendingTableAction?.action === "truncate"
-            ? `确认清空表 ${pendingTableAction.obj.name}`
-            : `确认删除表 ${pendingTableAction?.obj.name ?? ""}`
+            ? tr(`确认清空表 ${pendingTableAction.obj.name}`, `Confirm Truncate ${pendingTableAction.obj.name}`)
+            : tr(`确认删除表 ${pendingTableAction?.obj.name ?? ""}`, `Confirm Drop ${pendingTableAction?.obj.name ?? ""}`)
         }
         statements={pendingTableAction ? [pendingTableAction.sql] : []}
         busy={runningTableAction}

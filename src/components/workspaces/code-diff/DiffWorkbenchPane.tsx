@@ -79,28 +79,31 @@ interface DiffWorkbenchPaneProps {
   ) => void;
 }
 
-const SOURCE_LABELS: Record<DiffSourceKind, string> = {
-  git_head: "Git HEAD",
-  disk: "已保存版本",
-  buffer: "当前缓冲区",
-  file: "工作区文件",
-  paste: "自定义粘贴",
+const SOURCE_LABELS: Record<DiffSourceKind, { zh: string; en: string }> = {
+  git_head: { zh: "Git HEAD", en: "Git HEAD" },
+  disk: { zh: "已保存版本", en: "Saved on Disk" },
+  buffer: { zh: "当前缓冲区", en: "Active Buffer" },
+  file: { zh: "工作区文件", en: "Workspace File" },
+  paste: { zh: "自定义粘贴", en: "Custom Paste" },
 };
 
-function formatSourceCaption(spec: DiffSourceSpec): string {
+function formatSourceCaption(
+  spec: DiffSourceSpec,
+  tr: (zh: string, en: string) => string
+): string {
   if (spec.label) return spec.label;
   const name = spec.path ? getFileName(spec.path) : "";
   switch (spec.kind) {
     case "git_head":
       return name ? `${name} (HEAD)` : "Git HEAD";
     case "disk":
-      return name ? `${name} (磁盘)` : "已保存版本";
+      return name ? tr(`${name} (磁盘)`, `${name} (Disk)`) : tr("已保存版本", "Saved on Disk");
     case "buffer":
-      return name ? `${name} (缓冲区)` : "当前缓冲区";
+      return name ? tr(`${name} (缓冲区)`, `${name} (Buffer)`) : tr("当前缓冲区", "Active Buffer");
     case "file":
-      return name || "选择文件...";
+      return name || tr("选择文件...", "Select file...");
     case "paste":
-      return "粘贴文本";
+      return tr("粘贴文本", "Pasted Text");
   }
 }
 
@@ -117,6 +120,7 @@ function FileSourcePicker({
   activeFilePath: string | null;
   onSelect: (next: DiffSourceSpec) => void;
 }) {
+  const { tr } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
@@ -169,11 +173,11 @@ function FileSourcePicker({
           if (next && files.length === 0) void loadFiles();
         }}
         className="rw-btn py-1 px-2 text-caption max-w-[230px] justify-between gap-1.5"
-        title={spec.path || formatSourceCaption(spec)}
+        title={spec.path || formatSourceCaption(spec, tr)}
       >
         <span className="flex items-center gap-1.5 min-w-0">
           <FileCode2 className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
-          <span className="font-mono-code truncate">{formatSourceCaption(spec)}</span>
+          <span className="font-mono-code truncate">{formatSourceCaption(spec, tr)}</span>
         </span>
         <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
       </button>
@@ -210,7 +214,7 @@ function FileSourcePicker({
                 }}
                 className="w-full px-2 py-1 rounded-[var(--radius-sm)] text-left text-footnote flex items-center justify-between hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer transition-colors"
               >
-                <span className="text-[var(--text-primary)]">{SOURCE_LABELS[kind]}</span>
+                <span className="text-[var(--text-primary)]">{tr(SOURCE_LABELS[kind].zh, SOURCE_LABELS[kind].en)}</span>
                 {spec.kind === kind && (
                   <Check className="w-3 h-3 text-[var(--accent-primary)]" />
                 )}
@@ -224,7 +228,7 @@ function FileSourcePicker({
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder={isTauri ? "选择工作区任意文件..." : "桌面端支持选择文件"}
+              placeholder={isTauri ? tr("选择工作区任意文件...", "Choose any workspace file...") : tr("桌面端支持选择文件", "File picker available in desktop app")}
               className="rw-input flex-1 py-0.5 px-1.5 text-caption font-mono-code"
               autoFocus
             />
@@ -234,11 +238,11 @@ function FileSourcePicker({
             {loadingFiles ? (
               <div className="py-5 flex items-center justify-center gap-1.5 text-caption text-[var(--text-muted)]">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-primary)]" />
-                加载文件列表...
+                {tr("加载文件列表...", "Loading files...")}
               </div>
             ) : filteredFiles.length === 0 ? (
               <div className="py-4 text-center text-caption text-[var(--text-muted)]">
-                {isTauri ? "无匹配文件" : "浏览器预览模式请使用粘贴文本比对"}
+                {isTauri ? tr("无匹配文件", "No matching files") : tr("浏览器预览模式请使用粘贴文本比对", "Use pasted text comparison in browser preview")}
               </div>
             ) : (
               filteredFiles.map((f) => (
@@ -324,8 +328,8 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
     const effectiveRightText = stagedRightText ?? rightText;
     const language = inferLanguageTag(rightSource.path || leftSource.path || "text");
 
-    const leftLabel = formatSourceCaption(leftSource);
-    const rightLabel = formatSourceCaption(rightSource);
+    const leftLabel = formatSourceCaption(leftSource, tr);
+    const rightLabel = formatSourceCaption(rightSource, tr);
 
     // Resolve text from a DiffSourceSpec
     const resolveSource = useCallback(
@@ -335,7 +339,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         }
         const path = spec.path;
         if (!path) {
-          throw new Error("尚未选择要比对的文件路径");
+          throw new Error(tr("尚未选择要比对的文件路径", "No file path selected for comparison"));
         }
         if (spec.kind === "buffer") {
           const buf = buffers[path];
@@ -347,7 +351,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         if (spec.kind === "git_head") {
           const { root, rel, isExternal } = splitFileForFs(workspacePath, path);
           if (isExternal || !root) {
-            throw new Error("外部独立文件不支持与 Git HEAD 对比");
+            throw new Error(tr("外部独立文件不支持与 Git HEAD 对比", "External standalone files cannot be compared against Git HEAD"));
           }
           const owned = resolveOwningRepo(root, rel, gitRepositories);
           if (owned) {
@@ -359,7 +363,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         const full = await riffwaveApi.readFullFileText(root, rel);
         return full.content;
       },
-      [buffers, workspacePath, gitRepositories]
+      [buffers, workspacePath, gitRepositories, tr]
     );
 
     // Load left & right source text whenever specs or explicit reload change
@@ -569,13 +573,13 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
         setRightText(stagedRightText);
         setStagedRightText(null);
         setReloadTick((t) => t + 1);
-        onNotify("success", "合并结果已原子保存", rightEditablePath);
+        onNotify("success", tr("合并结果已原子保存", "Merged result saved"), rightEditablePath);
       } catch (err) {
-        onNotify("error", "保存合并结果失败", err instanceof Error ? err.message : String(err));
+        onNotify("error", tr("保存合并结果失败", "Failed to save merged result"), err instanceof Error ? err.message : String(err));
       } finally {
         setSavingMerge(false);
       }
-    }, [rightEditablePath, stagedRightText, workspacePath, onApplyRightContent, onNotify]);
+    }, [rightEditablePath, stagedRightText, workspacePath, onApplyRightContent, onNotify, tr]);
 
     return (
       <div
@@ -620,7 +624,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 })
               }
               className="rw-btn rw-btn-ghost p-1"
-              title="交换左右来源"
+              title={tr("交换左右来源", "Swap left and right")}
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
             </button>
@@ -635,7 +639,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
               type="button"
               onClick={() => setReloadTick((t) => t + 1)}
               className="rw-btn rw-btn-ghost p-1"
-              title="刷新比对"
+              title={tr("刷新比对", "Refresh diff")}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingSources ? "animate-spin" : ""}`} />
             </button>
@@ -651,7 +655,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 }
                 className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
               >
-                粘贴文本比对
+                {tr("粘贴文本比对", "Compare Pasted Text")}
               </button>
             )}
           </div>
@@ -682,7 +686,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 </span>
                 {hunkCount > 0 && (
                   <span className="text-[var(--text-muted)] px-1">
-                    {activeHunkIdx + 1}/{hunkCount} 处差异
+                    {tr(`${activeHunkIdx + 1}/${hunkCount} 处差异`, `${activeHunkIdx + 1}/${hunkCount} diffs`)}
                   </span>
                 )}
               </div>
@@ -724,7 +728,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 }}
               >
                 <Columns2 className="w-3 h-3" />
-                双栏
+                {tr("双栏", "Split")}
               </button>
               <button
                 type="button"
@@ -736,7 +740,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 }}
               >
                 <Rows2 className="w-3 h-3" />
-                行内
+                {tr("行内", "Inline")}
               </button>
             </div>
 
@@ -753,9 +757,9 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                     }
                   : undefined
               }
-              title="忽略空白差异"
+              title={tr("忽略空白差异", "Ignore whitespace")}
             >
-              忽略空白
+              {tr("忽略空白", "Ignore WS")}
             </button>
 
             <button
@@ -770,9 +774,9 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                     }
                   : undefined
               }
-              title="折叠未变更上下文"
+              title={tr("折叠未变更上下文", "Collapse unchanged context")}
             >
-              折叠未变更
+              {tr("折叠未变更", "Collapse")}
             </button>
 
             <button
@@ -784,7 +788,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                   ? { backgroundColor: "var(--bg-selected)", color: "var(--text-primary)" }
                   : undefined
               }
-              title="自动换行"
+              title={tr("自动换行", "Word wrap")}
             >
               <WrapText className="w-3.5 h-3.5" />
             </button>
@@ -796,7 +800,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                   onClick={() => setStagedRightText(null)}
                   className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
                 >
-                  撤销合并
+                  {tr("撤销合并", "Discard Merge")}
                 </button>
                 <button
                   type="button"
@@ -809,7 +813,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                   ) : (
                     <Save className="w-3 h-3" />
                   )}
-                  保存合并结果
+                  {tr("保存合并结果", "Save Merged")}
                 </button>
               </>
             )}
@@ -848,7 +852,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 });
               }}
               spellCheck={false}
-              placeholder="在此粘贴左侧原文本..."
+              placeholder={tr("在此粘贴左侧原文本...", "Paste original text here...")}
               className="rw-input w-full h-[110px] p-2 font-mono-code text-footnote resize-y rw-scroll"
               style={{ backgroundColor: "var(--bg-elevated)" }}
             />
@@ -863,7 +867,7 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
                 });
               }}
               spellCheck={false}
-              placeholder="在此粘贴右侧新文本..."
+              placeholder={tr("在此粘贴右侧新文本...", "Paste modified text here...")}
               className="rw-input w-full h-[110px] p-2 font-mono-code text-footnote resize-y rw-scroll"
               style={{ backgroundColor: "var(--bg-elevated)" }}
             />
@@ -886,16 +890,16 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
               >
                 <GitCompareArrows className="w-5 h-5 mx-auto text-[var(--status-warn)]" />
                 <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  无法计算差异
+                  {tr("无法计算差异", "Unable to compute diff")}
                 </div>
                 {leftError && (
                   <div className="text-footnote text-[var(--status-err)] break-words">
-                    左侧（{leftLabel}）：{leftError}
+                    {tr(`左侧（${leftLabel}）：`, `Left (${leftLabel}): `)}{leftError}
                   </div>
                 )}
                 {rightError && (
                   <div className="text-footnote text-[var(--status-err)] break-words">
-                    右侧（{rightLabel}）：{rightError}
+                    {tr(`右侧（${rightLabel}）：`, `Right (${rightLabel}): `)}{rightError}
                   </div>
                 )}
                 {computeError && (
@@ -908,12 +912,14 @@ export const DiffWorkbenchPane = forwardRef<DiffWorkbenchPaneHandle, DiffWorkben
           ) : loadingSources && !diffResult ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-2 text-footnote text-[var(--syn-comment)]">
               <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-primary)]" />
-              正在加载比对来源...
+              {tr("正在加载比对来源...", "Loading sources...")}
             </div>
           ) : diffResult && diffResult.hunks.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-1.5 text-center p-6">
               <div className="text-body-sm font-semibold text-[var(--status-ok)]">
-                {!leftText && !effectiveRightText ? "请选择来源或粘贴文本开始比对" : "两侧内容完全一致"}
+                {!leftText && !effectiveRightText
+                  ? tr("请选择来源或粘贴文本开始比对", "Select sources or paste text to compare")
+                  : tr("两侧内容完全一致", "Files are identical")}
               </div>
               <div className="text-footnote text-[var(--text-muted)]">
                 {leftLabel} ↔ {rightLabel}

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { buildGitRows, orderedGitFiles, visibleGitRows, type GitFolder, type GitPath, type GitRow } from "./gitTreeModel";
 import { GitPathSurface } from "./GitPathSurface";
+import { useI18n } from "@/lib/i18n";
 
 export type GitFileViewScope = "default" | "changes" | "commit";
 
@@ -71,8 +72,9 @@ export function useGitTreeMode(scope: GitFileViewScope = "default") {
 }
 
 export function GitTreeToggle({ scope = "default" }: { scope?: GitFileViewScope }) {
+  const { tr } = useI18n();
   const tree = useGitTreeMode(scope);
-  const title = tree ? "切换为平铺列表" : "切换为文件树";
+  const title = tree ? tr("切换为平铺列表", "Switch to flat list") : tr("切换为文件树", "Switch to file tree");
   const Icon = tree ? List : FolderTree;
   return (
     <button
@@ -135,8 +137,9 @@ export function GitFoldToggle({
   folded: boolean;
   onChange: (collapse: boolean) => void;
 }) {
+  const { tr } = useI18n();
   const Icon = folded ? UnfoldVertical : FoldVertical;
-  const title = folded ? "展开所有文件夹" : "折叠所有文件夹";
+  const title = folded ? tr("展开所有文件夹", "Expand all folders") : tr("折叠所有文件夹", "Collapse all folders");
   return (
     <button
       type="button"
@@ -294,6 +297,7 @@ export function GitFileList<T extends GitPath>({
   folderAction?: (items: T[]) => ReactNode;
   scope?: GitFileViewScope;
 }) {
+  const { tr } = useI18n();
   const tree = useGitTreeMode(scope);
   const all = useMemo(() => buildGitRows(files, tree), [files, tree]);
   const view = useGitRows(all, activePath, filter, scope);
@@ -302,7 +306,7 @@ export function GitFileList<T extends GitPath>({
       <div className="rw-tree-surface">
         {controls && (
           <div className="flex gap-1 items-center px-1 py-0.5 text-caption text-[var(--text-muted)]">
-            <span className="mr-auto">{tree ? "文件树" : "平铺列表"}</span>
+            <span className="mr-auto">{tree ? tr("文件树", "File Tree") : tr("平铺列表", "Flat List")}</span>
             {view.hasFolders && <GitFoldToggle folded={!!view.folded.size} onChange={view.foldAll} />}
             <GitTreeToggle scope={scope} />
           </div>

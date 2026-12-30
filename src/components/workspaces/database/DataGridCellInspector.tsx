@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { Resizable } from "@/components/ui";
+import { useI18n } from "@/lib/i18n";
 import type { DbColumnInfoDto, DbEngine } from "@/types/riffwave";
 import { formatSqlLiteral, quoteSqlIdent } from "./sqlUtils";
 
@@ -110,6 +111,7 @@ export function DataGridCellInspector({
   onStageColumnEdit,
   onRevertColumnEdit,
 }: DataGridCellInspectorProps) {
+  const { tr } = useI18n();
   const [panelWidth, setPanelWidth] = useState<number>(loadInspectorWidth);
   const [panelTab, setPanelTab] = useState<"cell" | "row">("cell");
 
@@ -192,12 +194,12 @@ export function DataGridCellInspector({
         max={560}
         defaultValue={360}
         onChange={setPanelWidth}
-        ariaLabel="调整详情检视栏宽度"
+        ariaLabel={tr("调整详情检视栏宽度", "Resize Inspector Panel")}
       />
       <aside
         className="shrink-0 flex flex-col min-h-0 overflow-hidden"
         style={{ width: `${panelWidth}px`, backgroundColor: "var(--bg-panel)" }}
-        aria-label="单元格与整行详情检视"
+        aria-label={tr("单元格与整行详情检视", "Cell & Row Inspector")}
       >
         {/* Header */}
         <div
@@ -206,12 +208,12 @@ export function DataGridCellInspector({
         >
           <div className="min-w-0">
             <div className="text-caption font-mono-code font-semibold text-[var(--text-primary)] truncate">
-              {panelTab === "row" ? `第 ${cell.rowIdx + 1} 行表单` : cell.column}
+              {panelTab === "row" ? tr(`第 ${cell.rowIdx + 1} 行表单`, `Row ${cell.rowIdx + 1} Form`) : cell.column}
             </div>
             <div className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
               {panelTab === "row"
-                ? `共 ${rowColumns?.length ?? 0} 个字段`
-                : `第 ${cell.rowIdx + 1} 行 · ${cell.dataType || "UNKNOWN"}`}
+                ? tr(`共 ${rowColumns?.length ?? 0} 个字段`, `${rowColumns?.length ?? 0} fields`)
+                : tr(`第 ${cell.rowIdx + 1} 行 · ${cell.dataType || "UNKNOWN"}`, `Row ${cell.rowIdx + 1} · ${cell.dataType || "UNKNOWN"}`)}
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -230,7 +232,7 @@ export function DataGridCellInspector({
                     fontWeight: panelTab === "cell" ? 600 : 500,
                   }}
                 >
-                  单元格
+                  {tr("单元格", "Cell")}
                 </button>
                 <button
                   type="button"
@@ -243,7 +245,7 @@ export function DataGridCellInspector({
                   }}
                 >
                   <List className="w-2.5 h-2.5" />
-                  整行
+                  {tr("整行", "Row")}
                 </button>
               </div>
             )}
@@ -251,7 +253,7 @@ export function DataGridCellInspector({
               type="button"
               onClick={onClose}
               className="rw-btn rw-btn-ghost p-1 shrink-0"
-              aria-label="关闭详情检视"
+              aria-label={tr("关闭详情检视", "Close Inspector")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -301,7 +303,7 @@ export function DataGridCellInspector({
                           type="button"
                           onClick={() => onRevertColumnEdit(column.name)}
                           className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          title="撤销该字段修改"
+                          title={tr("撤销该字段修改", "Revert field edit")}
                         >
                           <RotateCcw className="w-2.5 h-2.5" />
                         </button>
@@ -344,13 +346,13 @@ export function DataGridCellInspector({
               style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
             >
               <div>
-                <div className="text-[var(--text-muted)]">约束</div>
+                <div className="text-[var(--text-muted)]">{tr("约束", "Constraint")}</div>
                 <div className="font-mono-code text-[var(--text-primary)] mt-0.5">
-                  {cell.isPrimaryKey ? "PK" : cell.nullable === false ? "NOT NULL" : "可空"}
+                  {cell.isPrimaryKey ? "PK" : cell.nullable === false ? "NOT NULL" : tr("可空", "Nullable")}
                 </div>
               </div>
               <div>
-                <div className="text-[var(--text-muted)]">状态</div>
+                <div className="text-[var(--text-muted)]">{tr("状态", "Status")}</div>
                 <div
                   className="font-mono-code mt-0.5"
                   style={{
@@ -361,11 +363,11 @@ export function DataGridCellInspector({
                         : "var(--status-ok)",
                   }}
                 >
-                  {cell.stagedValue !== undefined ? "待提交" : draftNull ? "NULL" : "已加载"}
+                  {cell.stagedValue !== undefined ? tr("待提交", "Staged") : draftNull ? "NULL" : tr("已加载", "Loaded")}
                 </div>
               </div>
               <div>
-                <div className="text-[var(--text-muted)]">长度</div>
+                <div className="text-[var(--text-muted)]">{tr("长度", "Size")}</div>
                 <div className="font-mono-code tabular-nums text-[var(--text-primary)] mt-0.5">
                   {hexInfo ? `${hexInfo.byteCount} B` : `${byteLen} B`}
                 </div>
@@ -390,7 +392,7 @@ export function DataGridCellInspector({
                     color: viewMode === "raw" ? "var(--text-primary)" : "var(--text-muted)",
                   }}
                 >
-                  文本
+                  {tr("文本", "Text")}
                 </button>
                 {parsedJson !== null && (
                   <button
@@ -433,7 +435,7 @@ export function DataGridCellInspector({
                       }}
                       className="rw-btn py-0.5 px-1.5 text-micro"
                     >
-                      格式化
+                      {tr("格式化", "Format")}
                     </button>
                     <button
                       type="button"
@@ -443,7 +445,7 @@ export function DataGridCellInspector({
                       }}
                       className="rw-btn py-0.5 px-1.5 text-micro"
                     >
-                      压缩
+                      {tr("压缩", "Minify")}
                     </button>
                   </>
                 )}
@@ -453,7 +455,7 @@ export function DataGridCellInspector({
                   className="rw-btn py-0.5 px-1.5 text-micro"
                 >
                   {copiedKey === "val" ? <Check className="w-2.5 h-2.5 text-[var(--status-ok)]" /> : <Copy className="w-2.5 h-2.5" />}
-                  复制
+                  {tr("复制", "Copy")}
                 </button>
               </div>
             </div>
@@ -463,7 +465,10 @@ export function DataGridCellInspector({
               {viewMode === "hex" && hexInfo ? (
                 <div className="space-y-2">
                   <div className="text-micro text-[var(--text-muted)] font-mono-code tabular-nums">
-                    BLOB 十六进制预览（共 {hexInfo.byteCount} 字节，显示前 256 字节）
+                    {tr(
+                      `BLOB 十六进制预览（共 ${hexInfo.byteCount} 字节，显示前 256 字节）`,
+                      `BLOB Hex Preview (${hexInfo.byteCount} bytes total, showing first 256 bytes)`
+                    )}
                   </div>
                   <pre
                     className="m-0 p-2.5 rounded-[var(--radius-sm)] border font-mono-code text-micro leading-relaxed overflow-auto selectable"
@@ -476,14 +481,14 @@ export function DataGridCellInspector({
                 <textarea
                   value={draftNull ? "" : draft}
                   disabled={draftNull}
-                  placeholder={draftNull ? "当前值为 SQL NULL（点击右下角「设 NULL」切换）" : ""}
+                  placeholder={draftNull ? tr("当前值为 SQL NULL（点击右下角「设 NULL」切换）", "Value is SQL NULL (click 'Set NULL' below to toggle)") : ""}
                   onChange={(e) => {
                     setDraftNull(false);
                     setDraft(e.target.value);
                   }}
                   className="rw-input w-full h-full min-h-[200px] p-2.5 font-mono-code text-caption leading-relaxed resize-none"
                   spellCheck={false}
-                  aria-label={`编辑单元格 ${cell.column}`}
+                  aria-label={tr(`编辑单元格 ${cell.column}`, `Edit cell ${cell.column}`)}
                 />
               ) : (
                 <pre
@@ -510,7 +515,7 @@ export function DataGridCellInspector({
                 className="rw-btn py-1 px-2 text-micro"
               >
                 {copiedKey === "where" ? <Check className="w-2.5 h-2.5 text-[var(--status-ok)]" /> : <Copy className="w-2.5 h-2.5" />}
-                复制 WHERE
+                {tr("复制 WHERE", "Copy WHERE")}
               </button>
 
               {editable && onStageEdit && (
@@ -518,7 +523,7 @@ export function DataGridCellInspector({
                   {cell.stagedValue !== undefined && onRevertEdit && (
                     <button type="button" onClick={onRevertEdit} className="rw-btn py-1 px-2 text-micro">
                       <RotateCcw className="w-2.5 h-2.5" />
-                      撤销
+                      {tr("撤销", "Revert")}
                     </button>
                   )}
                   <button
@@ -535,7 +540,7 @@ export function DataGridCellInspector({
                         : undefined
                     }
                   >
-                    {draftNull ? "取消 NULL" : "设 NULL"}
+                    {draftNull ? tr("取消 NULL", "Unset NULL") : tr("设 NULL", "Set NULL")}
                   </button>
                   <button
                     type="button"
@@ -544,7 +549,7 @@ export function DataGridCellInspector({
                     className="rw-btn rw-btn-primary py-1 px-2.5 text-micro"
                   >
                     <Save className="w-2.5 h-2.5" />
-                    暂存
+                    {tr("暂存", "Stage")}
                   </button>
                 </div>
               )}

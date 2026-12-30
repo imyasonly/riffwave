@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 import { Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { t } from "@/lib/i18n-core";
 import { isImeComposing } from "@/lib/keyboard";
 import {
   getMonacoThemeName,
@@ -121,7 +123,7 @@ function readTabs(conn: DbConnectionProfileDto): QueryTab[] {
   return [
     {
       id: `qtab-${conn.id}-1`,
-      title: "查询 1",
+      title: t("查询 1", "Query 1"),
       sql: getEngineMeta(conn.engine).starterQuery,
       database: conn.database || "",
     },
@@ -134,23 +136,23 @@ function stripSqlFences(raw: string): string {
   return m ? m[1].trim() : trimmed;
 }
 
-const SQL_SNIPPETS = [
+const SQL_SNIPPETS: Array<{ label: string; labelEn?: string; insertText: string }> = [
   { label: "SELECT * LIMIT 100", insertText: "SELECT *\nFROM ${1:table_name}\nLIMIT 100;" },
   { label: "SELECT COUNT(*)", insertText: "SELECT COUNT(*) AS total\nFROM ${1:table_name};" },
   { label: "GROUP BY COUNT", insertText: "SELECT ${1:col}, COUNT(*) AS cnt\nFROM ${2:table_name}\nGROUP BY ${1:col}\nORDER BY cnt DESC\nLIMIT 50;" },
   { label: "LEFT JOIN", insertText: "SELECT a.*, b.*\nFROM ${1:table_a} a\nLEFT JOIN ${2:table_b} b\n  ON a.${3:id} = b.${4:a_id}\nLIMIT 100;" },
   { label: "WITH CTE", insertText: "WITH cte AS (\n  SELECT *\n  FROM ${1:table_name}\n  LIMIT 100\n)\nSELECT * FROM cte;" },
-  { label: "ROW_NUMBER 窗口函数", insertText: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY ${1:group_col} ORDER BY ${2:created_at} DESC) AS rn\nFROM ${3:table_name};" },
+  { label: "ROW_NUMBER 窗口函数", labelEn: "ROW_NUMBER Window Function", insertText: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY ${1:group_col} ORDER BY ${2:created_at} DESC) AS rn\nFROM ${3:table_name};" },
 ];
 
 const TOOLBAR_SNIPPET_TEMPLATES = [
-  { label: "基础查询 (SELECT)", sql: "SELECT *\nFROM table_name\nWHERE 1 = 1\nLIMIT 100;\n" },
-  { label: "分组统计 (GROUP BY)", sql: "SELECT col, COUNT(*) AS cnt\nFROM table_name\nGROUP BY col\nORDER BY cnt DESC\nLIMIT 50;\n" },
-  { label: "关联查询 (LEFT JOIN)", sql: "SELECT a.*, b.*\nFROM table_a a\nLEFT JOIN table_b b ON a.id = b.a_id\nLIMIT 100;\n" },
-  { label: "公共表表达式 (WITH CTE)", sql: "WITH summary AS (\n  SELECT col, COUNT(*) AS cnt\n  FROM table_name\n  GROUP BY col\n)\nSELECT * FROM summary\nORDER BY cnt DESC;\n" },
-  { label: "窗口函数 (ROW_NUMBER)", sql: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY created_at DESC) AS rn\nFROM table_name\nLIMIT 100;\n" },
-  { label: "条件更新 (UPDATE)", sql: "UPDATE table_name\nSET col = 'value'\nWHERE id = 1;\n" },
-  { label: "安全删除 (DELETE)", sql: "DELETE FROM table_name\nWHERE id = 1;\n" },
+  { label: "基础查询 (SELECT)", labelEn: "Basic SELECT", sql: "SELECT *\nFROM table_name\nWHERE 1 = 1\nLIMIT 100;\n" },
+  { label: "分组统计 (GROUP BY)", labelEn: "GROUP BY Aggregation", sql: "SELECT col, COUNT(*) AS cnt\nFROM table_name\nGROUP BY col\nORDER BY cnt DESC\nLIMIT 50;\n" },
+  { label: "关联查询 (LEFT JOIN)", labelEn: "LEFT JOIN", sql: "SELECT a.*, b.*\nFROM table_a a\nLEFT JOIN table_b b ON a.id = b.a_id\nLIMIT 100;\n" },
+  { label: "公共表表达式 (WITH CTE)", labelEn: "WITH CTE", sql: "WITH summary AS (\n  SELECT col, COUNT(*) AS cnt\n  FROM table_name\n  GROUP BY col\n)\nSELECT * FROM summary\nORDER BY cnt DESC;\n" },
+  { label: "窗口函数 (ROW_NUMBER)", labelEn: "ROW_NUMBER Window", sql: "SELECT *,\n  ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY created_at DESC) AS rn\nFROM table_name\nLIMIT 100;\n" },
+  { label: "条件更新 (UPDATE)", labelEn: "Conditional UPDATE", sql: "UPDATE table_name\nSET col = 'value'\nWHERE id = 1;\n" },
+  { label: "安全删除 (DELETE)", labelEn: "Safe DELETE", sql: "DELETE FROM table_name\nWHERE id = 1;\n" },
 ];
 
 export function QueryConsoleView({
@@ -168,6 +170,7 @@ export function QueryConsoleView({
   onNotify,
 }: QueryConsoleViewProps) {
   const { theme, themePreset, preferences, providers, openSettings, handoffToAi, notify } = useWorkbench();
+  const { tr } = useI18n();
   const meta = getEngineMeta(connection.engine);
   const monacoLang =
     connection.engine === "mongodb" ? "json" : connection.engine === "redis" ? "plaintext" : "sql";
@@ -299,14 +302,14 @@ export function QueryConsoleView({
         ...prev,
         {
           id,
-          title: seedQueryTitle.trim() || `查询 ${prev.length + 1}`,
+          title: seedQueryTitle.trim() || tr(`查询 ${prev.length + 1}`, `Query ${prev.length + 1}`),
           sql: seedQueryText,
           database: connection.database || "",
         },
       ]);
       setActiveTabId(id);
     }
-  }, [seedQueryNonce, seedQueryText, seedQueryTitle, connection.database]);
+  }, [seedQueryNonce, seedQueryText, seedQueryTitle, connection.database, tr]);
 
   useEffect(() => {
     initMonaco();
@@ -443,13 +446,14 @@ export function QueryConsoleView({
 
         // Useful snippets
         for (const sn of SQL_SNIPPETS) {
+          const snLabel = sn.labelEn ? t(sn.label, sn.labelEn) : sn.label;
           items.push({
-            label: sn.label,
+            label: snLabel,
             kind: monacoNs.languages.CompletionItemKind.Snippet,
             insertText: sn.insertText,
             insertTextRules: monacoNs.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-            detail: "SQL 模板",
-            sortText: `4_${sn.label}`,
+            detail: t("SQL 模板", "SQL Snippet"),
+            sortText: `4_${snLabel}`,
             range,
           });
         }
@@ -519,7 +523,7 @@ export function QueryConsoleView({
     async (statements: string[], kind: "single" | "all", skipConfirm = false) => {
       const cleaned = statements.map((s) => s.trim()).filter(Boolean);
       if (cleaned.length === 0) {
-        onNotify("warn", "请先输入查询语句或命令");
+        onNotify("warn", tr("请先输入查询语句或命令", "Please enter a query or command"));
         return;
       }
       if (
@@ -556,7 +560,7 @@ export function QueryConsoleView({
       onRefreshSavedAndHistory();
       setRunning(false);
     },
-    [activeTab.database, connection.database, connection.environment, connection.id, maxRows, onNotify, onRefreshSavedAndHistory]
+    [activeTab.database, connection.database, connection.environment, connection.id, maxRows, onNotify, onRefreshSavedAndHistory, tr]
   );
 
   const resolveCurrentStatement = useCallback((): string => {
@@ -629,8 +633,8 @@ export function QueryConsoleView({
     const instruction = aiPrompt.trim();
     if (!instruction || aiBusy) return;
     if (!readyProvider) {
-      notify("warn", "尚未配置可用模型", "请先在「设置 → 模型与路由」配置 API Key。", {
-        action: { label: "打开设置", run: () => openSettings("models") },
+      notify("warn", tr("尚未配置可用模型", "No model provider configured"), tr("请先在「设置 → 模型与路由」配置 API Key。", "Configure an API key in Settings -> Models & Routing first."), {
+        action: { label: tr("打开设置", "Open Settings"), run: () => openSettings("models") },
       });
       return;
     }
@@ -667,12 +671,12 @@ export function QueryConsoleView({
       });
       const sql = stripSqlFences(res.reply);
       if (!sql) {
-        onNotify("warn", "AI 未返回有效语句");
+        onNotify("warn", tr("AI 未返回有效语句", "AI did not return a valid statement"));
         return;
       }
       setAiProposal(sql);
     } catch (err) {
-      onNotify("error", "AI 生成 SQL 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("AI 生成 SQL 失败", "AI SQL generation failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setAiBusy(false);
     }
@@ -704,7 +708,7 @@ export function QueryConsoleView({
       try {
         updateActiveTab({ sql: JSON.stringify(JSON.parse(activeTab.sql), null, 2) });
       } catch {
-        onNotify("warn", "JSON 语法无效，无法格式化");
+        onNotify("warn", tr("JSON 语法无效，无法格式化", "Invalid JSON syntax, cannot format"));
       }
       return;
     }
@@ -727,9 +731,9 @@ export function QueryConsoleView({
       setShowSaveBar(false);
       setSaveName("");
       onRefreshSavedAndHistory();
-      onNotify("success", "已保存查询片段", label);
+      onNotify("success", tr("已保存查询片段", "Query saved"), label);
     } catch (err) {
-      onNotify("error", "保存查询失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存查询失败", "Failed to save query"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -741,14 +745,14 @@ export function QueryConsoleView({
       const text = await riffwaveApi.dbExportResult(result, format, connection.engine, inferredTable);
       if (mode === "copy") {
         await navigator.clipboard.writeText(text);
-        onNotify("success", `已导出为 ${format.toUpperCase()} 并复制到剪贴板`);
+        onNotify("success", tr(`已导出为 ${format.toUpperCase()} 并复制到剪贴板`, `Exported as ${format.toUpperCase()} and copied`));
       } else {
         const ext = format === "sql_insert" ? "sql" : format === "markdown" ? "md" : format;
         downloadTextFile(`${inferredTable || "query-result"}.${ext}`, text);
-        onNotify("success", `已下载 ${inferredTable || "query-result"}.${ext}`);
+        onNotify("success", tr(`已下载 ${inferredTable || "query-result"}.${ext}`, `Downloaded ${inferredTable || "query-result"}.${ext}`));
       }
     } catch (err) {
-      onNotify("error", "导出失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("导出失败", "Export failed"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -758,7 +762,7 @@ export function QueryConsoleView({
       engine: connection.engine,
       database: activeTab.database || connection.database || null,
       query: overrideSql ?? activeTab.sql,
-      errorMessage: overrideErr ?? (queryError || "请协助审查并优化此查询语句。"),
+      errorMessage: overrideErr ?? (queryError || tr("请协助审查并优化此查询语句。", "Please review and optimize this query.")),
       schemaHint: explainResult?.planText || undefined,
     });
     handoffToAi(diag);
@@ -888,7 +892,7 @@ export function QueryConsoleView({
                     setRenamingTabId(tab.id);
                     setRenameDraft(tab.title);
                   }}
-                  title="双击重命名标签"
+                  title={tr("双击重命名标签", "Double-click to rename tab")}
                   className="cursor-pointer whitespace-nowrap"
                   style={{ fontWeight: active ? 600 : 500 }}
                 >
@@ -904,7 +908,7 @@ export function QueryConsoleView({
                     if (activeTabId === tab.id) setActiveTabId(next[0].id);
                   }}
                   className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                  aria-label={`关闭 ${tab.title}`}
+                  aria-label={tr(`关闭 ${tab.title}`, `Close ${tab.title}`)}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -914,9 +918,9 @@ export function QueryConsoleView({
         })}
         <button
           type="button"
-          onClick={() => openInNewTab("", `查询 ${tabs.length + 1}`)}
+          onClick={() => openInNewTab("", tr(`查询 ${tabs.length + 1}`, `Query ${tabs.length + 1}`))}
           className="rw-btn rw-btn-ghost p-1 shrink-0"
-          aria-label="新建查询标签"
+          aria-label={tr("新建查询标签", "New Query Tab")}
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
@@ -935,7 +939,9 @@ export function QueryConsoleView({
             className="rw-btn rw-btn-primary py-1 px-3 text-footnote"
           >
             {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            {running ? `执行中 ${(elapsedMs / 1000).toFixed(1)}s` : `${hasSelection ? "运行选中" : "运行语句"} (Ctrl+Enter)`}
+            {running
+              ? tr(`执行中 ${(elapsedMs / 1000).toFixed(1)}s`, `Running ${(elapsedMs / 1000).toFixed(1)}s`)
+              : `${hasSelection ? tr("运行选中", "Run Selection") : tr("运行语句", "Run")} (Ctrl+Enter)`}
           </button>
 
           {meta.paradigm === "sql" && (
@@ -945,10 +951,10 @@ export function QueryConsoleView({
                 disabled={running}
                 onClick={() => runAllRef.current()}
                 className="rw-btn py-1 px-2.5 text-footnote"
-                title="按分号拆分并依次执行全部语句 (Ctrl+Shift+Enter)"
+                title={tr("按分号拆分并依次执行全部语句 (Ctrl+Shift+Enter)", "Split by semicolon and run all statements (Ctrl+Shift+Enter)")}
               >
                 <ListChecks className="w-3.5 h-3.5" />
-                全部
+                {tr("全部", "Run All")}
               </button>
               <button type="button" disabled={explaining} onClick={() => void handleExplain()} className="rw-btn py-1 px-2.5 text-footnote">
                 {explaining && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -956,14 +962,14 @@ export function QueryConsoleView({
               </button>
               <button type="button" onClick={() => setShowFileRunner(true)} className="rw-btn py-1 px-2.5 text-footnote">
                 <FileCode2 className="w-3.5 h-3.5" />
-                脚本
+                {tr("脚本", "Script")}
               </button>
             </>
           )}
 
           <button type="button" onClick={handleFormat} className="rw-btn py-1 px-2.5 text-footnote">
             <Wand2 className="w-3.5 h-3.5" />
-            格式化
+            {tr("格式化", "Format")}
           </button>
 
           {meta.paradigm === "sql" && (
@@ -972,9 +978,9 @@ export function QueryConsoleView({
                 type="button"
                 onClick={() => setShowSnippetsMenu((v) => !v)}
                 className="rw-btn py-1 px-2.5 text-footnote"
-                title="插入常用 SQL 代码片段"
+                title={tr("插入常用 SQL 代码片段", "Insert common SQL snippet")}
               >
-                片段
+                {tr("片段", "Snippets")}
               </button>
               {showSnippetsMenu && (
                 <div
@@ -991,7 +997,7 @@ export function QueryConsoleView({
                       }}
                       className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      {tpl.label}
+                      {tr(tpl.label, tpl.labelEn)}
                     </button>
                   ))}
                 </div>
@@ -1008,18 +1014,18 @@ export function QueryConsoleView({
             className="rw-btn py-1 px-2.5 text-footnote"
           >
             <Bookmark className="w-3.5 h-3.5" />
-            保存
+            {tr("保存", "Save")}
           </button>
 
           <select
             value={maxRows}
             onChange={(e) => setMaxRows(Number(e.target.value))}
             className="rw-input py-1 px-1.5 text-caption font-mono-code"
-            title="最大返回行数上限"
+            title={tr("最大返回行数上限", "Max rows limit")}
           >
             {[100, 500, 1000, 2000, 5000].map((n) => (
               <option key={n} value={n}>
-                ≤{n} 行
+                {tr(`≤${n} 行`, `≤${n} rows`)}
               </option>
             ))}
           </select>
@@ -1029,7 +1035,7 @@ export function QueryConsoleView({
               value={activeTab.database || connection.database || ""}
               onChange={(e) => updateActiveTab({ database: e.target.value })}
               className="rw-input py-1 px-2 text-caption font-mono-code"
-              aria-label="选择目标数据库"
+              aria-label={tr("选择目标数据库", "Select target database")}
             >
               {schemaTree.databases.map((db) => (
                 <option key={db.name} value={db.name}>
@@ -1045,16 +1051,16 @@ export function QueryConsoleView({
             type="button"
             onClick={openAiBar}
             className="rw-btn py-1 px-2.5 text-footnote text-[var(--accent-primary)]"
-            title="用自然语言生成 SQL (Ctrl+I)"
+            title={tr("用自然语言生成 SQL (Ctrl+I)", "Generate SQL from natural language (Ctrl+I)")}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            AI 写 SQL
+            {tr("AI 写 SQL", "AI SQL")}
           </button>
           {result && (
             <div className="relative" ref={exportMenuRef}>
               <button type="button" onClick={() => setShowExportMenu((v) => !v)} className="rw-btn py-1 px-2.5 text-caption">
                 <Download className="w-3 h-3" />
-                导出
+                {tr("导出", "Export")}
               </button>
               {showExportMenu && (
                 <div
@@ -1070,10 +1076,10 @@ export function QueryConsoleView({
                           <span className="font-mono-code text-micro">{label}</span>
                           <div className="flex items-center gap-1">
                             <button type="button" onClick={() => void handleExport(fmt, "copy")} className="px-1.5 py-0.5 rounded text-micro hover:bg-[var(--bg-active)] cursor-pointer">
-                              复制
+                              {tr("复制", "Copy")}
                             </button>
                             <button type="button" onClick={() => void handleExport(fmt, "download")} className="px-1.5 py-0.5 rounded text-micro text-[var(--accent-primary)] hover:bg-[var(--bg-active)] cursor-pointer">
-                              下载
+                              {tr("下载", "Save")}
                             </button>
                           </div>
                         </div>
@@ -1084,7 +1090,7 @@ export function QueryConsoleView({
             </div>
           )}
           <button type="button" onClick={() => void handleSendToAi()} className="rw-btn py-1 px-2.5 text-footnote">
-            交给 AI
+            {tr("交给 AI", "Ask AI")}
           </button>
         </div>
       </div>
@@ -1113,7 +1119,7 @@ export function QueryConsoleView({
                   void handleGenerateAiSql();
                 }
               }}
-              placeholder="描述想查询的内容，如「统计近 7 天每天新增订单数与金额」…"
+              placeholder={tr("描述想查询的内容，如「统计近 7 天每天新增订单数与金额」…", "Describe what you want to query, e.g. daily orders & revenue for last 7 days…")}
               className="rw-input flex-1 py-1 px-2.5 text-footnote"
             />
             <button
@@ -1122,7 +1128,7 @@ export function QueryConsoleView({
               onClick={() => void handleGenerateAiSql()}
               className="rw-btn rw-btn-primary py-1 px-3 text-caption shrink-0"
             >
-              {aiBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : "生成"}
+              {aiBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : tr("生成", "Generate")}
             </button>
             <button
               type="button"
@@ -1131,7 +1137,7 @@ export function QueryConsoleView({
                 setAiProposal(null);
               }}
               className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              aria-label="关闭 AI 写 SQL"
+              aria-label={tr("关闭 AI 写 SQL", "Close AI SQL bar")}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1154,7 +1160,7 @@ export function QueryConsoleView({
                   }}
                   className="rw-btn py-1 px-2.5 text-caption"
                 >
-                  插入编辑器
+                  {tr("插入编辑器", "Insert")}
                 </button>
                 <button
                   type="button"
@@ -1167,10 +1173,10 @@ export function QueryConsoleView({
                   className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                 >
                   <Play className="w-3 h-3" />
-                  替换并运行
+                  {tr("替换并运行", "Replace & Run")}
                 </button>
                 <button type="button" onClick={() => setAiProposal(null)} className="rw-btn py-1 px-2 text-caption">
-                  丢弃
+                  {tr("丢弃", "Discard")}
                 </button>
               </div>
             </div>
@@ -1188,14 +1194,14 @@ export function QueryConsoleView({
             type="text"
             value={saveName}
             onChange={(e) => setSaveName(e.target.value)}
-            placeholder="查询名称..."
+            placeholder={tr("查询名称...", "Query name...")}
             className="rw-input flex-1 max-w-[300px] py-1 text-footnote"
           />
           <button type="button" onClick={() => void handleSaveQuery()} className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote">
-            确认保存
+            {tr("确认保存", "Save")}
           </button>
           <button type="button" onClick={() => setShowSaveBar(false)} className="rw-btn py-1 px-2 text-footnote">
-            取消
+            {tr("取消", "Cancel")}
           </button>
         </div>
       )}
@@ -1212,7 +1218,7 @@ export function QueryConsoleView({
         >
           <div className="flex items-center gap-2 text-footnote font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>检测到高危破坏性语句（目标为生产环境 PROD），确认继续执行吗？</span>
+            <span>{tr("检测到高危破坏性语句（目标为生产环境 PROD），确认继续执行吗？", "Destructive statement detected on PRODUCTION. Continue execution?")}</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -1220,10 +1226,10 @@ export function QueryConsoleView({
               onClick={() => void runStatements(pendingConfirmAction.statements, pendingConfirmAction.kind, true)}
               className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
             >
-              确认执行
+              {tr("确认执行", "Execute Anyway")}
             </button>
             <button type="button" onClick={() => setPendingConfirmAction(null)} className="rw-btn py-1 px-2.5 text-footnote">
-              取消
+              {tr("取消", "Cancel")}
             </button>
           </div>
         </div>
@@ -1243,6 +1249,15 @@ export function QueryConsoleView({
             theme={getMonacoThemeName(themePreset)}
             options={{
               minimap: { enabled: false },
+              scrollbar: {
+                vertical: "visible",
+                horizontal: "auto",
+                verticalScrollbarSize: 10,
+                horizontalScrollbarSize: 10,
+                verticalSliderSize: 8,
+                horizontalSliderSize: 8,
+                useShadows: false,
+              },
               fontSize: preferences.codeFontSize,
               fontFamily: resolveComputedMonoFont(),
               lineHeight: Math.round(preferences.codeFontSize * preferences.codeLineHeight),
@@ -1266,7 +1281,7 @@ export function QueryConsoleView({
           max={620}
           defaultValue={240}
           onChange={setEditorHeight}
-          ariaLabel="调整 SQL 编辑器与结果区高度"
+          ariaLabel={tr("调整 SQL 编辑器与结果区高度", "Resize SQL editor and results pane")}
         />
       )}
 
@@ -1277,14 +1292,14 @@ export function QueryConsoleView({
             className="px-3 h-[34px] border-b flex items-center justify-between gap-2 shrink-0 overflow-x-auto rw-scroll-x"
             style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
           >
-            <div className="flex items-center gap-1" role="tablist" aria-label="查询输出切换">
+            <div className="flex items-center gap-1" role="tablist" aria-label={tr("查询输出切换", "Query Output Tabs")}>
               {(
                 [
-                  ["result", "结果网格"],
-                  ["messages", `消息${batchResults.length ? ` (${batchResults.length})` : ""}`],
-                  ["explain", "执行计划"],
-                  ["history", `历史 (${history.length})`],
-                  ["saved", `已保存 (${savedQueries.length})`],
+                  ["result", tr("结果网格", "Results")],
+                  ["messages", tr(`消息${batchResults.length ? ` (${batchResults.length})` : ""}`, `Messages${batchResults.length ? ` (${batchResults.length})` : ""}`)],
+                  ["explain", tr("执行计划", "Explain")],
+                  ["history", tr(`历史 (${history.length})`, `History (${history.length})`)],
+                  ["saved", tr(`已保存 (${savedQueries.length})`, `Saved (${savedQueries.length})`)],
                 ] as const
               ).map(([id, label]) => {
                 const active = bottomTab === id;
@@ -1325,7 +1340,7 @@ export function QueryConsoleView({
                       }}
                     >
                       <Table2 className="w-2.5 h-2.5" />
-                      表格
+                      {tr("表格", "Table")}
                     </button>
                     <button
                       type="button"
@@ -1346,12 +1361,15 @@ export function QueryConsoleView({
                       type="text"
                       value={resultSearch}
                       onChange={(e) => setResultSearch(e.target.value)}
-                      placeholder="筛选结果..."
+                      placeholder={tr("筛选结果...", "Filter results...")}
                       className="rw-input py-0.5 pl-6 pr-2 text-micro w-[124px]"
                     />
                   </div>
                   <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)] whitespace-nowrap">
-                    {sortedAndFilteredRows.length}/{result.rows.length} 行{result.truncated ? "（已截断）" : ""} · {result.durationMs} ms
+                    {tr(
+                      `${sortedAndFilteredRows.length}/${result.rows.length} 行${result.truncated ? "（已截断）" : ""} · ${result.durationMs} ms`,
+                      `${sortedAndFilteredRows.length}/${result.rows.length} rows${result.truncated ? " (truncated)" : ""} · ${result.durationMs} ms`
+                    )}
                   </span>
                 </>
               )}
@@ -1359,7 +1377,7 @@ export function QueryConsoleView({
                 type="button"
                 onClick={() => setSplitMode((m) => (m === "result" ? "split" : "result"))}
                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                title={splitMode === "result" ? "恢复分栏" : "最大化结果区"}
+                title={splitMode === "result" ? tr("恢复分栏", "Restore split view") : tr("最大化结果区", "Maximize results")}
               >
                 {splitMode === "result" ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               </button>
@@ -1377,7 +1395,7 @@ export function QueryConsoleView({
                 const summary = br.error
                   ? "ERR"
                   : br.result && br.result.columns.length > 0
-                    ? `${br.result.rows.length} 行`
+                    ? tr(`${br.result.rows.length} 行`, `${br.result.rows.length} rows`)
                     : "OK";
                 return (
                   <button
@@ -1417,7 +1435,7 @@ export function QueryConsoleView({
                 <div className="font-mono-code text-caption break-words selectable min-w-0">{queryError}</div>
                 <button type="button" onClick={() => void handleSendToAi(activeBatch?.sql, queryError)} className="rw-btn py-1 px-2 text-caption shrink-0">
                   <Sparkles className="w-3 h-3" />
-                  AI 诊断
+                  {tr("AI 诊断", "AI Diagnose")}
                 </button>
               </div>
             )}
@@ -1425,7 +1443,7 @@ export function QueryConsoleView({
             {bottomTab === "messages" && (
               <div className="flex-1 min-h-0 overflow-auto rw-scroll p-3 space-y-1.5 font-mono-code text-caption">
                 {batchResults.length === 0 ? (
-                  <div className="py-10 text-center font-sans text-footnote text-[var(--text-muted)]">暂无执行消息</div>
+                  <div className="py-10 text-center font-sans text-footnote text-[var(--text-muted)]">{tr("暂无执行消息", "No execution messages")}</div>
                 ) : (
                   batchResults.map((br) => (
                     <div
@@ -1443,7 +1461,9 @@ export function QueryConsoleView({
                           </span>
                           {br.result && (
                             <span className="text-[var(--text-muted)] tabular-nums">
-                              {br.result.columns.length > 0 ? `${br.result.rows.length} 行` : `${br.result.affectedRows ?? 0} 行受影响`} · {br.result.durationMs} ms
+                              {br.result.columns.length > 0
+                                ? tr(`${br.result.rows.length} 行`, `${br.result.rows.length} rows`)
+                                : tr(`${br.result.affectedRows ?? 0} 行受影响`, `${br.result.affectedRows ?? 0} rows affected`)} · {br.result.durationMs} ms
                             </span>
                           )}
                         </div>
@@ -1455,7 +1475,7 @@ export function QueryConsoleView({
                         onClick={() => { setActiveBatchIdx(br.index - 1); setBottomTab("result"); }}
                         className="rw-btn py-0.5 px-2 text-micro shrink-0 font-sans"
                       >
-                        查看
+                        {tr("查看", "View")}
                       </button>
                     </div>
                   ))
@@ -1468,11 +1488,14 @@ export function QueryConsoleView({
                 <div className="flex-1 min-w-0 min-h-0 overflow-auto rw-scroll" style={{ overscrollBehavior: "contain" }}>
                   {!result ? (
                     <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                      按下 Ctrl+Enter 执行当前语句，Ctrl+Shift+Enter 执行全部，Ctrl+I 使用 AI 写 SQL
+                      {tr(
+                        "按下 Ctrl+Enter 执行当前语句，Ctrl+Shift+Enter 执行全部，Ctrl+I 使用 AI 写 SQL",
+                        "Press Ctrl+Enter to run current statement, Ctrl+Shift+Enter to run all, Ctrl+I for AI SQL"
+                      )}
                     </div>
                   ) : result.columns.length === 0 ? (
                     <div className="py-10 text-center text-footnote text-[var(--text-secondary)]">
-                      {result.message || "执行成功，无返回列。"}
+                      {result.message || tr("执行成功，无返回列。", "Executed successfully with no returned columns.")}
                     </div>
                   ) : resultViewMode === "json" ? (
                     <div className="p-3 space-y-2">
@@ -1487,7 +1510,7 @@ export function QueryConsoleView({
                           className="rw-btn py-0.5 px-2 text-micro"
                         >
                           {copiedKey === "json" ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                          复制 JSON
+                          {tr("复制 JSON", "Copy JSON")}
                         </button>
                       </div>
                       <pre
@@ -1498,9 +1521,9 @@ export function QueryConsoleView({
                       </pre>
                     </div>
                   ) : (
-                    <div role="region" aria-label="查询结果表格" tabIndex={0}>
+                    <div role="region" aria-label={tr("查询结果表格", "Query Results Table")} tabIndex={0}>
                       <table className="w-full border-collapse text-left min-w-max">
-                        <caption className="sr-only">查询结果数据</caption>
+                        <caption className="sr-only">{tr("查询结果数据", "Query Results Data")}</caption>
                         <thead>
                           <tr
                             className="border-b text-caption text-[var(--text-muted)] sticky top-0 z-10"
@@ -1621,7 +1644,7 @@ export function QueryConsoleView({
                       type="text"
                       value={historySearch}
                       onChange={(e) => setHistorySearch(e.target.value)}
-                      placeholder="搜索历史 SQL 或报错..."
+                      placeholder={tr("搜索历史 SQL 或报错...", "Search history SQL or errors...")}
                       className="rw-input w-full py-1 pl-6 pr-2 text-caption"
                     />
                   </div>
@@ -1632,14 +1655,14 @@ export function QueryConsoleView({
                       className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption text-[var(--text-muted)]"
                     >
                       <Trash2 className="w-3 h-3" />
-                      清空当前连接历史
+                      {tr("清空当前连接历史", "Clear Connection History")}
                     </button>
                   )}
                 </div>
                 {filteredHistory.length === 0 ? (
                   <div className="py-10 text-center text-footnote text-[var(--text-muted)] flex flex-col items-center gap-1.5">
                     <History className="w-4 h-4" />
-                    {historySearch ? "无匹配历史记录" : "暂无查询历史"}
+                    {historySearch ? tr("无匹配历史记录", "No matching history") : tr("暂无查询历史", "No query history")}
                   </div>
                 ) : (
                   filteredHistory.map((h) => (
@@ -1650,14 +1673,14 @@ export function QueryConsoleView({
                     >
                       <button
                         type="button"
-                        onClick={() => openInNewTab(h.query, `历史 ${h.executedAt.slice(11, 16)}`)}
+                        onClick={() => openInNewTab(h.query, tr(`历史 ${h.executedAt.slice(11, 16)}`, `History ${h.executedAt.slice(11, 16)}`))}
                         className="flex-1 min-w-0 text-left cursor-pointer space-y-1"
-                        title="在新标签页打开（不覆盖当前编辑）"
+                        title={tr("在新标签页打开（不覆盖当前编辑）", "Open in new tab")}
                       >
                         <div className="flex items-center justify-between gap-2 text-micro font-mono-code tabular-nums">
                           <span style={{ color: h.ok ? "var(--status-ok)" : "var(--status-err)" }}>
                             {h.ok ? "OK" : "ERR"} · {h.durationMs} ms
-                            {typeof h.rowCount === "number" ? ` · ${h.rowCount} 行` : ""}
+                            {typeof h.rowCount === "number" ? tr(` · ${h.rowCount} 行`, ` · ${h.rowCount} rows`) : ""}
                           </span>
                           <span className="text-[var(--text-muted)]">{h.executedAt}</span>
                         </div>
@@ -1672,9 +1695,9 @@ export function QueryConsoleView({
                           setBottomTab("result");
                         }}
                         className="rw-btn py-0.5 px-2 text-micro shrink-0"
-                        title="替换当前编辑器内容"
+                        title={tr("替换当前编辑器内容", "Replace active editor")}
                       >
-                        载入
+                        {tr("载入", "Load")}
                       </button>
                     </div>
                   ))
@@ -1690,14 +1713,14 @@ export function QueryConsoleView({
                     type="text"
                     value={savedSearch}
                     onChange={(e) => setSavedSearch(e.target.value)}
-                    placeholder="搜索已保存查询名称或 SQL..."
+                    placeholder={tr("搜索已保存查询名称或 SQL...", "Search saved query name or SQL...")}
                     className="rw-input w-full py-1 pl-6 pr-2 text-caption"
                   />
                 </div>
                 {filteredSaved.length === 0 ? (
                   <div className="py-10 text-center text-footnote text-[var(--text-muted)] flex flex-col items-center gap-1.5">
                     <Bookmark className="w-4 h-4" />
-                    {savedSearch ? "无匹配保存查询" : "暂无已保存查询（按 Ctrl+S 保存当前语句）"}
+                    {savedSearch ? tr("无匹配保存查询", "No matching saved queries") : tr("暂无已保存查询（按 Ctrl+S 保存当前语句）", "No saved queries yet (Ctrl+S to save)")}
                   </div>
                 ) : (
                   filteredSaved.map((sq) => (
@@ -1710,7 +1733,7 @@ export function QueryConsoleView({
                         type="button"
                         onClick={() => openInNewTab(sq.query, sq.name)}
                         className="flex-1 min-w-0 text-left cursor-pointer space-y-0.5"
-                        title="在新标签页打开（不覆盖当前编辑）"
+                        title={tr("在新标签页打开（不覆盖当前编辑）", "Open in new tab")}
                       >
                         <div className="text-footnote font-medium text-[var(--text-primary)] truncate">
                           {sq.name}
@@ -1728,13 +1751,13 @@ export function QueryConsoleView({
                           }}
                           className="rw-btn py-0.5 px-2 text-micro"
                         >
-                          载入
+                          {tr("载入", "Load")}
                         </button>
                         <button
                           type="button"
                           onClick={() => void riffwaveApi.dbDeleteQuery(sq.id).then(onRefreshSavedAndHistory)}
                           className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                          aria-label={`删除保存查询 ${sq.name}`}
+                          aria-label={tr(`删除保存查询 ${sq.name}`, `Delete saved query ${sq.name}`)}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1770,7 +1793,7 @@ export function QueryConsoleView({
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
           >
             <PanelRightOpen className="w-3 h-3 text-[var(--accent-primary)]" />
-            查看单元格详情
+            {tr("查看单元格详情", "Inspect Cell")}
           </button>
           <button
             type="button"
@@ -1780,7 +1803,7 @@ export function QueryConsoleView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制单元格值
+            {tr("复制单元格值", "Copy Cell Value")}
           </button>
           <button
             type="button"
@@ -1790,7 +1813,7 @@ export function QueryConsoleView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制整行 (JSON)
+            {tr("复制整行 (JSON)", "Copy Row (JSON)")}
           </button>
           <button
             type="button"
@@ -1800,7 +1823,7 @@ export function QueryConsoleView({
             }}
             className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            复制整行 (CSV)
+            {tr("复制整行 (CSV)", "Copy Row (CSV)")}
           </button>
           {meta.paradigm === "sql" && (
             <button
@@ -1813,7 +1836,7 @@ export function QueryConsoleView({
               }}
               className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              复制 INSERT ({inferredTableName})
+              {tr(`复制 INSERT (${inferredTableName})`, `Copy INSERT (${inferredTableName})`)}
             </button>
           )}
         </div>
@@ -1825,7 +1848,7 @@ export function QueryConsoleView({
         connection={connection}
         database={activeTab.database || connection.database || ""}
         onClose={() => setShowFileRunner(false)}
-        onLoadIntoEditor={(sql, title) => openInNewTab(sql, title || "脚本片段")}
+        onLoadIntoEditor={(sql, title) => openInNewTab(sql, title || tr("脚本片段", "Script Snippet"))}
         onSendErrorToAi={(sql, errMsg) => void handleSendToAi(sql, errMsg)}
         onFinished={onRefreshSavedAndHistory}
       />

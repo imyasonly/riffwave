@@ -1474,7 +1474,7 @@ async fn tool_ask_user_question(
 async fn tool_web_fetch(
     args: &Value,
     summary: String,
-    ctx: &ToolExecContext<'_>,
+    _ctx: &ToolExecContext<'_>,
 ) -> ToolExecResult {
     let Some(raw_url) = args.get("url").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
         return err_result(summary, "`url` is required.".into());

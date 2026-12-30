@@ -13,6 +13,7 @@ const LazyModuleVanishFx = lazy(() =>
   import("@/components/layout/ModuleVanishFx").then((m) => ({ default: m.ModuleVanishFx }))
 );
 import { Tooltip } from "@/components/ui";
+import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { useI18n } from "@/lib/i18n";
 import {
@@ -40,6 +41,7 @@ const ITEM_HEIGHT = 48;
 const ITEM_GAP = 4;
 
 export function IconRail() {
+  const { formatShortcut } = useKeymap();
   const {
     activeTab,
     setActiveTab,
@@ -372,7 +374,7 @@ export function IconRail() {
             backgroundColor: "var(--bg-rail)",
             borderColor: "var(--border-subtle)",
           }}
-          aria-label="主模块导航"
+          aria-label={tr("主模块导航", "Primary navigation")}
         >
           <nav className="relative flex flex-col items-center w-full px-1.5">
             {/* Single sliding spring indicator */}
@@ -426,7 +428,7 @@ export function IconRail() {
                 >
                   <Tooltip
                     label={label}
-                    shortcut={meta.shortcut}
+                    shortcut={formatShortcut(meta.keymapAction) || meta.shortcut}
                     side="right"
                     className="w-full h-full"
                   >
@@ -501,7 +503,7 @@ export function IconRail() {
                 "设置中心 · 主题、模块、字体与快捷键",
                 "Settings · Theme, modules, fonts & keymap"
               )}
-              shortcut="Ctrl+,"
+              shortcut={formatShortcut("workbench.settings") || "Ctrl+,"}
               side="right"
               className="w-full"
             >

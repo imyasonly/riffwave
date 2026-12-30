@@ -17,6 +17,7 @@ import {
   Trash2,
   WrapText,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { GitDiffHunk, GitDiffLine, GitFileDiff } from "@/types/riffwave";
 import { tokenizeSafeCodeLine, type DiffViewMode } from "./types";
 
@@ -333,8 +334,8 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
     onViewModeChange,
     softWrap: controlledWrap,
     onSoftWrapChange,
-    leftTitle = "旧版本 (Before)",
-    rightTitle = "新版本 (After)",
+    leftTitle,
+    rightTitle,
     onStageHunk,
     onStageLines,
     onDiscardHunk,
@@ -343,10 +344,14 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
     onDoubleClickLine,
     enableHotkeys = false,
     compact = false,
-    emptyHint = "暂无可显示的文本差异块。",
+    emptyHint,
   },
   ref
 ) {
+  const { tr } = useI18n();
+  const resolvedLeftTitle = leftTitle ?? tr("旧版本 (Before)", "Before");
+  const resolvedRightTitle = rightTitle ?? tr("新版本 (After)", "After");
+  const resolvedEmptyHint = emptyHint ?? tr("暂无可显示的文本差异块。", "No text diff hunks to display.");
   const [internalMode, setInternalMode] = useState<DiffViewMode>("split");
   const mode = controlledMode ?? internalMode;
   const setMode = onViewModeChange ?? setInternalMode;
@@ -541,14 +546,14 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
   if (loading) {
     return (
       <div className="py-14 text-center text-footnote text-[var(--text-muted)]">
-        正在加载差异内容...
+        {tr("正在加载差异内容...", "Loading diff...")}
       </div>
     );
   }
 
   if (!diff) {
     return (
-      <div className="py-12 text-center text-footnote text-[var(--text-muted)]">{emptyHint}</div>
+      <div className="py-12 text-center text-footnote text-[var(--text-muted)]">{resolvedEmptyHint}</div>
     );
   }
 
@@ -558,9 +563,12 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
         className="rounded-[var(--radius-md)] border p-6 text-center space-y-1.5"
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="text-body-sm font-medium text-[var(--text-primary)]">二进制文件变更</div>
+        <div className="text-body-sm font-medium text-[var(--text-primary)]">
+          {tr("二进制文件变更", "Binary File Changed")}
+        </div>
         <div className="text-footnote text-[var(--text-muted)]">
-          <code className="font-mono-code">{diff.path}</code> 为二进制文件，无法进行文本行级对比。
+          <code className="font-mono-code">{diff.path}</code>{" "}
+          {tr("为二进制文件，无法进行文本行级对比。", "is a binary file and cannot be diffed line-by-line.")}
         </div>
       </div>
     );
@@ -572,8 +580,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
         className="rounded-[var(--radius-md)] border p-6 text-center space-y-1.5"
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
-        <div className="text-body-sm font-medium text-[var(--text-primary)]">暂无文本差异块</div>
-        <div className="text-footnote text-[var(--text-muted)]">{emptyHint}</div>
+        <div className="text-body-sm font-medium text-[var(--text-primary)]">
+          {tr("暂无文本差异块", "No Text Diff Hunks")}
+        </div>
+        <div className="text-footnote text-[var(--text-muted)]">{resolvedEmptyHint}</div>
       </div>
     );
   }
@@ -658,8 +668,14 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                 <Check className="w-3 h-3" />
                 <span>
                   {selectedStaged
-                    ? `移出已选 ${selectedLineList.length} 行`
-                    : `暂存已选 ${selectedLineList.length} 行`}
+                    ? tr(
+                        `移出已选 ${selectedLineList.length} 行`,
+                        `Unstage ${selectedLineList.length} ${selectedLineList.length === 1 ? "line" : "lines"}`
+                      )
+                    : tr(
+                        `暂存已选 ${selectedLineList.length} 行`,
+                        `Stage ${selectedLineList.length} ${selectedLineList.length === 1 ? "line" : "lines"}`
+                      )}
                 </span>
               </button>
             )}
@@ -673,14 +689,14 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                     onClick={() => void handleHunkDiscardClick(hunk.index)}
                     className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                   >
-                    确认还原整块
+                    {tr("确认还原整块", "Confirm Discard")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDiscardHunk(null)}
                     className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -689,10 +705,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                   disabled={isBusy}
                   onClick={() => setConfirmDiscardHunk(hunk.index)}
                   className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption hover:text-[var(--status-err)]"
-                  title="还原整个差异区块为修改前内容"
+                  title={tr("还原整个差异区块为修改前内容", "Discard all changes in this hunk")}
                 >
                   <Trash2 className="w-3 h-3" />
-                  <span>还原整块</span>
+                  <span>{tr("还原整块", "Discard Hunk")}</span>
                 </button>
               )
             )}
@@ -705,10 +721,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                 className="rw-btn rw-btn-teal py-0.5 px-2 text-caption"
               >
                 {busyKey === `hunk-${hunk.index}`
-                  ? "处理中..."
+                  ? tr("处理中...", "Working...")
                   : selectedStaged
-                    ? "整块移出待提交"
-                    : "整块加入待提交"}
+                    ? tr("整块移出待提交", "Unstage Hunk")
+                    : tr("整块加入待提交", "Stage Hunk")}
               </button>
             )}
           </div>
@@ -811,10 +827,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                           disabled={isBusy}
                           onClick={() => void handleBlockDiscardClick(startBlock)}
                           className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro font-sans hover:bg-[var(--status-err-soft)] text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer flex items-center gap-0.5"
-                          title="用旧版本替换此处（还原此改动块）"
+                          title={tr("用旧版本替换此处（还原此改动块）", "Revert this change block to old version")}
                         >
                           <ChevronsRight className="w-3 h-3" />
-                          <span>还原</span>
+                          <span>{tr("还原", "Revert")}</span>
                         </button>
                       )}
                       {onStageLines && (
@@ -823,17 +839,17 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                           disabled={isBusy}
                           onClick={() => void handleBlockStageClick(startBlock)}
                           className="px-1 py-0.5 rounded-[var(--radius-xs)] text-micro font-sans hover:bg-[var(--status-ok-soft)] text-[var(--text-muted)] hover:text-[var(--status-ok)] cursor-pointer flex items-center gap-0.5"
-                          title={selectedStaged ? "移出待提交区" : "将此改动块加入待提交"}
+                          title={selectedStaged ? tr("移出待提交区", "Unstage this block") : tr("将此改动块加入待提交", "Stage this block")}
                         >
                           {selectedStaged ? (
                             <>
                               <ChevronsRight className="w-3 h-3" />
-                              <span>移出</span>
+                              <span>{tr("移出", "Unstage")}</span>
                             </>
                           ) : (
                             <>
                               <Check className="w-3 h-3" />
-                              <span>暂存</span>
+                              <span>{tr("暂存", "Stage")}</span>
                             </>
                           )}
                         </button>
@@ -862,18 +878,21 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                 }}
               >
                 <div className="px-3 py-1 border-r truncate" style={{ borderColor: "var(--code-border)" }}>
-                  {leftTitle}
+                  {resolvedLeftTitle}
                 </div>
                 {showCenterGutter && (
                   <div
                     className="py-1 text-center text-micro border-r"
                     style={{ borderColor: "var(--code-border)" }}
-                    title="点击 » 用左侧旧代码替换右侧（还原该块）；点击 ✓/« 暂存或移出该块"
+                    title={tr(
+                      "点击 » 用左侧旧代码替换右侧（还原该块）；点击 ✓/« 暂存或移出该块",
+                      "Click » to revert block to left side; click ✓/» to stage or unstage block"
+                    )}
                   >
-                    操作
+                    {tr("操作", "Act")}
                   </div>
                 )}
-                <div className="px-3 py-1 truncate">{rightTitle}</div>
+                <div className="px-3 py-1 truncate">{resolvedRightTitle}</div>
               </div>
             )}
 
@@ -988,8 +1007,8 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                                 onClick={() => void handleBlockDiscardClick(block)}
                                 className="w-[18px] h-[18px] rounded-[var(--radius-xs)] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-elevated)] disabled:opacity-40"
                                 style={{ color: "var(--accent-primary)" }}
-                                title="用左侧旧代码替换右侧（还原此改动块）"
-                                aria-label="用左侧替换右侧还原此块"
+                                title={tr("用左侧旧代码替换右侧（还原此改动块）", "Revert block to left version")}
+                                aria-label={tr("用左侧替换右侧还原此块", "Revert block to left version")}
                               >
                                 <ChevronsRight className="w-3.5 h-3.5" />
                               </button>
@@ -1005,10 +1024,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                                 }}
                                 title={
                                   selectedStaged
-                                    ? "将此改动块移出待提交区（取消暂存）"
-                                    : "将此改动块加入待提交区（暂存）"
+                                    ? tr("将此改动块移出待提交区（取消暂存）", "Unstage this block")
+                                    : tr("将此改动块加入待提交区（暂存）", "Stage this block")
                                 }
-                                aria-label={selectedStaged ? "移出暂存区" : "暂存此块"}
+                                aria-label={selectedStaged ? tr("移出暂存区", "Unstage block") : tr("暂存此块", "Stage block")}
                               >
                                 {selectedStaged ? (
                                   <ChevronsRight className="w-3.5 h-3.5" />
@@ -1093,7 +1112,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                   type="button"
                   onClick={jumpPrev}
                   className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                  title="上一处差异 (Alt+↑ / Shift+F7)"
+                  title={tr("上一处差异 (Alt+↑ / Shift+F7)", "Previous change (Alt+↑ / Shift+F7)")}
                 >
                   <ArrowUp className="w-3 h-3" />
                 </button>
@@ -1104,7 +1123,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                   type="button"
                   onClick={jumpNext}
                   className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                  title="下一处差异 (Alt+↓ / F7)"
+                  title={tr("下一处差异 (Alt+↓ / F7)", "Next change (Alt+↓ / F7)")}
                 >
                   <ArrowDown className="w-3 h-3" />
                 </button>
@@ -1112,8 +1131,11 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
             )}
             <span>
               {interactive && onDiscardBlock
-                ? "中间列 » 用左侧旧版替换右侧（还原），✓ 单独暂存该块"
-                : `共 ${blocks.length} 处改动`}
+                ? tr("中间列 » 用左侧旧版替换右侧（还原），✓ 单独暂存该块", "Center gutter: » reverts block, ✓ stages block")
+                : tr(
+                    `共 ${blocks.length} 处改动`,
+                    `${blocks.length} ${blocks.length === 1 ? "change" : "changes"}`
+                  )}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -1124,10 +1146,10 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
               style={
                 softWrap ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" } : undefined
               }
-              title="切换长行自动换行"
+              title={tr("切换长行自动换行", "Toggle word wrap")}
             >
               <WrapText className="w-3 h-3" />
-              <span>换行</span>
+              <span>{tr("换行", "Wrap")}</span>
             </button>
             <div
               className="flex items-center p-0.5 rounded-[var(--radius-sm)] border"
@@ -1144,7 +1166,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                 }
               >
                 <Columns2 className="w-3 h-3" />
-                <span>左右对比</span>
+                <span>{tr("左右对比", "Split")}</span>
               </button>
               <button
                 type="button"
@@ -1157,7 +1179,7 @@ export const DiffViewerCanvas = forwardRef<DiffViewerHandle, DiffViewerCanvasPro
                 }
               >
                 <Rows2 className="w-3 h-3" />
-                <span>单栏</span>
+                <span>{tr("单栏", "Unified")}</span>
               </button>
             </div>
           </div>

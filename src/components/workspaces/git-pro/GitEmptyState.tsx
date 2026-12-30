@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Terminal,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { useWorkbench } from "@/context/WorkbenchContext";
 
 interface GitEmptyStateProps {
@@ -19,28 +20,29 @@ interface GitEmptyStateProps {
 
 export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptyStateProps) {
   const { workspacePath, isTauri, pickWorkspace, setLaunchpadOpen } = useWorkbench();
+  const { tr } = useI18n();
   const [initializing, setInitializing] = useState(false);
 
   const capabilities = [
     {
       icon: Layers,
-      title: "工作区与 Hunk 级暂存",
-      desc: "精准拆分代码块暂存、Amend 追加提交与 AI Diff 审查",
+      title: tr("工作区与 Hunk 级暂存", "Working Tree & Hunk Staging"),
+      desc: tr("精准拆分代码块暂存、Amend 追加提交与 AI Diff 审查", "Stage individual hunks or lines, amend commits, and review diffs with AI"),
     },
     {
       icon: GitBranch,
-      title: "多轨 SVG 提交图谱",
-      desc: "按 SHA、作者或说明检索提交历史与检视变更文件",
+      title: tr("多轨 SVG 提交图谱", "Multi-Lane Commit Graph"),
+      desc: tr("按 SHA、作者或说明检索提交历史与检视变更文件", "Search commit history by SHA, author, or message and inspect changed files"),
     },
     {
       icon: GitMerge,
-      title: "3-Way 冲突消解",
-      desc: "Ours / Base / Theirs 三方对照，一键移交 AI 辅助融合",
+      title: tr("3-Way 冲突消解", "3-Way Conflict Solver"),
+      desc: tr("Ours / Base / Theirs 三方对照，一键移交 AI 辅助融合", "Compare Ours, Base, and Theirs side-by-side with one-click AI merge help"),
     },
     {
       icon: ListOrdered,
-      title: "交互式 Rebase 与安全存档",
-      desc: "可视化编排 Pick / Reword / Squash / Drop，自动存档护航",
+      title: tr("交互式 Rebase 与安全存档", "Interactive Rebase & Checkpoints"),
+      desc: tr("可视化编排 Pick / Reword / Squash / Drop，自动存档护航", "Visually reorder Pick / Reword / Squash / Drop protected by auto-checkpoints"),
     },
   ];
 
@@ -72,7 +74,9 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-title font-semibold text-[var(--text-primary)] m-0">
-                {isTauri ? "当前目录未检测到 Git 仓库" : "Git Pro 需要 Tauri 原生桌面端引擎"}
+                {isTauri
+                  ? tr("当前目录未检测到 Git 仓库", "No Git Repository Detected")
+                  : tr("Git Pro 需要 Tauri 原生桌面端引擎", "Git Pro Requires the Tauri Desktop Engine")}
               </h2>
               <span
                 className="rw-badge font-mono-code"
@@ -81,22 +85,37 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
                   color: isTauri ? "var(--status-warn)" : "var(--text-secondary)",
                 }}
               >
-                {isTauri ? "非 Git 目录" : "Web Preview"}
+                {isTauri ? tr("非 Git 目录", "Not a Git Repo") : "Web Preview"}
               </span>
             </div>
 
             <p className="text-body-sm text-[var(--text-secondary)] leading-relaxed m-0">
               {isTauri ? (
                 <>
-                  RiffWave <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">core-git</code>（混合 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">gix</code> + 系统 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">git</code> CLI）未在当前工作区发现 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">.git</code> 元数据。请打开一个本地 Git 仓库，或在终端初始化仓库后点击刷新。
+                  RiffWave <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">core-git</code>
+                  {tr("（混合 ", " (hybrid ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">gix</code>
+                  {tr(" + 系统 ", " + system ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">git</code>
+                  {tr(" CLI）未在当前工作区发现 ", " CLI) found no ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">.git</code>
+                  {tr(" 元数据。请打开一个本地 Git 仓库，或在终端初始化仓库后点击刷新。", " metadata in the current workspace. Open a local Git repository, or initialize one in your terminal and refresh.")}
                 </>
               ) : (
                 <>
-                  浏览器预览环境无法直接访问本地磁盘与 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">.git</code> 索引。请在桌面端通过{" "}
+                  {tr("浏览器预览环境无法直接访问本地磁盘与 ", "Browser preview cannot access local disks or ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">.git</code>
+                  {tr(" 索引。请在桌面端通过 ", " indexes. Launch the Rust ")}
                   <code className="font-mono-code px-1.5 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">
                     pnpm tauri dev
-                  </code>{" "}
-                  启动 Rust <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">core-git</code> 引擎（混合 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">gix</code> + 系统 <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">git</code> CLI），并打开本地 Git 仓库。
+                  </code>
+                  {tr(" 启动 Rust ", " desktop app with ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">core-git</code>
+                  {tr(" 引擎（混合 ", " (hybrid ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">gix</code>
+                  {tr(" + 系统 ", " + system ")}
+                  <code className="font-mono-code px-1 py-0.5 rounded bg-[var(--inline-code-bg)] text-[var(--inline-code-fg)]">git</code>
+                  {tr(" CLI），并打开本地 Git 仓库。", " CLI) and open a local Git repository.")}
                 </>
               )}
             </p>
@@ -112,7 +131,7 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
               borderColor: "var(--border-subtle)",
             }}
           >
-            <span className="text-[var(--text-muted)] shrink-0">当前工作区</span>
+            <span className="text-[var(--text-muted)] shrink-0">{tr("当前工作区", "Workspace")}</span>
             <span
               className="font-mono-code text-[var(--text-primary)] truncate selectable"
               title={workspacePath}
@@ -135,7 +154,9 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
               className="rw-btn rw-btn-primary"
             >
               <Plus className="w-3.5 h-3.5" />
-              {initializing ? "初始化中..." : "在此目录初始化 Git 仓库 (git init)"}
+              {initializing
+                ? tr("初始化中...", "Initializing...")
+                : tr("在此目录初始化 Git 仓库 (git init)", "Initialize Git Repository (git init)")}
             </button>
           )}
 
@@ -146,7 +167,7 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
             className={isTauri && workspacePath && onInitRepo ? "rw-btn" : "rw-btn rw-btn-primary"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            {refreshing ? "检测中..." : "重新检测仓库"}
+            {refreshing ? tr("检测中...", "Checking...") : tr("重新检测仓库", "Rescan Repository")}
           </button>
 
           {isTauri ? (
@@ -156,7 +177,7 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
               className="rw-btn"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              切换其他本地仓库
+              {tr("切换其他本地仓库", "Open Another Repository")}
             </button>
           ) : (
             <button
@@ -165,7 +186,7 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
               className="rw-btn"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              管理工作区目录
+              {tr("管理工作区目录", "Manage Workspaces")}
             </button>
           )}
         </div>
@@ -178,7 +199,7 @@ export function GitEmptyState({ refreshing, onRefresh, onInitRepo }: GitEmptySta
           <div className="flex items-center justify-between gap-2">
             <span className="text-footnote font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
               <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-              Git 工作台已就绪能力
+              {tr("Git 工作台已就绪能力", "Git Pro Capabilities")}
             </span>
             <span className="text-caption font-mono-code text-[var(--text-muted)]">
               core-git · gix + git CLI

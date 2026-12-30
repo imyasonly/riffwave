@@ -65,7 +65,9 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function hasOpenModalDialog(): boolean {
-  return Boolean(document.querySelector("dialog[open]"));
+  return Boolean(
+    document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]')
+  );
 }
 
 export function KeymapProvider({ children }: { children: React.ReactNode }) {
@@ -236,11 +238,18 @@ export function KeymapProvider({ children }: { children: React.ReactNode }) {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      // 终端的查找、清屏、中断和剪贴板按键优先交给当前 PTY。
-      if (e.target instanceof Element && e.target.closest(".xterm") &&
-          (e.ctrlKey || e.metaKey) && ["c", "v", "l", "f"].includes(e.key.toLowerCase())) {
-        pendingPrefixRef.current = null;
-        return;
+      // 终端内优先把标准控制键 (Ctrl+A..Z) 交给当前 PTY，避免劫持 readline / vim / tmux；
+      // 仅保留终端开关、Ctrl+, 设置、以及带 Alt/Shift 组合的全局切换快捷键。
+      if (e.target instanceof Element && e.target.closest(".xterm")) {
+        const isPlainCtrlLetter =
+          (e.ctrlKey || e.metaKey) &&
+          !e.altKey &&
+          !e.shiftKey &&
+          /^[a-z]$/i.test(e.key);
+        if (isPlainCtrlLetter) {
+          pendingPrefixRef.current = null;
+          return;
+        }
       }
       if (hasOpenModalDialog()) {
         pendingPrefixRef.current = null;

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { isLocalProviderUrl } from "@/components/workspaces/ai-studio/model-hub/providerCatalog";
+import { t } from "@/lib/i18n-core";
 import type {
   AcpAgentOptionsDto,
   AcpAgentStatusDto,
@@ -209,7 +210,7 @@ function writeJson(key: string, value: unknown) {
 
 function maskSecret(raw: string): string {
   const s = raw.trim();
-  if (!s) return "未配置密钥";
+  if (!s) return t("未配置密钥", "Not configured");
   if (s.length <= 10) return `${s.slice(0, 2)}••••••`;
   return `${s.slice(0, 6)}••••••${s.slice(-4)}`;
 }
@@ -393,7 +394,7 @@ function loadLocalDbHistory(): QueryHistoryEntryDto[] {
 
 function parseBrowserDbUri(raw: string): ParsedDbUriDto {
   const trimmed = raw.trim();
-  if (!trimmed) throw new Error("连接 URI 不能为空");
+  if (!trimmed) throw new Error(t("连接 URI 不能为空", "Connection URI cannot be empty"));
   if (trimmed === ":memory:" || trimmed.startsWith("sqlite:")) {
     const filePath = trimmed.replace(/^sqlite:(\/\/)?/, "").split("?")[0] || ":memory:";
     return { engine: "sqlite", host: "", port: 0, filePath, tlsMode: "disable" };
@@ -416,7 +417,7 @@ function parseBrowserDbUri(raw: string): ParsedDbUriDto {
     "mongodb+srv": ["mongodb", 27017],
   };
   const found = map[scheme];
-  if (!found) throw new Error(`不支持的连接 URI 协议：${scheme}`);
+  if (!found) throw new Error(t(`不支持的连接 URI 协议：${scheme}`, `Unsupported connection URI scheme: ${scheme}`));
   const db = url.pathname.replace(/^\/+/, "") || undefined;
   const sslParam = (url.searchParams.get("sslmode") || "").toLowerCase();
   const tlsMode =
@@ -448,7 +449,7 @@ export const riffwaveApi = {
       const selected = await openDialog({
         directory: true,
         multiple: false,
-        title: "选择本地项目文件夹",
+        title: t("选择本地项目文件夹", "Select Project Folder"),
       });
       if (typeof selected === "string") return selected;
       return null;
@@ -464,7 +465,7 @@ export const riffwaveApi = {
       directory: true,
       multiple: false,
       defaultPath: defaultPath || undefined,
-      title: "选择 Git 仓库目录",
+      title: t("选择 Git 仓库目录", "Select Git Repository Folder"),
     });
     if (typeof selected === "string") return selected;
     return null;
@@ -475,7 +476,7 @@ export const riffwaveApi = {
       const selected = await openDialog({
         directory: false,
         multiple: true,
-        title: "打开本地文件",
+        title: t("打开本地文件", "Open Local Files"),
       });
       if (Array.isArray(selected)) return selected.filter((p): p is string => typeof p === "string");
       if (typeof selected === "string") return [selected];
@@ -555,13 +556,23 @@ export const riffwaveApi = {
 
   async registerShellOpenWith(): Promise<ShellOpenWithStatus> {
     return callBackend("shell_register_open_with", {}, () => {
-      throw new Error("系统右键「打开方式」注册仅在桌面端生效，请运行 `pnpm tauri dev` 或打包后的 RiffWave 桌面端。");
+      throw new Error(
+        t(
+          "系统右键「打开方式」注册仅在桌面端生效，请运行 `pnpm tauri dev` 或打包后的 RiffWave 桌面端。",
+          "System \"Open with\" context-menu registration only works in the desktop app. Run `pnpm tauri dev` or the packaged RiffWave desktop app."
+        )
+      );
     });
   },
 
   async unregisterShellOpenWith(): Promise<ShellOpenWithStatus> {
     return callBackend("shell_unregister_open_with", {}, () => {
-      throw new Error("移除系统右键「打开方式」仅在桌面端生效。");
+      throw new Error(
+        t(
+          "移除系统右键「打开方式」仅在桌面端生效。",
+          "Removing system \"Open with\" registration only works in the desktop app."
+        )
+      );
     });
   },
 
@@ -639,7 +650,10 @@ export const riffwaveApi = {
         return {
           ...base,
           phase: "idle",
-          error: "浏览器预览模式无法完成原生检查，请打开官网下载或使用桌面端。",
+          error: t(
+            "浏览器预览模式无法完成原生检查，请打开官网下载或使用桌面端。",
+            "Browser preview mode cannot perform native update checks. Download from the website or use the desktop app."
+          ),
         };
       }
     });
@@ -647,7 +661,7 @@ export const riffwaveApi = {
 
   async updaterDownload(): Promise<UpdateSnapshotDto> {
     return callBackend("updater_download", {}, () => {
-      throw new Error("下载更新包仅在 Tauri 桌面端支持。");
+      throw new Error(t("下载更新包仅在 Tauri 桌面端支持。", "Downloading updates is only supported in the Tauri desktop app."));
     });
   },
 
@@ -662,8 +676,18 @@ export const riffwaveApi = {
   },
 
   async updaterOpenExternal(url: string): Promise<void> {
-    return callBackend("updater_open_external", { url }, () => {
-      window.open(url, "_blank", "noopener,noreferrer");
+    let safeUrl: string;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("Only http:// and https:// URLs are allowed.");
+      }
+      safeUrl = parsed.toString();
+    } catch {
+      throw new Error("Invalid external URL.");
+    }
+    return callBackend("updater_open_external", { url: safeUrl }, () => {
+      window.open(safeUrl, "_blank", "noopener,noreferrer");
     });
   },
 
@@ -689,7 +713,12 @@ export const riffwaveApi = {
         // Honest browser preview state: cannot bind real OS TCP socket without Tauri Rust core
         gw.running = false;
         saveLocalGateway(gw);
-        throw new Error("浏览器预览模式无法绑定本地 TCP 端口，请运行 `pnpm tauri dev` 启动 Rust 桌面端网关。");
+        throw new Error(
+          t(
+            "浏览器预览模式无法绑定本地 TCP 端口，请运行 `pnpm tauri dev` 启动 Rust 桌面端网关。",
+            "Browser preview mode cannot bind a local TCP port. Run `pnpm tauri dev` to start the Rust desktop gateway."
+          )
+        );
       }
       gw.running = start;
       saveLocalGateway(gw);
@@ -805,7 +834,13 @@ export const riffwaveApi = {
     return callBackend("harness_test_provider", { providerId, model: model || null }, async () => {
       const prov = loadLocalProviders().find((p) => p.id === providerId);
       if (!prov) {
-        return { ok: false, providerId, model: model ?? "", latencyMs: 0, message: "未找到该模型供应商配置。" };
+        return {
+          ok: false,
+          providerId,
+          model: model ?? "",
+          latencyMs: 0,
+          message: t("未找到该模型供应商配置。", "Model provider configuration not found."),
+        };
       }
       const targetModel = model?.trim() || prov.defaultModel;
       const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(prov.baseUrl);
@@ -815,7 +850,7 @@ export const riffwaveApi = {
           providerId,
           model: targetModel,
           latencyMs: 0,
-          message: "尚未填写 API Key，请编辑此供应商并填入有效密钥。",
+          message: t("尚未填写 API Key，请编辑此供应商并填入有效密钥。", "API key is missing. Edit this provider and enter a valid key."),
         };
       }
       const started = performance.now();
@@ -825,12 +860,13 @@ export const riffwaveApi = {
           maxTokens: 8,
           temperature: 0,
         });
+        const latencyMs = Math.round(performance.now() - started);
         return {
           ok: true,
           providerId,
           model: res.model,
-          latencyMs: Math.round(performance.now() - started),
-          message: `真实接口连通成功（${Math.round(performance.now() - started)} ms）`,
+          latencyMs,
+          message: t(`真实接口连通成功（${latencyMs} ms）`, `Connection succeeded (${latencyMs} ms)`),
         };
       } catch (err) {
         return {
@@ -915,7 +951,7 @@ export const riffwaveApi = {
         },
       },
       () => {
-        throw new Error("拉取上游模型列表需在 Tauri 桌面端运行。");
+        throw new Error(t("拉取上游模型列表需在 Tauri 桌面端运行。", "Fetching upstream models requires the Tauri desktop app."));
       }
     );
   },
@@ -989,7 +1025,7 @@ export const riffwaveApi = {
         name: "CodeBuddy / WorkBuddy",
         command: "codebuddy",
         installed: false,
-        installHint: "安装 CodeBuddy / WorkBuddy CLI（codebuddy / cbc）并加入系统 PATH",
+        installHint: t("安装 CodeBuddy / WorkBuddy CLI（codebuddy / cbc）并加入系统 PATH", "Install CodeBuddy / WorkBuddy CLI (codebuddy / cbc) and add to PATH"),
         protocolTarget: "openai",
       },
       {
@@ -1021,7 +1057,7 @@ export const riffwaveApi = {
 
   async upsertCustomCli(input: CustomCliInputDto): Promise<DetectedCliDto[]> {
     return callBackend("harness_upsert_custom_cli", { input }, () => {
-      throw new Error("添加自定义 CLI / ACP Agent 需在 Tauri 桌面端中执行。");
+      throw new Error(t("添加自定义 CLI / ACP Agent 需在 Tauri 桌面端中执行。", "Adding a custom CLI / ACP Agent requires the Tauri desktop app."));
     });
   },
 
@@ -1055,7 +1091,7 @@ export const riffwaveApi = {
       "harness_compact_session",
       { sessionId, providerId: providerId ?? null, model: model ?? null },
       () => {
-        throw new Error("会话压缩需要 Tauri 桌面端会话日志支持。");
+        throw new Error(t("会话压缩需要 Tauri 桌面端会话日志支持。", "Session compaction requires Tauri desktop session logs."));
       }
     );
   },
@@ -1066,7 +1102,7 @@ export const riffwaveApi = {
 
   async startJob(sessionId: string, workspacePath: string, command: string): Promise<BackgroundJobDto> {
     return callBackend("harness_start_job", { sessionId, workspacePath, command }, () => {
-      throw new Error("运行本地启动脚本需要 Tauri 桌面端 Rust 进程支持。");
+      throw new Error(t("运行本地启动脚本需要 Tauri 桌面端 Rust 进程支持。", "Running local launch scripts requires the Tauri desktop process runner."));
     });
   },
 
@@ -1091,7 +1127,7 @@ export const riffwaveApi = {
         existingCommands: params.existingCommands ?? [],
       },
       () => {
-        throw new Error("AI 一键识别启动脚本需在 Tauri 桌面端扫描本地项目配置。");
+        throw new Error(t("AI 一键识别启动脚本需在 Tauri 桌面端扫描本地项目配置。", "Auto-detecting launch scripts requires the Tauri desktop app to scan project files."));
       }
     );
   },
@@ -1106,7 +1142,7 @@ export const riffwaveApi = {
         args: ["-y", "@agentclientprotocol/claude-agent-acp@0.101.0"],
         viaNpx: true,
         installed: false,
-        installHint: "需要 Node.js / npx（首次启动自动缓存 claude-agent-acp）",
+        installHint: t("需要 Node.js / npx（首次启动自动缓存 claude-agent-acp）", "Requires Node.js / npx (caches claude-agent-acp on first launch)"),
         custom: false,
       },
       {
@@ -1116,7 +1152,7 @@ export const riffwaveApi = {
         args: ["-y", "@agentclientprotocol/codex-acp@2.5.0"],
         viaNpx: true,
         installed: false,
-        installHint: "需要 Node.js / npx（首次启动自动缓存 codex-acp）",
+        installHint: t("需要 Node.js / npx（首次启动自动缓存 codex-acp）", "Requires Node.js / npx (caches codex-acp on first launch)"),
         custom: false,
       },
       {
@@ -1136,7 +1172,7 @@ export const riffwaveApi = {
         args: ["--acp"],
         viaNpx: false,
         installed: false,
-        installHint: "安装 CodeBuddy CLI 并确保 `codebuddy` 在 PATH 中",
+        installHint: t("安装 CodeBuddy CLI 并确保 `codebuddy` 在 PATH 中", "Install CodeBuddy CLI and ensure `codebuddy` is in PATH"),
         custom: false,
       },
       {
@@ -1146,7 +1182,7 @@ export const riffwaveApi = {
         args: ["-y", "@moonshot-ai/kimi-code@2.5.2", "acp"],
         viaNpx: true,
         installed: false,
-        installHint: "需要 Node.js 22.19+ 并先运行 kimi 登录",
+        installHint: t("需要 Node.js 22.19+ 并先运行 kimi 登录", "Requires Node.js 22.19+ and `kimi` login first"),
         custom: false,
       },
       {
@@ -1166,7 +1202,7 @@ export const riffwaveApi = {
         args: ["-y", "pi-acp@0.0.34"],
         viaNpx: true,
         installed: false,
-        installHint: "需要 Node.js / npx（首次启动自动缓存 pi-acp）",
+        installHint: t("需要 Node.js / npx（首次启动自动缓存 pi-acp）", "Requires Node.js / npx (caches pi-acp on first launch)"),
         custom: false,
       },
       {
@@ -1176,7 +1212,7 @@ export const riffwaveApi = {
         args: ["acp"],
         viaNpx: false,
         installed: false,
-        installHint: "安装 OMP CLI 并确保 `omp` 在 PATH 中",
+        installHint: t("安装 OMP CLI 并确保 `omp` 在 PATH 中", "Install OMP CLI and ensure `omp` is in PATH"),
         custom: false,
       },
     ]);
@@ -1184,7 +1220,7 @@ export const riffwaveApi = {
 
   async probeAcpOptions(agentId: string): Promise<AcpAgentOptionsDto> {
     return callBackend("harness_probe_acp_options", { agentId }, () => {
-      throw new Error("探测 ACP Agent 模型与模式需在 Tauri 桌面端运行。");
+      throw new Error(t("探测 ACP Agent 模型与模式需在 Tauri 桌面端运行。", "Probing ACP Agent models and modes requires the Tauri desktop app."));
     });
   },
 
@@ -1243,7 +1279,7 @@ export const riffwaveApi = {
       "harness_probe_mcp_server",
       { serverId, workspacePath: workspacePath || null },
       () => {
-        throw new Error("MCP 服务器实时连接探测需在 Tauri 桌面端运行。");
+        throw new Error(t("MCP 服务器实时连接探测需在 Tauri 桌面端运行。", "Live MCP server probing requires the Tauri desktop app."));
       }
     );
   },
@@ -1269,7 +1305,7 @@ export const riffwaveApi = {
         body: params.body,
       },
       () => {
-        throw new Error("写入 SKILL.md 文件需在 Tauri 桌面端运行。");
+        throw new Error(t("写入 SKILL.md 文件需在 Tauri 桌面端运行。", "Writing SKILL.md files requires the Tauri desktop app."));
       }
     );
   },
@@ -1419,7 +1455,10 @@ export const riffwaveApi = {
           effEngine !== "native_agent"
         ) {
           throw new Error(
-            "本机编码 Agent CLI / ACP（Claude Code / Codex / DeepSeek Harness / CodeBuddy 等）需要通过 Tauri 桌面端 Rust 引擎拉起，请运行 `pnpm tauri dev`。"
+            t(
+              "本机编码 Agent CLI / ACP（Claude Code / Codex / DeepSeek Harness / CodeBuddy 等）需要通过 Tauri 桌面端 Rust 引擎拉起，请运行 `pnpm tauri dev`。",
+              "Local coding Agent CLI / ACP (Claude Code, Codex, DeepSeek Harness, CodeBuddy, etc.) must be launched via the Tauri desktop Rust engine. Run `pnpm tauri dev`."
+            )
           );
         }
 
@@ -1431,12 +1470,22 @@ export const riffwaveApi = {
           providers.find((p) => p.enabled);
 
         if (!prov) {
-          throw new Error("尚未配置可用的模型供应商。请点击「模型与路由中心」添加 API Key（如 Anthropic、OpenAI、Gemini、DeepSeek 或本地 Ollama）。");
+          throw new Error(
+            t(
+              "尚未配置可用的模型供应商。请点击「模型与路由中心」添加 API Key（如 Anthropic、OpenAI、Gemini、DeepSeek 或本地 Ollama）。",
+              "No enabled model provider configured. Open Model & Routing Hub to add an API key (e.g., Anthropic, OpenAI, Gemini, DeepSeek, or local Ollama)."
+            )
+          );
         }
 
         const isLocalEndpoint = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(prov.baseUrl);
         if (!prov.rawApiKey && !isLocalEndpoint) {
-          throw new Error(`供应商「${prov.name}」尚未填入 API Key，请先在「模型与路由中心」补全密钥。`);
+          throw new Error(
+            t(
+              `供应商「${prov.name}」尚未填入 API Key，请先在「模型与路由中心」补全密钥。`,
+              `Provider "${prov.name}" has no API key configured. Add one in Model & Routing Hub.`
+            )
+          );
         }
 
         const targetModel = params.model?.trim() || prov.defaultModel;
@@ -1450,7 +1499,7 @@ export const riffwaveApi = {
           {
             role: "user",
             content: params.diagnostic
-              ? `${params.prompt}\n\n[诊断上下文: ${params.diagnostic.title}]\n${params.diagnostic.summary}\n\`\`\`\n${params.diagnostic.rawExcerpt}\n\`\`\``
+              ? `${params.prompt}\n\n[${t("诊断上下文", "Diagnostic Context")}: ${params.diagnostic.title}]\n${params.diagnostic.summary}\n\`\`\`\n${params.diagnostic.rawExcerpt}\n\`\`\``
               : params.prompt,
           },
         ];
@@ -1511,7 +1560,7 @@ export const riffwaveApi = {
             errorMessage: msg,
           });
           if (controller.signal.aborted) {
-            throw new Error("已停止生成");
+            throw new Error(t("已停止生成", "Generation stopped"));
           }
           throw err;
         } finally {
@@ -1542,49 +1591,49 @@ export const riffwaveApi = {
 
   async readFileWindow(workspacePath: string, relativePath: string, startLine: number, limit: number): Promise<WindowedFileContent> {
     return callBackend("code_read_window", { workspacePath, relativePath, startLine, limit }, () => {
-      throw new Error("浏览器预览模式无法直接读取本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法直接读取本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot read local disk files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async readFullFileText(workspacePath: string, relativePath: string, maxBytes = 2 * 1024 * 1024): Promise<FullFileText> {
     return callBackend("code_read_full_text", { workspacePath, relativePath, maxBytes }, () => {
-      throw new Error("浏览器预览模式无法直接读取本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法直接读取本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot read local disk files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async writeFileAtomic(workspacePath: string, relativePath: string, content: string): Promise<void> {
     return callBackend("code_write_file", { workspacePath, relativePath, content }, () => {
-      throw new Error("浏览器预览模式无法直接写入本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法直接写入本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot write local disk files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async createFile(workspacePath: string, relativePath: string, content?: string): Promise<FsMutationResult> {
     return callBackend("code_create_file", { workspacePath, relativePath, content: content ?? null }, () => {
-      throw new Error("浏览器预览模式无法在本地磁盘创建文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法在本地磁盘创建文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot create local files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async createDir(workspacePath: string, relativePath: string): Promise<FsMutationResult> {
     return callBackend("code_create_dir", { workspacePath, relativePath }, () => {
-      throw new Error("浏览器预览模式无法在本地磁盘创建目录，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法在本地磁盘创建目录，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot create local directories. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async renamePath(workspacePath: string, oldRelativePath: string, newRelativePath: string): Promise<FsRenameResult> {
     return callBackend("code_rename_path", { workspacePath, oldRelativePath, newRelativePath }, () => {
-      throw new Error("浏览器预览模式无法重命名本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法重命名本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot rename local files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async copyPath(workspacePath: string, srcRelativePath: string, destRelativePath: string): Promise<FsMutationResult> {
     return callBackend("code_copy_path", { workspacePath, srcRelativePath, destRelativePath }, () => {
-      throw new Error("浏览器预览模式无法复制本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法复制本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot copy local files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
   async deletePath(workspacePath: string, relativePath: string): Promise<FsMutationResult> {
     return callBackend("code_delete_path", { workspacePath, relativePath }, () => {
-      throw new Error("浏览器预览模式无法删除本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法删除本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot delete local files. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
@@ -1593,7 +1642,7 @@ export const riffwaveApi = {
       "code_reveal_in_explorer",
       { workspacePath, relativePath: relativePath || null },
       () => {
-        throw new Error("浏览器预览模式无法打开本地资源管理器，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+        throw new Error(t("浏览器预览模式无法打开本地资源管理器，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot open the OS file explorer. Run `pnpm tauri dev` to start the desktop app."));
       }
     );
   },
@@ -1681,7 +1730,7 @@ export const riffwaveApi = {
         targetFiles: targetFiles ?? null,
       },
       () => {
-        throw new Error("浏览器预览模式无法批量修改本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+        throw new Error(t("浏览器预览模式无法批量修改本地磁盘文件，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot batch-modify local files. Run `pnpm tauri dev` to start the desktop app."));
       }
     );
   },
@@ -1766,7 +1815,7 @@ export const riffwaveApi = {
             changed: formatted !== content,
           };
         }
-        throw new Error("浏览器预览模式无法调用本地代码格式化工具，请运行 pnpm tauri dev 启动桌面端。");
+        throw new Error(t("浏览器预览模式无法调用本地代码格式化工具，请运行 pnpm tauri dev 启动桌面端。", "Browser preview mode cannot invoke local code formatters. Run `pnpm tauri dev` to start the desktop app."));
       }
     );
   },
@@ -1787,7 +1836,7 @@ export const riffwaveApi = {
 
   async gitFileHead(workspacePath: string, relativePath: string): Promise<string> {
     return callBackend("code_git_file_head", { workspacePath, relativePath }, () => {
-      throw new Error("浏览器预览模式无法读取本地 Git HEAD 版本，请运行 pnpm tauri dev 启动 Rust 桌面端。");
+      throw new Error(t("浏览器预览模式无法读取本地 Git HEAD 版本，请运行 pnpm tauri dev 启动 Rust 桌面端。", "Browser preview mode cannot read local Git HEAD. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
@@ -1800,7 +1849,7 @@ export const riffwaveApi = {
           return {
             language: lang,
             valid: true,
-            summary: "JSON 合法",
+            summary: t("JSON 合法", "Valid JSON"),
             diagnostics: [],
             payload: {
               kind: "tree",
@@ -1814,7 +1863,7 @@ export const riffwaveApi = {
           return {
             language: lang,
             valid: false,
-            summary: "JSON 语法错误",
+            summary: t("JSON 语法错误", "JSON syntax error"),
             diagnostics: [
               {
                 line: 1,
@@ -1847,7 +1896,7 @@ export const riffwaveApi = {
       "code_read_hex_window",
       { workspacePath, relativePath, offset, length },
       () => {
-        throw new Error("Hex 二进制窗口读取需在 Tauri 桌面端运行。");
+        throw new Error(t("Hex 二进制窗口读取需在 Tauri 桌面端运行。", "Reading hex binary windows requires the Tauri desktop app."));
       }
     );
   },
@@ -1860,7 +1909,7 @@ export const riffwaveApi = {
       "code_inspect_binary",
       { workspacePath, relativePath },
       () => {
-        throw new Error("二进制 / 图片 / PDF / Office / ZIP 预览需在 Tauri 桌面端运行。");
+        throw new Error(t("二进制 / 图片 / PDF / Office / ZIP 预览需在 Tauri 桌面端运行。", "Binary / image / PDF / Office / ZIP preview requires the Tauri desktop app."));
       }
     );
   },
@@ -1943,7 +1992,7 @@ export const riffwaveApi = {
     return callBackend("terminal_list_profiles", {}, () => [
       {
         id: "preview",
-        label: "浏览器预览 Shell（只读）",
+        label: t("浏览器预览 Shell（只读）", "Browser Preview Shell (Read-Only)"),
         program: "",
         args: [],
         icon: "shell",
@@ -1962,7 +2011,7 @@ export const riffwaveApi = {
     title?: string;
   }): Promise<TerminalSession> {
     return callBackend("terminal_create", { request }, () => {
-      throw new Error("浏览器预览模式无法启动本地 PTY 终端，请运行 pnpm tauri dev 启动桌面端。");
+      throw new Error(t("浏览器预览模式无法启动本地 PTY 终端，请运行 pnpm tauri dev 启动桌面端。", "Browser preview mode cannot start a local PTY terminal. Run `pnpm tauri dev` to start the desktop app."));
     });
   },
 
@@ -1998,19 +2047,19 @@ export const riffwaveApi = {
 
   async gitStageFiles(workspacePath: string, filePaths: string[]): Promise<GitRepoStatus> {
     return callBackend("git_stage_files", { workspacePath, filePaths }, () => {
-      throw new Error("批量暂存需要桌面端 Git 支持");
+      throw new Error(t("批量暂存需要桌面端 Git 支持", "Batch staging requires desktop Git support"));
     });
   },
 
   async gitStageFile(workspacePath: string, filePath: string): Promise<GitRepoStatus> {
     return callBackend("git_stage_file", { workspacePath, filePath }, () => {
-      throw new Error("浏览器预览模式无法暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot stage local files. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
   async gitUnstageFile(workspacePath: string, filePath: string): Promise<GitRepoStatus> {
     return callBackend("git_unstage_file", { workspacePath, filePath }, () => {
-      throw new Error("浏览器预览模式无法取消暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法取消暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot unstage local files. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
@@ -2031,32 +2080,32 @@ export const riffwaveApi = {
         contextLines: options?.contextLines ?? 3,
       },
       () => {
-        throw new Error("浏览器预览模式无法按区块暂存变更，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+        throw new Error(t("浏览器预览模式无法按区块暂存变更，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot stage hunks. Run `pnpm tauri dev` to use the desktop Git engine."));
       }
     );
   },
 
   async gitDiscardFile(workspacePath: string, filePath: string): Promise<GitRepoStatus> {
     return callBackend("git_discard_file", { workspacePath, filePath }, () => {
-      throw new Error("浏览器预览模式无法丢弃本地工作区修改，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法丢弃本地工作区修改，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot discard local changes. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
   async gitCommit(workspacePath: string, message: string, amend: boolean): Promise<string> {
     return callBackend("git_commit", { workspacePath, message, amend }, () => {
-      throw new Error("浏览器预览模式无法创建本地 Git 提交，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法创建本地 Git 提交，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot create local commits. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
   async gitCheckoutBranch(workspacePath: string, branchName: string, createNew = false): Promise<GitRepoStatus> {
     return callBackend("git_checkout_branch", { workspacePath, branchName, createNew }, () => {
-      throw new Error("浏览器预览模式无法切换或创建 Git 分支，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法切换或创建 Git 分支，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot switch or create branches. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
   async gitRemoteAction(workspacePath: string, action: "fetch" | "pull" | "push"): Promise<string> {
     return callBackend("git_remote_action", { workspacePath, action }, () => {
-      throw new Error("浏览器预览模式无法执行远端 Git 同步操作，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法执行远端 Git 同步操作，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot run remote Git operations. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
@@ -2073,7 +2122,7 @@ export const riffwaveApi = {
 
   async gitResolveConflict(workspacePath: string, filePath: string, resolvedContent: string, expectedText: string): Promise<GitRepoStatus> {
     return callBackend("git_resolve_conflict", { workspacePath, filePath, resolvedContent, expectedText }, () => {
-      throw new Error("浏览器预览模式无法写入并解决本地合并冲突，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法写入并解决本地合并冲突，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot write or resolve merge conflicts. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
@@ -2082,13 +2131,13 @@ export const riffwaveApi = {
       id: `diag-conflict-${Date.now()}`,
       source: "git_conflict",
       severity: "warning",
-      title: `Git 合并冲突：${filePath}`,
-      summary: "请在 Tauri 桌面端打开仓库以获取真实三方冲突片段。",
+      title: t(`Git 合并冲突：${filePath}`, `Git merge conflict: ${filePath}`),
+      summary: t("请在 Tauri 桌面端打开仓库以获取真实三方冲突片段。", "Open the repository in the Tauri desktop app to load 3-way conflict hunks."),
       createdAt: new Date().toLocaleTimeString(),
       filePath,
       metadata: {},
       rawExcerpt: "",
-      suggestedPromptZh: `请协助分析并解决 ${filePath} 的合并冲突。`,
+      suggestedPromptZh: t(`请协助分析并解决 ${filePath} 的合并冲突。`, `Please help analyze and resolve the merge conflict in ${filePath}.`),
     }));
   },
 
@@ -2098,7 +2147,7 @@ export const riffwaveApi = {
 
   async gitRunInteractiveRebase(workspacePath: string, ontoRef: string, items: RebaseTodoItem[]): Promise<string> {
     return callBackend("git_run_interactive_rebase", { workspacePath, ontoRef, items }, () => {
-      throw new Error("浏览器预览模式无法执行交互式 Rebase，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。");
+      throw new Error(t("浏览器预览模式无法执行交互式 Rebase，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot run interactive rebase. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },
 
@@ -2111,10 +2160,10 @@ export const riffwaveApi = {
 
   async gitCreateCheckpoint(workspacePath: string, label: string): Promise<ShadowCheckpointDto> {
     if (!workspacePath.trim()) {
-      throw new Error("请先打开一个本地 Git 项目后再创建 Shadow Checkpoint 安全存档。");
+      throw new Error(t("请先打开一个本地 Git 项目后再创建 Shadow Checkpoint 安全存档。", "Open a local Git project before creating a Shadow Checkpoint."));
     }
     return callBackend("git_create_checkpoint", { workspacePath, label }, () => {
-      throw new Error("浏览器预览模式无法写入本地 Git Refs，请在 Tauri 桌面端中创建真实 Shadow Checkpoint。");
+      throw new Error(t("浏览器预览模式无法写入本地 Git Refs，请在 Tauri 桌面端中创建真实 Shadow Checkpoint。", "Browser preview mode cannot write local Git refs. Create Shadow Checkpoints in the Tauri desktop app."));
     });
   },
 
@@ -2141,19 +2190,19 @@ export const riffwaveApi = {
 
   async gitRestoreCheckpoint(workspacePath: string, refName: string): Promise<string> {
     return callBackend("git_restore_checkpoint", { workspacePath, refName }, () => {
-      throw new Error("恢复 Shadow Checkpoint 需在 Tauri 桌面端中执行。");
+      throw new Error(t("恢复 Shadow Checkpoint 需在 Tauri 桌面端中执行。", "Restoring a Shadow Checkpoint requires the Tauri desktop app."));
     });
   },
 
   async gitDeleteCheckpoint(workspacePath: string, refName: string): Promise<void> {
     return callBackend("git_delete_checkpoint", { workspacePath, refName }, () => {
-      throw new Error("删除安全快照需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除安全快照需在 Tauri 桌面端中执行。", "Deleting a Shadow Checkpoint requires the Tauri desktop app."));
     });
   },
 
   async gitClearCheckpoints(workspacePath: string): Promise<number> {
     return callBackend("git_clear_checkpoints", { workspacePath }, () => {
-      throw new Error("清空安全快照需在 Tauri 桌面端中执行。");
+      throw new Error(t("清空安全快照需在 Tauri 桌面端中执行。", "Clearing Shadow Checkpoints requires the Tauri desktop app."));
     });
   },
 
@@ -2264,13 +2313,13 @@ export const riffwaveApi = {
 
   async gitStageAll(workspacePath: string): Promise<GitRepoStatus> {
     return callBackend("git_stage_all", { workspacePath }, () => {
-      throw new Error("此操作需在 Tauri 桌面端中执行。");
+      throw new Error(t("此操作需在 Tauri 桌面端中执行。", "This action requires the Tauri desktop app."));
     });
   },
 
   async gitUnstageAll(workspacePath: string): Promise<GitRepoStatus> {
     return callBackend("git_unstage_all", { workspacePath }, () => {
-      throw new Error("此操作需在 Tauri 桌面端中执行。");
+      throw new Error(t("此操作需在 Tauri 桌面端中执行。", "This action requires the Tauri desktop app."));
     });
   },
 
@@ -2293,7 +2342,7 @@ export const riffwaveApi = {
         contextLines: options?.contextLines ?? 3,
       },
       () => {
-        throw new Error("按行暂存/取消暂存需在 Tauri 桌面端中执行。");
+        throw new Error(t("按行暂存/取消暂存需在 Tauri 桌面端中执行。", "Staging or unstaging lines requires the Tauri desktop app."));
       }
     );
   },
@@ -2314,7 +2363,7 @@ export const riffwaveApi = {
         contextLines: options?.contextLines ?? 3,
       },
       () => {
-        throw new Error("丢弃区块修改需在 Tauri 桌面端中执行。");
+        throw new Error(t("丢弃区块修改需在 Tauri 桌面端中执行。", "Discarding hunk changes requires the Tauri desktop app."));
       }
     );
   },
@@ -2337,7 +2386,7 @@ export const riffwaveApi = {
         contextLines: options?.contextLines ?? 3,
       },
       () => {
-        throw new Error("按差异块还原修改需在 Tauri 桌面端中执行。");
+        throw new Error(t("按差异块还原修改需在 Tauri 桌面端中执行。", "Discarding selected lines requires the Tauri desktop app."));
       }
     );
   },
@@ -2352,14 +2401,14 @@ export const riffwaveApi = {
       "git_create_branch",
       { workspacePath, branchName, startPoint: startPoint ?? null, checkout },
       () => {
-        throw new Error("创建分支需在 Tauri 桌面端中执行。");
+        throw new Error(t("创建分支需在 Tauri 桌面端中执行。", "Creating a branch requires the Tauri desktop app."));
       }
     );
   },
 
   async gitCheckoutDetached(workspacePath: string, target: string): Promise<GitRepoStatus> {
     return callBackend("git_checkout_detached", { workspacePath, target }, () => {
-      throw new Error("检出提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("检出提交需在 Tauri 桌面端中执行。", "Checking out a commit requires the Tauri desktop app."));
     });
   },
 
@@ -2372,7 +2421,7 @@ export const riffwaveApi = {
       "git_checkout_remote_branch",
       { workspacePath, remoteBranch, localName: localName ?? null },
       () => {
-        throw new Error("检出远程分支需在 Tauri 桌面端中执行。");
+        throw new Error(t("检出远程分支需在 Tauri 桌面端中执行。", "Checking out a remote branch requires the Tauri desktop app."));
       }
     );
   },
@@ -2383,7 +2432,7 @@ export const riffwaveApi = {
     force = false
   ): Promise<GitRepoStatus> {
     return callBackend("git_delete_branch", { workspacePath, branchName, force }, () => {
-      throw new Error("删除分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除分支需在 Tauri 桌面端中执行。", "Deleting a branch requires the Tauri desktop app."));
     });
   },
 
@@ -2393,13 +2442,13 @@ export const riffwaveApi = {
     newName: string
   ): Promise<GitRepoStatus> {
     return callBackend("git_rename_branch", { workspacePath, oldName, newName }, () => {
-      throw new Error("重命名分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("重命名分支需在 Tauri 桌面端中执行。", "Renaming a branch requires the Tauri desktop app."));
     });
   },
 
   async gitMergeBranch(workspacePath: string, branchName: string): Promise<GitOperationOutcome> {
     return callBackend("git_merge_branch", { workspacePath, branchName }, () => {
-      throw new Error("合并分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("合并分支需在 Tauri 桌面端中执行。", "Merging a branch requires the Tauri desktop app."));
     });
   },
 
@@ -2408,19 +2457,19 @@ export const riffwaveApi = {
     upstreamRef: string
   ): Promise<GitOperationOutcome> {
     return callBackend("git_rebase_onto_branch", { workspacePath, upstreamRef }, () => {
-      throw new Error("变基分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("变基分支需在 Tauri 桌面端中执行。", "Rebasing a branch requires the Tauri desktop app."));
     });
   },
 
   async gitCherryPick(workspacePath: string, oid: string): Promise<GitOperationOutcome> {
     return callBackend("git_cherry_pick", { workspacePath, oid }, () => {
-      throw new Error("Cherry-Pick 需在 Tauri 桌面端中执行。");
+      throw new Error(t("Cherry-Pick 需在 Tauri 桌面端中执行。", "Cherry-pick requires the Tauri desktop app."));
     });
   },
 
   async gitRevertCommit(workspacePath: string, oid: string): Promise<GitOperationOutcome> {
     return callBackend("git_revert_commit", { workspacePath, oid }, () => {
-      throw new Error("Revert 提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("Revert 提交需在 Tauri 桌面端中执行。", "Reverting a commit requires the Tauri desktop app."));
     });
   },
 
@@ -2430,25 +2479,25 @@ export const riffwaveApi = {
     mode: "soft" | "mixed" | "hard"
   ): Promise<GitRepoStatus> {
     return callBackend("git_reset_to", { workspacePath, target, mode }, () => {
-      throw new Error("Reset 分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("Reset 分支需在 Tauri 桌面端中执行。", "Resetting a branch requires the Tauri desktop app."));
     });
   },
 
   async gitContinueOperation(workspacePath: string): Promise<GitOperationOutcome> {
     return callBackend("git_continue_operation", { workspacePath }, () => {
-      throw new Error("继续操作需在 Tauri 桌面端中执行。");
+      throw new Error(t("继续操作需在 Tauri 桌面端中执行。", "Continuing operation requires the Tauri desktop app."));
     });
   },
 
   async gitAbortOperation(workspacePath: string): Promise<string> {
     return callBackend("git_abort_operation", { workspacePath }, () => {
-      throw new Error("中止操作需在 Tauri 桌面端中执行。");
+      throw new Error(t("中止操作需在 Tauri 桌面端中执行。", "Aborting operation requires the Tauri desktop app."));
     });
   },
 
   async gitRebaseSkip(workspacePath: string): Promise<GitOperationOutcome> {
     return callBackend("git_rebase_skip", { workspacePath }, () => {
-      throw new Error("跳过变基提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("跳过变基提交需在 Tauri 桌面端中执行。", "Skipping a rebase commit requires the Tauri desktop app."));
     });
   },
 
@@ -2462,14 +2511,14 @@ export const riffwaveApi = {
       "git_create_tag",
       { workspacePath, name, target: target ?? null, message: message ?? null },
       () => {
-        throw new Error("创建标签需在 Tauri 桌面端中执行。");
+        throw new Error(t("创建标签需在 Tauri 桌面端中执行。", "Creating a tag requires the Tauri desktop app."));
       }
     );
   },
 
   async gitDeleteTag(workspacePath: string, name: string): Promise<GitRepoStatus> {
     return callBackend("git_delete_tag", { workspacePath, name }, () => {
-      throw new Error("删除标签需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除标签需在 Tauri 桌面端中执行。", "Deleting a tag requires the Tauri desktop app."));
     });
   },
 
@@ -2496,7 +2545,7 @@ export const riffwaveApi = {
         setUpstream: opts.setUpstream ?? false,
       },
       () => {
-        throw new Error("远端 Git 同步操作需在 Tauri 桌面端中执行。");
+        throw new Error(t("远端 Git 同步操作需在 Tauri 桌面端中执行。", "Remote Git sync requires the Tauri desktop app."));
       }
     );
   },
@@ -2510,26 +2559,26 @@ export const riffwaveApi = {
       "git_stash_push",
       { workspacePath, message: message ?? null, includeUntracked },
       () => {
-        throw new Error("创建 Stash 需在 Tauri 桌面端中执行。");
+        throw new Error(t("创建 Stash 需在 Tauri 桌面端中执行。", "Creating a stash requires the Tauri desktop app."));
       }
     );
   },
 
   async gitStashApply(workspacePath: string, index: number): Promise<GitRepoStatus> {
     return callBackend("git_stash_apply", { workspacePath, index }, () => {
-      throw new Error("应用 Stash 需在 Tauri 桌面端中执行。");
+      throw new Error(t("应用 Stash 需在 Tauri 桌面端中执行。", "Applying a stash requires the Tauri desktop app."));
     });
   },
 
   async gitStashPop(workspacePath: string, index: number): Promise<GitRepoStatus> {
     return callBackend("git_stash_pop", { workspacePath, index }, () => {
-      throw new Error("弹出 Stash 需在 Tauri 桌面端中执行。");
+      throw new Error(t("弹出 Stash 需在 Tauri 桌面端中执行。", "Popping a stash requires the Tauri desktop app."));
     });
   },
 
   async gitStashDrop(workspacePath: string, index: number): Promise<GitRepoStatus> {
     return callBackend("git_stash_drop", { workspacePath, index }, () => {
-      throw new Error("删除 Stash 需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除 Stash 需在 Tauri 桌面端中执行。", "Dropping a stash requires the Tauri desktop app."));
     });
   },
 
@@ -2558,13 +2607,13 @@ export const riffwaveApi = {
     branchName: string
   ): Promise<GitRepoStatus> {
     return callBackend("git_stash_branch", { workspacePath, index, branchName }, () => {
-      throw new Error("从 Stash 创建分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("从 Stash 创建分支需在 Tauri 桌面端中执行。", "Creating a branch from stash requires the Tauri desktop app."));
     });
   },
 
   async gitCreateChangelist(workspacePath: string, title: string): Promise<GitRepoStatus> {
     return callBackend("git_create_changelist", { workspacePath, title }, () => {
-      throw new Error("创建变更集需在 Tauri 桌面端中执行。");
+      throw new Error(t("创建变更集需在 Tauri 桌面端中执行。", "Creating a changelist requires the Tauri desktop app."));
     });
   },
 
@@ -2574,13 +2623,13 @@ export const riffwaveApi = {
     newTitle: string
   ): Promise<GitRepoStatus> {
     return callBackend("git_rename_changelist", { workspacePath, id, newTitle }, () => {
-      throw new Error("重命名变更集需在 Tauri 桌面端中执行。");
+      throw new Error(t("重命名变更集需在 Tauri 桌面端中执行。", "Renaming a changelist requires the Tauri desktop app."));
     });
   },
 
   async gitDeleteChangelist(workspacePath: string, id: string): Promise<GitRepoStatus> {
     return callBackend("git_delete_changelist", { workspacePath, id }, () => {
-      throw new Error("删除变更集需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除变更集需在 Tauri 桌面端中执行。", "Deleting a changelist requires the Tauri desktop app."));
     });
   },
 
@@ -2590,7 +2639,7 @@ export const riffwaveApi = {
     targetId: string
   ): Promise<GitRepoStatus> {
     return callBackend("git_move_file_changelist", { workspacePath, filePath, targetId }, () => {
-      throw new Error("移动文件到变更集需在 Tauri 桌面端中执行。");
+      throw new Error(t("移动文件到变更集需在 Tauri 桌面端中执行。", "Moving files to a changelist requires the Tauri desktop app."));
     });
   },
 
@@ -2600,7 +2649,7 @@ export const riffwaveApi = {
     message: string
   ): Promise<string> {
     return callBackend("git_commit_changelist", { workspacePath, changelistId, message }, () => {
-      throw new Error("提交变更集需在 Tauri 桌面端中执行。");
+      throw new Error(t("提交变更集需在 Tauri 桌面端中执行。", "Committing a changelist requires the Tauri desktop app."));
     });
   },
 
@@ -2626,7 +2675,7 @@ export const riffwaveApi = {
 
   async gitGenerateCommitMessage(workspacePath: string): Promise<GeneratedCommitMessage> {
     return callBackend("git_generate_commit_message", { workspacePath }, () => {
-      throw new Error("AI 生成提交说明需在 Tauri 桌面端中执行。");
+      throw new Error(t("AI 生成提交说明需在 Tauri 桌面端中执行。", "Generating AI commit messages requires the Tauri desktop app."));
     });
   },
 
@@ -2635,7 +2684,7 @@ export const riffwaveApi = {
       "git_init_repo",
       { workspacePath, defaultBranch: defaultBranch ?? null },
       () => {
-        throw new Error("初始化本地 Git 仓库需在 Tauri 桌面端中执行。");
+        throw new Error(t("初始化本地 Git 仓库需在 Tauri 桌面端中执行。", "Initializing a Git repository requires the Tauri desktop app."));
       }
     );
   },
@@ -2659,7 +2708,7 @@ export const riffwaveApi = {
         detach: opts?.detach ?? false,
       },
       () => {
-        throw new Error("创建 Worktree 需在 Tauri 桌面端中执行。");
+        throw new Error(t("创建 Worktree 需在 Tauri 桌面端中执行。", "Creating a worktree requires the Tauri desktop app."));
       }
     );
   },
@@ -2670,7 +2719,7 @@ export const riffwaveApi = {
     force = false
   ): Promise<GitWorktreeEntry[]> {
     return callBackend("git_remove_worktree", { workspacePath, targetPath, force }, () => {
-      throw new Error("移除 Worktree 需在 Tauri 桌面端中执行。");
+      throw new Error(t("移除 Worktree 需在 Tauri 桌面端中执行。", "Removing a worktree requires the Tauri desktop app."));
     });
   },
 
@@ -2684,7 +2733,7 @@ export const riffwaveApi = {
       "git_toggle_worktree_lock",
       { workspacePath, targetPath, lock, reason: reason ?? null },
       () => {
-        throw new Error("锁定/解锁 Worktree 需在 Tauri 桌面端中执行。");
+        throw new Error(t("锁定/解锁 Worktree 需在 Tauri 桌面端中执行。", "Locking/unlocking a worktree requires the Tauri desktop app."));
       }
     );
   },
@@ -2695,13 +2744,13 @@ export const riffwaveApi = {
 
   async gitAddRemote(workspacePath: string, name: string, url: string): Promise<GitRepoStatus> {
     return callBackend("git_add_remote", { workspacePath, name, url }, () => {
-      throw new Error("添加远端仓库需在 Tauri 桌面端中执行。");
+      throw new Error(t("添加远端仓库需在 Tauri 桌面端中执行。", "Adding a remote requires the Tauri desktop app."));
     });
   },
 
   async gitSetRemoteUrl(workspacePath: string, name: string, url: string): Promise<GitRepoStatus> {
     return callBackend("git_set_remote_url", { workspacePath, name, url }, () => {
-      throw new Error("修改远端地址需在 Tauri 桌面端中执行。");
+      throw new Error(t("修改远端地址需在 Tauri 桌面端中执行。", "Updating a remote URL requires the Tauri desktop app."));
     });
   },
 
@@ -2711,13 +2760,13 @@ export const riffwaveApi = {
     newName: string
   ): Promise<GitRepoStatus> {
     return callBackend("git_rename_remote", { workspacePath, oldName, newName }, () => {
-      throw new Error("重命名远端需在 Tauri 桌面端中执行。");
+      throw new Error(t("重命名远端需在 Tauri 桌面端中执行。", "Renaming a remote requires the Tauri desktop app."));
     });
   },
 
   async gitRemoveRemote(workspacePath: string, name: string): Promise<GitRepoStatus> {
     return callBackend("git_remove_remote", { workspacePath, name }, () => {
-      throw new Error("移除远端需在 Tauri 桌面端中执行。");
+      throw new Error(t("移除远端需在 Tauri 桌面端中执行。", "Removing a remote requires the Tauri desktop app."));
     });
   },
 
@@ -2727,7 +2776,7 @@ export const riffwaveApi = {
     branch: string
   ): Promise<string> {
     return callBackend("git_delete_remote_branch", { workspacePath, remote, branch }, () => {
-      throw new Error("删除远程分支需在 Tauri 桌面端中执行。");
+      throw new Error(t("删除远程分支需在 Tauri 桌面端中执行。", "Deleting a remote branch requires the Tauri desktop app."));
     });
   },
 
@@ -2740,7 +2789,7 @@ export const riffwaveApi = {
       "git_push_tag",
       { workspacePath, remote: remote ?? null, tagName: tagName ?? null },
       () => {
-        throw new Error("推送标签需在 Tauri 桌面端中执行。");
+        throw new Error(t("推送标签需在 Tauri 桌面端中执行。", "Pushing tags requires the Tauri desktop app."));
       }
     );
   },
@@ -2755,14 +2804,14 @@ export const riffwaveApi = {
       "git_push_up_to_commit",
       { workspacePath, oid, remote: remote ?? null, forceWithLease },
       () => {
-        throw new Error("推送至指定提交需在 Tauri 桌面端中执行。");
+        throw new Error(t("推送至指定提交需在 Tauri 桌面端中执行。", "Pushing up to a commit requires the Tauri desktop app."));
       }
     );
   },
 
   async gitUncommitHead(workspacePath: string): Promise<string> {
     return callBackend("git_uncommit_head", { workspacePath }, () => {
-      throw new Error("撤回最近提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("撤回最近提交需在 Tauri 桌面端中执行。", "Undoing the last commit requires the Tauri desktop app."));
     });
   },
 
@@ -2772,13 +2821,13 @@ export const riffwaveApi = {
     newMessage: string
   ): Promise<GitOperationOutcome> {
     return callBackend("git_reword_commit", { workspacePath, oid, newMessage }, () => {
-      throw new Error("改写提交说明需在 Tauri 桌面端中执行。");
+      throw new Error(t("改写提交说明需在 Tauri 桌面端中执行。", "Rewording a commit requires the Tauri desktop app."));
     });
   },
 
   async gitDropCommits(workspacePath: string, oids: string[]): Promise<GitOperationOutcome> {
     return callBackend("git_drop_commits", { workspacePath, oids }, () => {
-      throw new Error("丢弃提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("丢弃提交需在 Tauri 桌面端中执行。", "Dropping commits requires the Tauri desktop app."));
     });
   },
 
@@ -2788,7 +2837,7 @@ export const riffwaveApi = {
     combinedMessage: string
   ): Promise<GitOperationOutcome> {
     return callBackend("git_squash_commits", { workspacePath, oids, combinedMessage }, () => {
-      throw new Error("合并提交 Squash 需在 Tauri 桌面端中执行。");
+      throw new Error(t("合并提交 Squash 需在 Tauri 桌面端中执行。", "Squashing commits requires the Tauri desktop app."));
     });
   },
 
@@ -2798,7 +2847,7 @@ export const riffwaveApi = {
     squashMode = false
   ): Promise<string> {
     return callBackend("git_commit_fixup", { workspacePath, targetOid, squashMode }, () => {
-      throw new Error("创建 Fixup/Squash 提交需在 Tauri 桌面端中执行。");
+      throw new Error(t("创建 Fixup/Squash 提交需在 Tauri 桌面端中执行。", "Creating a fixup/squash commit requires the Tauri desktop app."));
     });
   },
 
@@ -2816,14 +2865,14 @@ export const riffwaveApi = {
       "git_stash_push_paths",
       { workspacePath, paths, message: message ?? null, includeUntracked },
       () => {
-        throw new Error("贮藏选中文件需在 Tauri 桌面端中执行。");
+        throw new Error(t("贮藏选中文件需在 Tauri 桌面端中执行。", "Stashing selected files requires the Tauri desktop app."));
       }
     );
   },
 
   async gitClearStashes(workspacePath: string): Promise<GitRepoStatus> {
     return callBackend("git_clear_stashes", { workspacePath }, () => {
-      throw new Error("清空贮藏栈需在 Tauri 桌面端中执行。");
+      throw new Error(t("清空贮藏栈需在 Tauri 桌面端中执行。", "Clearing all stashes requires the Tauri desktop app."));
     });
   },
 
@@ -2833,7 +2882,7 @@ export const riffwaveApi = {
     theirs: boolean
   ): Promise<GitRepoStatus> {
     return callBackend("git_accept_conflict_side", { workspacePath, filePath, theirs }, () => {
-      throw new Error("解决冲突需在 Tauri 桌面端中执行。");
+      throw new Error(t("解决冲突需在 Tauri 桌面端中执行。", "Resolving conflicts requires the Tauri desktop app."));
     });
   },
 
@@ -2852,7 +2901,7 @@ export const riffwaveApi = {
     cached = false
   ): Promise<GitPatchApplyResult> {
     return callBackend("git_apply_patch", { workspacePath, patchText, checkOnly, cached }, () => {
-      throw new Error("应用 Patch 需在 Tauri 桌面端中执行。");
+      throw new Error(t("应用 Patch 需在 Tauri 桌面端中执行。", "Applying a patch requires the Tauri desktop app."));
     });
   },
 
@@ -2862,7 +2911,7 @@ export const riffwaveApi = {
     localExclude = false
   ): Promise<string> {
     return callBackend("git_add_ignore_rule", { workspacePath, pattern, localExclude }, () => {
-      throw new Error("写入忽略规则需在 Tauri 桌面端中执行。");
+      throw new Error(t("写入忽略规则需在 Tauri 桌面端中执行。", "Adding ignore rules requires the Tauri desktop app."));
     });
   },
 
@@ -2876,7 +2925,7 @@ export const riffwaveApi = {
     value: string
   ): Promise<GitRepoConfigSnapshot> {
     return callBackend("git_set_repo_config", { workspacePath, key, value }, () => {
-      throw new Error("修改 Git 配置需在 Tauri 桌面端中执行。");
+      throw new Error(t("修改 Git 配置需在 Tauri 桌面端中执行。", "Updating Git config requires the Tauri desktop app."));
     });
   },
 
@@ -3003,7 +3052,7 @@ export const riffwaveApi = {
 
   async opsTestConnection(hostId: string): Promise<ConnectionTestResultDto> {
     return callBackend("ops_test_connection", { hostId }, () => {
-      throw new Error("SSH 连接测试需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("SSH 连接测试需在 Tauri 桌面端运行（pnpm tauri dev）。", "SSH connection testing requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3012,7 +3061,7 @@ export const riffwaveApi = {
       available: false,
       location: "SSH Agent",
       keys: [],
-      error: "SSH Agent 探测需在 Tauri 桌面端运行（pnpm tauri dev）。",
+      error: t("SSH Agent 探测需在 Tauri 桌面端运行（pnpm tauri dev）。", "SSH Agent probing requires the Tauri desktop app (pnpm tauri dev)."),
     }));
   },
 
@@ -3058,7 +3107,7 @@ export const riffwaveApi = {
     rows = 28
   ): Promise<SshShellSessionDto> {
     return callBackend("ops_shell_open", { hostId, cols, rows }, () => {
-      throw new Error("交互式 SSH PTY 终端需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("交互式 SSH PTY 终端需在 Tauri 桌面端运行（pnpm tauri dev）。", "Interactive SSH PTY terminal requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3108,7 +3157,7 @@ export const riffwaveApi = {
 
   async opsKillProcess(hostId: string, pid: number, force = false): Promise<void> {
     return callBackend("ops_kill_process", { hostId, pid, force }, () => {
-      throw new Error("结束远程进程需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("结束远程进程需在 Tauri 桌面端运行（pnpm tauri dev）。", "Killing remote processes requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3118,13 +3167,13 @@ export const riffwaveApi = {
     action: "restart" | "start" | "stop"
   ): Promise<string> {
     return callBackend("ops_container_action", { hostId, containerName, action }, () => {
-      throw new Error("操作远程 Docker 容器需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("操作远程 Docker 容器需在 Tauri 桌面端运行（pnpm tauri dev）。", "Managing remote Docker containers requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async opsExecSsh(hostId: string, command: string): Promise<SshExecResult> {
     return callBackend("ops_exec_ssh", { hostId, command }, () => {
-      throw new Error("纯 Rust russh SSH 终端需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+      throw new Error(t("纯 Rust russh SSH 终端需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。", "Rust russh SSH requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3159,12 +3208,15 @@ export const riffwaveApi = {
       id: `diag-ops-${Date.now()}`,
       source: "ops_log_error",
       severity: "critical",
-      title: `服务器线上报错：${hostName} / ${service}`,
-      summary: `已捕获 ${service} 服务报错日志。`,
+      title: t(`服务器线上报错：${hostName} / ${service}`, `Server error: ${hostName} / ${service}`),
+      summary: t(`已捕获 ${service} 服务报错日志。`, `Captured error logs from ${service}.`),
       createdAt: new Date().toLocaleTimeString(),
       metadata: { server: hostName, service },
       rawExcerpt: excerpt,
-      suggestedPromptZh: `生产服务器 ${hostName} 的 ${service} 服务出现如下报错日志，请分析根因并给出修复方案：\n\n${excerpt}`,
+      suggestedPromptZh: t(
+        `生产服务器 ${hostName} 的 ${service} 服务出现如下报错日志，请分析根因并给出修复方案：\n\n${excerpt}`,
+        `Service ${service} on server ${hostName} produced the following error logs. Please analyze the root cause and suggest a fix:\n\n${excerpt}`
+      ),
     }));
   },
 
@@ -3174,13 +3226,13 @@ export const riffwaveApi = {
 
   async opsSftpMkdir(hostId: string, remotePath: string): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_mkdir", { hostId, remotePath }, () => {
-      throw new Error("纯 Rust russh-sftp 创建远程目录需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+      throw new Error(t("纯 Rust russh-sftp 创建远程目录需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。", "Creating remote directories via SFTP requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
   async opsSftpTouch(hostId: string, remotePath: string): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_touch", { hostId, remotePath }, () => {
-      throw new Error("创建远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("创建远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Creating remote files requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3190,7 +3242,7 @@ export const riffwaveApi = {
     recursive: boolean
   ): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_delete", { hostId, remotePath, recursive }, () => {
-      throw new Error("删除远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("删除远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Deleting remote paths requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3200,7 +3252,7 @@ export const riffwaveApi = {
     newPath: string
   ): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_rename", { hostId, oldPath, newPath }, () => {
-      throw new Error("重命名远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("重命名远程路径需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Renaming remote paths requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3210,19 +3262,19 @@ export const riffwaveApi = {
     mode: number
   ): Promise<SftpEntry[]> {
     return callBackend("ops_sftp_chmod", { hostId, remotePath, mode }, () => {
-      throw new Error("修改远程文件权限需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("修改远程文件权限需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Changing remote file permissions requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
   async opsSftpPreviewFile(hostId: string, remotePath: string): Promise<RemoteFilePreviewDto> {
     return callBackend("ops_sftp_preview_file", { hostId, remotePath }, () => {
-      throw new Error("预览远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("预览远程文件需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Previewing remote files requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
   async opsSftpReadText(hostId: string, remotePath: string): Promise<string> {
     return callBackend("ops_sftp_read_text", { hostId, remotePath }, () => {
-      throw new Error("读取远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("读取远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Reading remote text files requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3232,7 +3284,7 @@ export const riffwaveApi = {
     content: string
   ): Promise<number> {
     return callBackend("ops_sftp_write_text", { hostId, remotePath, content }, () => {
-      throw new Error("保存远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。");
+      throw new Error(t("保存远程文本文件需要 Tauri 桌面端运行时（pnpm tauri dev）。", "Saving remote text files requires the Tauri desktop runtime (pnpm tauri dev)."));
     });
   },
 
@@ -3247,7 +3299,7 @@ export const riffwaveApi = {
       "ops_sftp_upload",
       { hostId, workspacePath, localRelativePath, remotePath, transferId: transferId ?? null },
       () => {
-        throw new Error("纯 Rust russh-sftp 文件上传需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+        throw new Error(t("纯 Rust russh-sftp 文件上传需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。", "SFTP upload requires the Tauri desktop runtime (pnpm tauri dev)."));
       }
     );
   },
@@ -3263,7 +3315,7 @@ export const riffwaveApi = {
       "ops_sftp_download",
       { hostId, remotePath, workspacePath, localRelativePath, transferId: transferId ?? null },
       () => {
-        throw new Error("纯 Rust russh-sftp 文件下载需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。");
+        throw new Error(t("纯 Rust russh-sftp 文件下载需要 Tauri 桌面端运行时，请运行 pnpm tauri dev。", "SFTP download requires the Tauri desktop runtime (pnpm tauri dev)."));
       }
     );
   },
@@ -3290,7 +3342,7 @@ export const riffwaveApi = {
 
   async opsTunnelStart(hostId: string, ruleId: string): Promise<TunnelRuntimeDto[]> {
     return callBackend("ops_tunnel_start", { hostId, ruleId }, () => {
-      throw new Error("启动 SSH 端口转发需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("启动 SSH 端口转发需在 Tauri 桌面端运行（pnpm tauri dev）。", "Starting SSH port forwarding requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3328,7 +3380,7 @@ export const riffwaveApi = {
 
   async opsRunRecipe(recipeId: string): Promise<DeployRecipeDto> {
     return callBackend("ops_run_recipe", { recipeId }, () => {
-      throw new Error("执行远程部署配方依赖纯 Rust russh 引擎，请运行 pnpm tauri dev 启动 Tauri 桌面端。");
+      throw new Error(t("执行远程部署配方依赖纯 Rust russh 引擎，请运行 pnpm tauri dev 启动 Tauri 桌面端。", "Running deploy recipes requires the Tauri desktop russh engine (pnpm tauri dev)."));
     });
   },
 
@@ -3431,31 +3483,31 @@ export const riffwaveApi = {
 
   async opsMcpUpdateSettings(settings: OpsMcpSettingsDto): Promise<OpsMcpStatusDto> {
     return callBackend("ops_mcp_update_settings", { settings }, () => {
-      throw new Error("MCP 服务设置需在 Tauri 桌面端保存（pnpm tauri dev）。");
+      throw new Error(t("MCP 服务设置需在 Tauri 桌面端保存（pnpm tauri dev）。", "Saving MCP server settings requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async opsMcpStartServer(): Promise<OpsMcpStatusDto> {
     return callBackend("ops_mcp_start_server", {}, () => {
-      throw new Error("嵌入式 MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。");
+      throw new Error(t("嵌入式 MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。", "Starting the embedded MCP HTTP server requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async opsMcpStopServer(): Promise<OpsMcpStatusDto> {
     return callBackend("ops_mcp_stop_server", {}, () => {
-      throw new Error("嵌入式 MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。");
+      throw new Error(t("嵌入式 MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。", "Stopping the embedded MCP HTTP server requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async opsMcpRotateToken(): Promise<OpsMcpStatusDto> {
     return callBackend("ops_mcp_rotate_token", {}, () => {
-      throw new Error("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。", "Token rotation requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async opsMcpRevealToken(): Promise<string> {
     return callBackend("ops_mcp_reveal_token", {}, () => {
-      throw new Error("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。", "Reading the token requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3474,7 +3526,7 @@ export const riffwaveApi = {
     args: Record<string, unknown>
   ): Promise<unknown> {
     return callBackend("ops_mcp_test_tool", { toolName, arguments: args }, () => {
-      throw new Error("MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。", "MCP tool playground requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3517,7 +3569,7 @@ export const riffwaveApi = {
     return callBackend("db_test_connection", { connectionId }, () => ({
       ok: false,
       latencyMs: 0,
-      error: "浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。",
+      error: t("浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。", "Browser preview mode cannot open database sockets. Run `pnpm tauri dev` to start the desktop app."),
     }));
   },
 
@@ -3527,7 +3579,7 @@ export const riffwaveApi = {
     return callBackend("db_test_connection_draft", { connection }, () => ({
       ok: false,
       latencyMs: 0,
-      error: "浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。",
+      error: t("浏览器预览模式无法建立数据库 Socket 连接，请运行 pnpm tauri dev 启动桌面端。", "Browser preview mode cannot open database sockets. Run `pnpm tauri dev` to start the desktop app."),
     }));
   },
 
@@ -3540,7 +3592,7 @@ export const riffwaveApi = {
       "db_get_schema_tree",
       { connectionId, database: database || null },
       () => {
-        throw new Error("读取数据库 Schema 需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("读取数据库 Schema 需在 Tauri 桌面端运行（pnpm tauri dev）。", "Reading database schema requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3559,7 +3611,7 @@ export const riffwaveApi = {
         table,
       },
       () => {
-        throw new Error("读取表结构需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("读取表结构需在 Tauri 桌面端运行（pnpm tauri dev）。", "Describing table structure requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3569,7 +3621,7 @@ export const riffwaveApi = {
     request: DbTableDataRequestDto
   ): Promise<DbQueryResultDto> {
     return callBackend("db_fetch_table_data", { connectionId, request }, () => {
-      throw new Error("浏览表数据需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("浏览表数据需在 Tauri 桌面端运行（pnpm tauri dev）。", "Browsing table data requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3589,7 +3641,7 @@ export const riffwaveApi = {
         mutation,
       },
       () => {
-        throw new Error("修改表数据需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("修改表数据需在 Tauri 桌面端运行（pnpm tauri dev）。", "Mutating table rows requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3608,7 +3660,7 @@ export const riffwaveApi = {
         maxRows: opts?.maxRows ?? 500,
       },
       () => {
-        throw new Error("执行数据库查询需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("执行数据库查询需在 Tauri 桌面端运行（pnpm tauri dev）。", "Executing database queries requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3622,7 +3674,7 @@ export const riffwaveApi = {
       "db_explain_query",
       { connectionId, database: database ?? null, query },
       () => {
-        throw new Error("EXPLAIN 分析需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("EXPLAIN 分析需在 Tauri 桌面端运行（pnpm tauri dev）。", "EXPLAIN analysis requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3672,7 +3724,7 @@ export const riffwaveApi = {
       "db_redis_scan_keys",
       { connectionId, dbIndex, pattern, cursor, count },
       () => {
-        throw new Error("Redis 浏览需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("Redis 浏览需在 Tauri 桌面端运行（pnpm tauri dev）。", "Browsing Redis keys requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3686,26 +3738,26 @@ export const riffwaveApi = {
       "db_redis_get_key",
       { connectionId, dbIndex, key },
       () => {
-        throw new Error("Redis 键值读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("Redis 键值读取需在 Tauri 桌面端运行（pnpm tauri dev）。", "Reading Redis keys requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
 
   async dbRedisSetKey(connectionId: string, input: RedisSetKeyInputDto): Promise<void> {
     return callBackend("db_redis_set_key", { connectionId, input }, () => {
-      throw new Error("Redis 写入需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("Redis 写入需在 Tauri 桌面端运行（pnpm tauri dev）。", "Writing Redis keys requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbRedisDeleteKey(connectionId: string, dbIndex: number, key: string): Promise<number> {
     return callBackend("db_redis_delete_key", { connectionId, dbIndex, key }, () => {
-      throw new Error("Redis 删除需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("Redis 删除需在 Tauri 桌面端运行（pnpm tauri dev）。", "Deleting Redis keys requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbRedisExec(connectionId: string, dbIndex: number, command: string): Promise<unknown> {
     return callBackend("db_redis_exec", { connectionId, dbIndex, command }, () => {
-      throw new Error("Redis 命令执行需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("Redis 命令执行需在 Tauri 桌面端运行（pnpm tauri dev）。", "Executing Redis commands requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3714,7 +3766,7 @@ export const riffwaveApi = {
     request: MongoQueryRequestDto
   ): Promise<DbQueryResultDto> {
     return callBackend("db_mongo_query", { connectionId, request }, () => {
-      throw new Error("MongoDB 查询需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("MongoDB 查询需在 Tauri 桌面端运行（pnpm tauri dev）。", "MongoDB queries require the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3723,7 +3775,7 @@ export const riffwaveApi = {
     request: MongoMutateRequestDto
   ): Promise<unknown> {
     return callBackend("db_mongo_mutate", { connectionId, request }, () => {
-      throw new Error("MongoDB 文档写入需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("MongoDB 文档写入需在 Tauri 桌面端运行（pnpm tauri dev）。", "MongoDB document writes require the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3778,7 +3830,7 @@ export const riffwaveApi = {
       "db_fetch_metrics",
       { connectionId, database: database ?? null },
       () => {
-        throw new Error("采集数据库监控指标需在 Tauri 桌面端运行（pnpm tauri dev）。");
+        throw new Error(t("采集数据库监控指标需在 Tauri 桌面端运行（pnpm tauri dev）。", "Collecting database metrics requires the Tauri desktop app (pnpm tauri dev)."));
       }
     );
   },
@@ -3805,8 +3857,11 @@ export const riffwaveApi = {
         id: `diag-db-${Date.now()}`,
         source: "db_query_error",
         severity: "error",
-        title: `数据库查询异常：${payload.connectionName} (${payload.engine}${payload.database ? `/${payload.database}` : ""})`,
-        summary: `连接 ${payload.connectionName} 执行查询失败。`,
+        title: t(
+          `数据库查询异常：${payload.connectionName} (${payload.engine}${payload.database ? `/${payload.database}` : ""})`,
+          `Database query error: ${payload.connectionName} (${payload.engine}${payload.database ? `/${payload.database}` : ""})`
+        ),
+        summary: t(`连接 ${payload.connectionName} 执行查询失败。`, `Query failed on connection ${payload.connectionName}.`),
         createdAt: new Date().toLocaleTimeString(),
         metadata: {
           connection: payload.connectionName,
@@ -3816,7 +3871,10 @@ export const riffwaveApi = {
           ...(payload.schemaHint ? { schemaHint: payload.schemaHint } : {}),
         },
         rawExcerpt: payload.errorMessage,
-        suggestedPromptZh: `请诊断并修复连接 \`${payload.connectionName}\`（引擎 \`${payload.engine}\`）上执行失败的查询：\n\n\`\`\`sql\n${payload.query}\n\`\`\`\n\n错误信息：\n\`\`\`\n${payload.errorMessage}\n\`\`\``,
+        suggestedPromptZh: t(
+          `请诊断并修复连接 \`${payload.connectionName}\`（引擎 \`${payload.engine}\`）上执行失败的查询：\n\n\`\`\`sql\n${payload.query}\n\`\`\`\n\n错误信息：\n\`\`\`\n${payload.errorMessage}\n\`\`\``,
+          `Please diagnose and fix the failed query on connection \`${payload.connectionName}\` (engine \`${payload.engine}\`):\n\n\`\`\`sql\n${payload.query}\n\`\`\`\n\nError:\n\`\`\`\n${payload.errorMessage}\n\`\`\``
+        ),
       })
     );
   },
@@ -3888,31 +3946,31 @@ export const riffwaveApi = {
 
   async dbMcpUpdateSettings(settings: DbMcpSettingsDto): Promise<DbMcpStatusDto> {
     return callBackend("db_mcp_update_settings", { settings }, () => {
-      throw new Error("DB MCP 设置需在 Tauri 桌面端保存（pnpm tauri dev）。");
+      throw new Error(t("DB MCP 设置需在 Tauri 桌面端保存（pnpm tauri dev）。", "Saving DB MCP settings requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbMcpStartServer(): Promise<DbMcpStatusDto> {
     return callBackend("db_mcp_start_server", {}, () => {
-      throw new Error("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。");
+      throw new Error(t("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端启动（pnpm tauri dev）。", "Starting the embedded DB MCP HTTP server requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbMcpStopServer(): Promise<DbMcpStatusDto> {
     return callBackend("db_mcp_stop_server", {}, () => {
-      throw new Error("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。");
+      throw new Error(t("嵌入式 DB MCP HTTP 服务需在 Tauri 桌面端停止（pnpm tauri dev）。", "Stopping the embedded DB MCP HTTP server requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbMcpRotateToken(): Promise<DbMcpStatusDto> {
     return callBackend("db_mcp_rotate_token", {}, () => {
-      throw new Error("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("令牌轮换需在 Tauri 桌面端运行（pnpm tauri dev）。", "Token rotation requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
   async dbMcpRevealToken(): Promise<string> {
     return callBackend("db_mcp_reveal_token", {}, () => {
-      throw new Error("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("令牌读取需在 Tauri 桌面端运行（pnpm tauri dev）。", "Reading the token requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 
@@ -3934,7 +3992,7 @@ export const riffwaveApi = {
     args: Record<string, unknown>
   ): Promise<unknown> {
     return callBackend("db_mcp_test_tool", { toolName, arguments: args }, () => {
-      throw new Error("DB MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。");
+      throw new Error(t("DB MCP 工具调试台需在 Tauri 桌面端运行（pnpm tauri dev）。", "DB MCP tool playground requires the Tauri desktop app (pnpm tauri dev)."));
     });
   },
 };
@@ -4324,14 +4382,14 @@ async function executeBrowserHttpRequest(
   const vars = env?.variables ?? {};
   const rawUrl = interpolateHttpTemplate((spec.url ?? "").trim(), vars);
   if (!rawUrl) {
-    throw new Error("请求 URL 不能为空，请填写有效的 http:// 或 https:// 地址。");
+    throw new Error(t("请求 URL 不能为空，请填写有效的 http:// 或 https:// 地址。", "Request URL cannot be empty. Enter a valid http:// or https:// URL."));
   }
 
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(rawUrl);
   } catch {
-    throw new Error(`请求 URL 格式无效：${rawUrl}（请检查协议前缀或环境变量模板是否正确配置）。`);
+    throw new Error(t(`请求 URL 格式无效：${rawUrl}（请检查协议前缀或环境变量模板是否正确配置）。`, `Invalid request URL: ${rawUrl} (check the protocol prefix or environment variables).`));
   }
 
   for (const param of spec.params ?? []) {
@@ -4352,7 +4410,7 @@ async function executeBrowserHttpRequest(
     try {
       headers.append(key, value);
     } catch {
-      throw new Error(`请求头「${key}」名称或值包含非法字符，请检查后重试。`);
+      throw new Error(t(`请求头「${key}」名称或值包含非法字符，请检查后重试。`, `Header "${key}" contains invalid characters.`));
     }
   }
 
@@ -4416,7 +4474,7 @@ async function executeBrowserHttpRequest(
       }
     }
 
-    const timestamp = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    const timestamp = new Date().toLocaleTimeString(t("zh-CN", "en-US"), { hour12: false });
     const historyItem: HttpHistoryItem = {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp,
@@ -4435,7 +4493,7 @@ async function executeBrowserHttpRequest(
             source: "http_failure",
             severity: resp.status >= 500 ? "error" : "warning",
             title: `HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""} · ${spec.method} ${parsedUrl.pathname}`,
-            summary: `请求 ${finalUrl} 返回状态码 ${resp.status}，耗时 ${durationMs} ms。`,
+            summary: t(`请求 ${finalUrl} 返回状态码 ${resp.status}，耗时 ${durationMs} ms。`, `Request to ${finalUrl} returned status ${resp.status} in ${durationMs} ms.`),
             createdAt: timestamp,
             metadata: {
               method: spec.method,
@@ -4445,7 +4503,10 @@ async function executeBrowserHttpRequest(
               contentType,
             },
             rawExcerpt: bodyPretty.slice(0, 2000),
-            suggestedPromptZh: `API 请求 ${spec.method} ${finalUrl} 返回了 HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""}（耗时 ${durationMs} ms）。请分析响应内容并排查后端代码中的错误原因：\n\n${bodyPretty.slice(0, 1500)}`,
+            suggestedPromptZh: t(
+              `API 请求 ${spec.method} ${finalUrl} 返回了 HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""}（耗时 ${durationMs} ms）。请分析响应内容并排查后端代码中的错误原因：\n\n${bodyPretty.slice(0, 1500)}`,
+              `API request ${spec.method} ${finalUrl} returned HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""} (${durationMs} ms). Please analyze the response and investigate the backend error:\n\n${bodyPretty.slice(0, 1500)}`
+            ),
           }
         : undefined;
 
@@ -4462,12 +4523,15 @@ async function executeBrowserHttpRequest(
     };
   } catch (err) {
     if (timedOut) {
-      throw new Error(`请求超时（超过 ${timeoutMs} ms）：${finalUrl}`);
+      throw new Error(t(`请求超时（超过 ${timeoutMs} ms）：${finalUrl}`, `Request timed out after ${timeoutMs} ms: ${finalUrl}`));
     }
     const msg = err instanceof Error ? err.message : String(err);
     if (err instanceof TypeError || /fetch|network|cors/i.test(msg)) {
       throw new Error(
-        `浏览器预览模式直发请求 ${finalUrl} 被跨域策略（CORS）或网络拦截；请运行 pnpm tauri dev 启动桌面端，使用 Rust 原生 reqwest 引擎无 CORS 限制发包。`
+        t(
+          `浏览器预览模式直发请求 ${finalUrl} 被跨域策略（CORS）或网络拦截；请运行 pnpm tauri dev 启动桌面端，使用 Rust 原生 reqwest 引擎无 CORS 限制发包。`,
+          `Direct request to ${finalUrl} in browser preview was blocked by CORS or network rules. Run \`pnpm tauri dev\` to send requests without CORS restrictions.`
+        )
       );
     }
     throw err;
@@ -4515,7 +4579,7 @@ async function runBrowserDirectCompletion(
       const inputTokens = Number(json?.usage?.input_tokens ?? 0);
       const outputTokens = Number(json?.usage?.output_tokens ?? 0);
       return {
-        reply: text || "（模型返回了空内容）",
+        reply: text || t("（模型返回了空内容）", "(Empty response from model)"),
         model: json.model || model,
         inputTokens,
         outputTokens,
@@ -4524,7 +4588,10 @@ async function runBrowserDirectCompletion(
     }
 
     if (prov.protocol === "gemini_generate") {
-      const url = `${base}/models/${encodeURIComponent(model)}:generateContent${prov.rawApiKey ? `?key=${encodeURIComponent(prov.rawApiKey)}` : ""}`;
+      const url = `${base}/models/${encodeURIComponent(model)}:generateContent`;
+      if (prov.rawApiKey) {
+        headers["x-goog-api-key"] = prov.rawApiKey;
+      }
       const resp = await fetch(url, {
         method: "POST",
         headers,
@@ -4552,7 +4619,7 @@ async function runBrowserDirectCompletion(
       const inputTokens = Number(json?.usageMetadata?.promptTokenCount ?? 0);
       const outputTokens = Number(json?.usageMetadata?.candidatesTokenCount ?? 0);
       return {
-        reply: text || "（模型返回了空内容）",
+        reply: text || t("（模型返回了空内容）", "(Empty response from model)"),
         model,
         inputTokens,
         outputTokens,
@@ -4608,7 +4675,7 @@ async function runBrowserDirectCompletion(
     const inputTokens = Number(json?.usage?.prompt_tokens ?? json?.usage?.input_tokens ?? 0);
     const outputTokens = Number(json?.usage?.completion_tokens ?? json?.usage?.output_tokens ?? 0);
     return {
-      reply: reply || "（模型返回了空内容）",
+      reply: reply || t("（模型返回了空内容）", "(Empty response from model)"),
       model: json.model || model,
       inputTokens,
       outputTokens,
@@ -4617,7 +4684,10 @@ async function runBrowserDirectCompletion(
   } catch (err) {
     if (err instanceof TypeError && /fetch/i.test(err.message)) {
       throw new Error(
-        `浏览器直连 ${base} 被跨域策略（CORS）或网络拦截；在 Tauri 桌面端中运行将由 Rust 原生引擎直发请求，天然无 CORS 限制。`
+        t(
+          `浏览器直连 ${base} 被跨域策略（CORS）或网络拦截；在 Tauri 桌面端中运行将由 Rust 原生引擎直发请求，天然无 CORS 限制。`,
+          `Direct browser request to ${base} was blocked by CORS or network rules. Run the Tauri desktop app to bypass CORS via the Rust engine.`
+        )
       );
     }
     throw err;

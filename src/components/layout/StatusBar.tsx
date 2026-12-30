@@ -19,9 +19,9 @@ import { setStatusBarGitSlot, useActiveEditorStatus } from "@/lib/editor-status-
 import { useKeymap } from "@/context/KeymapContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
 import { isAbsoluteFilePath } from "@/lib/file-path";
-import { useI18n } from "@/lib/i18n";
+import { getThemePresetCopy, useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
-import { THEME_PRESETS, type SymbolItem } from "@/types/riffwave";
+import { type SymbolItem } from "@/types/riffwave";
 import { getLanguageDotColor, getSymbolKindBadge } from "@/components/workspaces/code-diff/types";
 import { GitRepoPicker } from "@/components/workspaces/git-pro/GitRepoPicker";
 
@@ -60,7 +60,7 @@ export function StatusBar() {
     updateSnapshot,
   } = useWorkbench();
   const { presetShortName, conflicts } = useKeymap();
-  const { tr } = useI18n();
+  const { lang, tr } = useI18n();
   const activeEditorStatus = useActiveEditorStatus();
 
   const [popover, setPopover] = useState<BreadcrumbPopover>(null);
@@ -168,7 +168,7 @@ export function StatusBar() {
 
   if (!preferences.showStatusBar) return null;
 
-  const presetName = THEME_PRESETS.find((p) => p.id === themePreset)?.name ?? "玄曜石墨";
+  const presetName = getThemePresetCopy(themePreset, lang).name;
   const readyCount = providers.filter(
     (p) => p.enabled && (p.hasApiKey || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(p.baseUrl))
   ).length;
@@ -200,7 +200,7 @@ export function StatusBar() {
                     );
                   }}
                   className="px-1 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
-                  title="查看项目根目录文件"
+                  title={tr("查看项目根目录文件", "Browse project root files")}
                 >
                   {projectName}
                 </button>
@@ -248,8 +248,14 @@ export function StatusBar() {
                       }
                       title={
                         isLast
-                          ? `点击查看 ${seg} 中的类、方法与符号大纲`
-                          : `点击快速切换目录 ${dirPrefix} 下的文件`
+                          ? tr(
+                              `点击查看 ${seg} 中的类、方法与符号大纲`,
+                              `View symbols and outline in ${seg}`
+                            )
+                          : tr(
+                              `点击快速切换目录 ${dirPrefix} 下的文件`,
+                              `Browse files in ${dirPrefix}`
+                            )
                       }
                     >
                       {seg}
@@ -260,7 +266,7 @@ export function StatusBar() {
             })}
           </>
         ) : !hasWorkspace ? (
-          <span>无项目 · Scratchpad 对话模式</span>
+          <span>{tr("无项目 · Scratchpad 对话模式", "Scratchpad · No project open")}</span>
         ) : null}
       </div>
 
@@ -272,7 +278,10 @@ export function StatusBar() {
               type="button"
               onClick={() => setPopover((prev) => (prev?.kind === "symbols" ? null : { kind: "symbols" }))}
               className="hover:text-[var(--text-primary)] cursor-pointer"
-              title={`当前第 ${activeEditorStatus.line} 行，第 ${activeEditorStatus.col} 列（共 ${activeEditorStatus.totalLines} 行）· 点击打开符号大纲`}
+              title={tr(
+                `当前第 ${activeEditorStatus.line} 行，第 ${activeEditorStatus.col} 列（共 ${activeEditorStatus.totalLines} 行）· 点击打开符号大纲`,
+                `Ln ${activeEditorStatus.line}, Col ${activeEditorStatus.col} (${activeEditorStatus.totalLines} lines) · Click for symbol outline`
+              )}
             >
               {activeEditorStatus.line}:{activeEditorStatus.col}
             </button>
@@ -321,7 +330,10 @@ export function StatusBar() {
             type="button"
             onClick={() => setActiveTab("git")}
             className="flex items-center gap-1 px-1 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title={`当前分支：${gitStatus.branch}（点击切换至变更面板）`}
+            title={tr(
+              `当前分支：${gitStatus.branch}（点击切换至变更面板）`,
+              `Current branch: ${gitStatus.branch} (click to open Git view)`
+            )}
           >
             <GitBranch className="w-3 h-3 text-[var(--accent-primary)]" />
             <span className="max-w-[96px] truncate text-[var(--text-secondary)]">
@@ -447,12 +459,18 @@ export function StatusBar() {
             className="relative p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             title={
               gatewayStatus?.running
-                ? `本地网关运行中 :${gatewayStatus.port} · ${readyCount} 个模型就绪（点击配置）`
+                ? tr(
+                    `本地网关运行中 :${gatewayStatus.port} · ${readyCount} 个模型就绪（点击配置）`,
+                    `Local gateway running :${gatewayStatus.port} · ${readyCount} provider(s) ready (click to configure)`
+                  )
                 : readyCount > 0
-                  ? `${readyCount} 个模型供应商就绪（点击配置）`
-                  : "未配置模型供应商（点击设置）"
+                  ? tr(
+                      `${readyCount} 个模型供应商就绪（点击配置）`,
+                      `${readyCount} model provider(s) ready (click to configure)`
+                    )
+                  : tr("未配置模型供应商（点击设置）", "No model providers configured (click to set up)")
             }
-            aria-label="模型与路由设置"
+            aria-label={tr("模型与路由设置", "Model & Routing Settings")}
           >
             <Cpu className="w-3.5 h-3.5" />
             <span
@@ -470,8 +488,11 @@ export function StatusBar() {
             type="button"
             onClick={() => openSettings("keymap")}
             className="relative p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title={`键位方案：${presetShortName}${conflicts.length > 0 ? `（${conflicts.length} 处冲突）` : ""}（点击设置）`}
-            aria-label="快捷键设置"
+            title={tr(
+              `键位方案：${presetShortName}${conflicts.length > 0 ? `（${conflicts.length} 处冲突）` : ""}（点击设置）`,
+              `Keymap: ${presetShortName}${conflicts.length > 0 ? ` (${conflicts.length} conflict(s))` : ""} (click to configure)`
+            )}
+            aria-label={tr("快捷键设置", "Keymap Settings")}
           >
             <Keyboard className="w-3.5 h-3.5" />
             {conflicts.length > 0 && (
@@ -486,8 +507,8 @@ export function StatusBar() {
             type="button"
             onClick={() => openSettings("appearance")}
             className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            title={`当前主题：${presetName}（点击切换）`}
-            aria-label="外观与主题设置"
+            title={tr(`当前主题：${presetName}（点击切换）`, `Theme: ${presetName} (click to switch)`)}
+            aria-label={tr("外观与主题设置", "Appearance & Theme Settings")}
           >
             <Palette className="w-3.5 h-3.5" />
           </button>
@@ -523,13 +544,18 @@ export function StatusBar() {
                 <>
                   <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
                   <span className="truncate">
-                    {pathSegments[pathSegments.length - 1]} · 类与方法大纲 ({symbols.length})
+                    {tr(
+                      `${pathSegments[pathSegments.length - 1]} · 类与方法大纲 (${symbols.length})`,
+                      `${pathSegments[pathSegments.length - 1]} · Outline (${symbols.length})`
+                    )}
                   </span>
                 </>
               ) : (
                 <>
                   <Folder className="w-3.5 h-3.5 text-[var(--accent-cyan)] shrink-0" />
-                  <span className="truncate">{popover.label} 目录文件</span>
+                  <span className="truncate">
+                    {tr(`${popover.label} 目录文件`, `Files in ${popover.label}`)}
+                  </span>
                 </>
               )}
             </div>
@@ -551,7 +577,9 @@ export function StatusBar() {
                 value={popSearch}
                 onChange={(e) => setPopSearch(e.target.value)}
                 placeholder={
-                  popover.kind === "symbols" ? "搜索类、方法、函数或字段..." : "筛选当前目录文件..."
+                  popover.kind === "symbols"
+                    ? tr("搜索类、方法、函数或字段...", "Search classes, methods, functions, or fields...")
+                    : tr("筛选当前目录文件...", "Filter files in folder...")
                 }
                 className="rw-input w-full pl-6 pr-5 py-1 text-footnote font-sans"
               />
@@ -562,11 +590,13 @@ export function StatusBar() {
             {popover.kind === "symbols" ? (
               loadingSymbols ? (
                 <div className="py-6 text-center text-footnote font-sans text-[var(--text-muted)]">
-                  正在解析文件结构符号...
+                  {tr("正在解析文件结构符号...", "Parsing file symbols...")}
                 </div>
               ) : filteredSymbols.length === 0 ? (
                 <div className="py-6 text-center text-footnote font-sans text-[var(--text-muted)]">
-                  {symbols.length === 0 ? "当前文件未解析出类或方法符号" : "无匹配符号"}
+                  {symbols.length === 0
+                    ? tr("当前文件未解析出类或方法符号", "No symbols found in this file")
+                    : tr("无匹配符号", "No matching symbols")}
                 </div>
               ) : (
                 filteredSymbols.map((sym, idx) => {
@@ -582,7 +612,10 @@ export function StatusBar() {
                       }}
                       className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2 cursor-pointer transition-colors"
                       style={isNearLine ? { backgroundColor: "var(--bg-selected)" } : undefined}
-                      title={`${sym.kind}: ${sym.name}${sym.detail ? ` — ${sym.detail}` : ""} (第 ${sym.line} 行)`}
+                      title={tr(
+                        `${sym.kind}: ${sym.name}${sym.detail ? ` — ${sym.detail}` : ""} (第 ${sym.line} 行)`,
+                        `${sym.kind}: ${sym.name}${sym.detail ? ` — ${sym.detail}` : ""} (Line ${sym.line})`
+                      )}
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <span
@@ -607,7 +640,7 @@ export function StatusBar() {
               )
             ) : dirFiles.length === 0 ? (
               <div className="py-6 text-center text-footnote font-sans text-[var(--text-muted)]">
-                该目录下暂无匹配文件
+                {tr("该目录下暂无匹配文件", "No matching files in this folder")}
               </div>
             ) : (
               dirFiles.map((filePath) => {

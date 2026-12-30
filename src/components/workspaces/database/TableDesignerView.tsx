@@ -13,6 +13,7 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DbConnectionProfileDto,
@@ -110,6 +111,7 @@ export function TableDesignerView({
   onDirtyChange,
   onNotify,
 }: TableDesignerViewProps) {
+  const { tr } = useI18n();
   const [subTab, setSubTab] = useState<DesignerTab>("fields");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -195,11 +197,11 @@ export function TableDesignerView({
       });
       hydrateFromStructure(st);
     } catch (err) {
-      onNotify("error", "加载表设计结构失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("加载表设计结构失败", "Failed to load table design"), err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [connection.database, connection.id, hydrateFromStructure, onNotify, target.database, target.name, target.schema]);
+  }, [connection.database, connection.id, hydrateFromStructure, onNotify, target.database, target.name, target.schema, tr]);
 
   useEffect(() => {
     void loadStructure();
@@ -309,9 +311,10 @@ export function TableDesignerView({
         );
       }
     }
-    // 8. Table comment
+    // 8. Table comment (skip unsupported engines)
     if (tableCommentDraft.trim()) {
-      stmts.push(buildTableCommentSql(connection.engine, schema, baseTable, tableCommentDraft));
+      const cmtSql = buildTableCommentSql(connection.engine, schema, baseTable, tableCommentDraft);
+      if (cmtSql) stmts.push(cmtSql);
     }
     // 9. Table rename (always last!)
     if (tableNameDraft.trim() && tableNameDraft.trim() !== orig.table) {
@@ -325,25 +328,51 @@ export function TableDesignerView({
     onDirtyChange?.(isDirty);
   }, [isDirty, onDirtyChange]);
 
+  const [confirmTruncate, setConfirmTruncate] = useState(false);
+
   const handleSave = useCallback(async () => {
     if (connection.readOnly || pendingStatements.length === 0 || saving) return;
     setSaving(true);
+    let executedCount = 0;
+    const renamedTo =
+      orig && tableNameDraft.trim() && tableNameDraft.trim() !== orig.table
+        ? tableNameDraft.trim()
+        : null;
     try {
       for (const sql of pendingStatements) {
         await riffwaveApi.dbExecuteQuery(connection.id, sql, {
           database: target.database ?? connection.database ?? null,
           maxRows: 1,
         });
+        executedCount += 1;
       }
-      onNotify("success", `已保存表设计 (${pendingStatements.length} 条 DDL)`);
+      onNotify("success", tr(`已保存表设计 (${pendingStatements.length} 条 DDL)`, `Table design saved (${pendingStatements.length} DDL)`));
       onSaved();
-      await loadStructure();
+      if (renamedTo) {
+        // Reload using the new renamed table name instead of stale target.name
+        const st = await riffwaveApi.dbDescribeTable(connection.id, renamedTo, {
+          database: target.database ?? connection.database ?? null,
+          schema: target.schema ?? null,
+        });
+        hydrateFromStructure(st);
+      } else {
+        await loadStructure();
+      }
     } catch (err) {
-      onNotify("error", "保存表设计失败", err instanceof Error ? err.message : String(err));
+      onNotify(
+        "error",
+        executedCount > 0
+          ? tr(`保存部分中断（前 ${executedCount}/${pendingStatements.length} 条已执行）`, `Save partially failed (${executedCount}/${pendingStatements.length} executed)`)
+          : tr("保存表设计失败", "Failed to save table design"),
+        err instanceof Error ? err.message : String(err)
+      );
+      if (executedCount > 0) {
+        await loadStructure();
+      }
     } finally {
       setSaving(false);
     }
-  }, [connection.database, connection.id, connection.readOnly, loadStructure, onNotify, onSaved, pendingStatements, saving, target.database]);
+  }, [connection.database, connection.id, connection.readOnly, hydrateFromStructure, loadStructure, onNotify, onSaved, orig, pendingStatements, saving, tableNameDraft, target.database, target.schema, tr]);
 
   // Ctrl+S shortcut
   useEffect(() => {
@@ -374,12 +403,12 @@ export function TableDesignerView({
         database: target.database ?? connection.database ?? null,
         maxRows: 1,
       });
-      onNotify("success", `${label}成功`);
+      onNotify("success", tr(`${label}成功`, `${label} succeeded`));
       onSaved();
       if (isDrop) onDropped?.();
       else await loadStructure();
     } catch (err) {
-      onNotify("error", `${label}失败`, err instanceof Error ? err.message : String(err));
+      onNotify("error", tr(`${label}失败`, `${label} failed`), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -387,7 +416,7 @@ export function TableDesignerView({
     return (
       <div className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-        <span>正在读取表结构设计…</span>
+        <span>{tr("正在读取表结构设计…", "Loading table designer…")}</span>
       </div>
     );
   }
@@ -404,11 +433,11 @@ export function TableDesignerView({
         <div className="flex items-center gap-1 p-0.5 rounded-[var(--radius-xs)] border" style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}>
           {(
             [
-              { id: "fields", label: `字段 (${fields.filter((f) => !f.deleted).length})` },
-              { id: "indexes", label: `索引 (${indexes.filter((i) => !i.deleted).length})` },
-              { id: "fks", label: `外键 (${fks.filter((f) => !f.deleted).length})` },
-              { id: "options", label: "选项" },
-              { id: "sql", label: `SQL 预览${pendingStatements.length ? ` (${pendingStatements.length})` : ""}` },
+              { id: "fields", label: tr(`字段 (${fields.filter((f) => !f.deleted).length})`, `Fields (${fields.filter((f) => !f.deleted).length})`) },
+              { id: "indexes", label: tr(`索引 (${indexes.filter((i) => !i.deleted).length})`, `Indexes (${indexes.filter((i) => !i.deleted).length})`) },
+              { id: "fks", label: tr(`外键 (${fks.filter((f) => !f.deleted).length})`, `Foreign Keys (${fks.filter((f) => !f.deleted).length})`) },
+              { id: "options", label: tr("选项", "Options") },
+              { id: "sql", label: tr(`SQL 预览${pendingStatements.length ? ` (${pendingStatements.length})` : ""}`, `SQL Preview${pendingStatements.length ? ` (${pendingStatements.length})` : ""}`) },
             ] as Array<{ id: DesignerTab; label: string }>
           ).map((t) => (
             <button
@@ -432,15 +461,15 @@ export function TableDesignerView({
             <>
               <button type="button" onClick={() => orig && hydrateFromStructure(orig)} className="rw-btn py-1 px-2 text-caption">
                 <RotateCcw className="w-3 h-3" />
-                放弃修改
+                {tr("放弃修改", "Discard")}
               </button>
               <button type="button" disabled={saving} onClick={() => void handleSave()} className="rw-btn rw-btn-primary py-1 px-3 text-caption">
                 {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />}
-                保存设计 ({pendingStatements.length})
+                {tr(`保存设计 (${pendingStatements.length})`, `Save (${pendingStatements.length})`)}
               </button>
             </>
           )}
-          <button type="button" onClick={() => void loadStructure()} disabled={loading} className="rw-btn py-1 px-2 text-caption" title="重新读取表结构">
+          <button type="button" onClick={() => void loadStructure()} disabled={loading} className="rw-btn py-1 px-2 text-caption" title={tr("重新读取表结构", "Reload table structure")}>
             <RefreshCw className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
@@ -452,7 +481,7 @@ export function TableDesignerView({
           <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <div className="px-3.5 py-2 border-b flex items-center justify-between" style={{ borderColor: "var(--border-subtle)" }}>
               <span className="text-caption font-semibold text-[var(--text-primary)]">
-                字段列表 · {target.schema ? `${target.schema}.` : ""}{target.name}
+                {tr("字段列表", "Fields")} · {target.schema ? `${target.schema}.` : ""}{target.name}
               </span>
               {!connection.readOnly && (
                 <button
@@ -477,7 +506,7 @@ export function TableDesignerView({
                   className="rw-btn py-1 px-2.5 text-caption"
                 >
                   <Plus className="w-3 h-3" />
-                  添加字段
+                  {tr("添加字段", "Add Field")}
                 </button>
               )}
             </div>
@@ -485,15 +514,15 @@ export function TableDesignerView({
               <table className="w-full border-collapse text-left text-caption min-w-[780px]">
                 <thead>
                   <tr className="border-b text-[var(--text-muted)]" style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}>
-                    <th className="py-2 px-2 w-14">状态</th>
-                    <th className="py-2 px-2 w-12">排序</th>
-                    <th className="py-2 px-2">字段名</th>
-                    <th className="py-2 px-2 w-[156px]">数据类型</th>
-                    <th className="py-2 px-2 text-center w-12">非空</th>
-                    <th className="py-2 px-2 text-center w-10">主键</th>
-                    <th className="py-2 px-2 w-[140px]">默认值</th>
-                    <th className="py-2 px-2 w-[180px]">注释</th>
-                    {!connection.readOnly && <th className="py-2 px-2 w-12 text-center">操作</th>}
+                    <th className="py-2 px-2 w-14">{tr("状态", "State")}</th>
+                    <th className="py-2 px-2 w-12">{tr("排序", "Order")}</th>
+                    <th className="py-2 px-2">{tr("字段名", "Field Name")}</th>
+                    <th className="py-2 px-2 w-[156px]">{tr("数据类型", "Data Type")}</th>
+                    <th className="py-2 px-2 text-center w-12">{tr("非空", "Not Null")}</th>
+                    <th className="py-2 px-2 text-center w-10">{tr("主键", "PK")}</th>
+                    <th className="py-2 px-2 w-[140px]">{tr("默认值", "Default")}</th>
+                    <th className="py-2 px-2 w-[180px]">{tr("注释", "Comment")}</th>
+                    {!connection.readOnly && <th className="py-2 px-2 w-12 text-center">{tr("操作", "Action")}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -525,11 +554,11 @@ export function TableDesignerView({
                       >
                         <td className="py-1.5 px-2 text-micro font-mono-code">
                           {f.deleted ? (
-                            <span style={{ color: "var(--status-err)" }}>删除</span>
+                            <span style={{ color: "var(--status-err)" }}>{tr("删除", "Drop")}</span>
                           ) : !f.origName ? (
-                            <span style={{ color: "var(--status-ok)" }}>新增</span>
+                            <span style={{ color: "var(--status-ok)" }}>{tr("新增", "Add")}</span>
                           ) : modified ? (
-                            <span style={{ color: "var(--accent-primary)" }}>修改</span>
+                            <span style={{ color: "var(--accent-primary)" }}>{tr("修改", "Edit")}</span>
                           ) : (
                             <span className="text-[var(--text-muted)]">—</span>
                           )}
@@ -588,7 +617,7 @@ export function TableDesignerView({
                             type="text"
                             disabled={connection.readOnly || f.deleted}
                             value={f.comment}
-                            placeholder="字段注释"
+                            placeholder={tr("字段注释", "Comment")}
                             onChange={(e) => setFields((prev) => prev.map((x) => (x.id === f.id ? { ...x, comment: e.target.value } : x)))}
                             className="rw-input w-full py-1 px-2 text-caption"
                           />
@@ -606,7 +635,7 @@ export function TableDesignerView({
                                   )
                                 }
                                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                                title={f.deleted ? "恢复字段" : "删除字段"}
+                                title={f.deleted ? tr("恢复字段", "Restore field") : tr("删除字段", "Drop field")}
                               >
                                 {f.deleted ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
                               </button>
@@ -628,7 +657,7 @@ export function TableDesignerView({
         {subTab === "indexes" && (
           <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <div className="px-3.5 py-2 border-b flex items-center justify-between" style={{ borderColor: "var(--border-subtle)" }}>
-              <span className="text-caption font-semibold">索引设计</span>
+              <span className="text-caption font-semibold">{tr("索引设计", "Indexes")}</span>
               {!connection.readOnly && (
                 <button
                   type="button"
@@ -651,13 +680,13 @@ export function TableDesignerView({
                   className="rw-btn py-1 px-2.5 text-caption"
                 >
                   <Plus className="w-3 h-3" />
-                  新建索引
+                  {tr("新建索引", "New Index")}
                 </button>
               )}
             </div>
             <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
               {indexes.length === 0 ? (
-                <div className="py-8 text-center text-caption text-[var(--text-muted)]">暂无索引</div>
+                <div className="py-8 text-center text-caption text-[var(--text-muted)]">{tr("暂无索引", "No indexes")}</div>
               ) : (
                 indexes.map((ix) => (
                   <div
@@ -748,7 +777,7 @@ export function TableDesignerView({
             <div className="px-3.5 py-2 border-b flex items-center justify-between" style={{ borderColor: "var(--border-subtle)" }}>
               <span className="text-caption font-semibold flex items-center gap-1.5">
                 <Link2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                外键约束设计
+                {tr("外键约束设计", "Foreign Keys")}
               </span>
               {!connection.readOnly && (
                 <button
@@ -775,13 +804,13 @@ export function TableDesignerView({
                   className="rw-btn py-1 px-2.5 text-caption"
                 >
                   <Plus className="w-3 h-3" />
-                  新建外键
+                  {tr("新建外键", "New Foreign Key")}
                 </button>
               )}
             </div>
             <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
               {fks.length === 0 ? (
-                <div className="py-8 text-center text-caption text-[var(--text-muted)]">暂无外键约束</div>
+                <div className="py-8 text-center text-caption text-[var(--text-muted)]">{tr("暂无外键约束", "No foreign keys")}</div>
               ) : (
                 fks.map((fk) => (
                   <div
@@ -866,9 +895,9 @@ export function TableDesignerView({
         {subTab === "options" && (
           <div className="space-y-4 max-w-[680px]">
             <section className="rounded-[var(--radius-md)] border p-4 space-y-3" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
-              <div className="text-body-sm font-semibold">表属性与维护</div>
+              <div className="text-body-sm font-semibold">{tr("表属性与维护", "Table Properties & Maintenance")}</div>
               <label className="block space-y-1">
-                <span className="text-caption text-[var(--text-muted)]">表名（修改后将在保存时执行 RENAME）</span>
+                <span className="text-caption text-[var(--text-muted)]">{tr("表名（修改后将在保存时执行 RENAME）", "Table Name (executes RENAME on save)")}</span>
                 <input
                   type="text"
                   disabled={connection.readOnly}
@@ -878,40 +907,65 @@ export function TableDesignerView({
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-caption text-[var(--text-muted)]">表注释（保存时更新 COMMENT）</span>
+                <span className="text-caption text-[var(--text-muted)]">{tr("表注释（保存时更新 COMMENT）", "Table Comment (updates COMMENT on save)")}</span>
                 <input
                   type="text"
                   disabled={connection.readOnly}
                   value={tableCommentDraft}
                   onChange={(e) => setTableCommentDraft(e.target.value)}
-                  placeholder="可选：填写表用途说明"
+                  placeholder={tr("可选：填写表用途说明", "Optional: describe table purpose")}
                   className="rw-input w-full py-1.5 px-2.5 text-footnote"
                 />
               </label>
               <div className="text-caption text-[var(--text-muted)] font-mono-code">
-                预估行数：{orig?.rowEstimate ?? "—"} · 字段数：{orig?.columns.length ?? 0} · 索引数：{orig?.indexes.length ?? 0}
+                {tr(
+                  `预估行数：${orig?.rowEstimate ?? "—"} · 字段数：${orig?.columns.length ?? 0} · 索引数：${orig?.indexes.length ?? 0}`,
+                  `Est. Rows: ${orig?.rowEstimate ?? "—"} · Fields: ${orig?.columns.length ?? 0} · Indexes: ${orig?.indexes.length ?? 0}`
+                )}
               </div>
             </section>
 
             {!connection.readOnly && (
               <section className="rounded-[var(--radius-md)] border p-4 space-y-3" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--status-err-soft)" }}>
-                <div className="text-body-sm font-semibold text-[var(--status-err)]">危险操作</div>
+                <div className="text-body-sm font-semibold text-[var(--status-err)]">{tr("危险操作", "Danger Zone")}</div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {onDuplicateTable && (
                     <button type="button" onClick={() => onDuplicateTable(target)} className="rw-btn py-1 px-2.5 text-caption">
                       <Copy className="w-3 h-3" />
-                      复制表
+                      {tr("复制表", "Duplicate Table")}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => void runDangerSql("清空表", buildTruncateTableSql(connection.engine, target.schema, target.name))}
-                    className="rw-btn py-1 px-2.5 text-caption text-[var(--status-warn)]"
-                  >
-                    清空表 (TRUNCATE)
-                  </button>
+                  {confirmTruncate ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmTruncate(false);
+                          void runDangerSql(tr("清空表", "Truncate table"), buildTruncateTableSql(connection.engine, target.schema, target.name));
+                        }}
+                        className="rw-btn rw-btn-danger py-1 px-2.5 text-caption"
+                      >
+                        {tr("确认清空全部数据？", "Confirm truncate all rows?")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmTruncate(false)}
+                        className="rw-btn py-1 px-2 text-caption"
+                      >
+                        {tr("取消", "Cancel")}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTruncate(true)}
+                      className="rw-btn py-1 px-2.5 text-caption text-[var(--status-warn)]"
+                    >
+                      {tr("清空表 (TRUNCATE)", "Truncate Table")}
+                    </button>
+                  )}
                   <button type="button" onClick={() => setShowDropBox((v) => !v)} className="rw-btn rw-btn-danger py-1 px-2.5 text-caption">
-                    删除表 (DROP TABLE)
+                    {tr("删除表 (DROP TABLE)", "Drop Table")}
                   </button>
                 </div>
                 {showDropBox && (
@@ -920,16 +974,16 @@ export function TableDesignerView({
                       type="text"
                       value={dropConfirm}
                       onChange={(e) => setDropConfirm(e.target.value)}
-                      placeholder={`输入 ${target.name} 确认永久删除`}
+                      placeholder={tr(`输入 ${target.name} 确认永久删除`, `Type ${target.name} to confirm permanent drop`)}
                       className="rw-input py-1 px-2 font-mono-code text-caption flex-1"
                     />
                     <button
                       type="button"
                       disabled={dropConfirm.trim() !== target.name}
-                      onClick={() => void runDangerSql("删除表", buildDropTableSql(connection.engine, target.schema, target.name), true)}
+                      onClick={() => void runDangerSql(tr("删除表", "Drop table"), buildDropTableSql(connection.engine, target.schema, target.name), true)}
                       className="rw-btn rw-btn-danger py-1 px-3 text-caption"
                     >
-                      确认删除
+                      {tr("确认删除", "Confirm Drop")}
                     </button>
                   </div>
                 )}
@@ -942,7 +996,9 @@ export function TableDesignerView({
           <section className="rounded-[var(--radius-md)] border p-4 space-y-3" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-body-sm font-semibold">
-                {pendingStatements.length > 0 ? `待执行变更 DDL (${pendingStatements.length} 条)` : "当前完整建表 DDL"}
+                {pendingStatements.length > 0
+                  ? tr(`待执行变更 DDL (${pendingStatements.length} 条)`, `Pending DDL Changes (${pendingStatements.length})`)
+                  : tr("当前完整建表 DDL", "Current Full Table DDL")}
               </span>
               <button
                 type="button"
@@ -955,7 +1011,7 @@ export function TableDesignerView({
                 className="rw-btn py-1 px-2 text-caption"
               >
                 {copiedSql ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                复制 SQL
+                {tr("复制 SQL", "Copy SQL")}
               </button>
             </div>
             <pre
@@ -964,7 +1020,7 @@ export function TableDesignerView({
             >
               {pendingStatements.length > 0
                 ? pendingStatements.join("\n\n")
-                : orig?.ddl || "-- 暂无变更，亦无返回的建表 DDL"}
+                : orig?.ddl || tr("-- 暂无变更，亦无返回的建表 DDL", "-- No pending changes and no CREATE TABLE DDL returned")}
             </pre>
           </section>
         )}

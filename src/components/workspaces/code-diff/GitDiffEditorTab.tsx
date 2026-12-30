@@ -231,14 +231,14 @@ function GitDiffContent({
     try {
       if (isStaged) {
         await riffwaveApi.gitUnstageFile(effectiveRoot, meta.filePath);
-        onNotify("info", "已移出待提交区", meta.filePath);
+        onNotify("info", tr("已移出待提交区", "Unstaged"), meta.filePath);
       } else {
         await riffwaveApi.gitStageFile(effectiveRoot, meta.filePath);
-        onNotify("success", "已加入待提交区", meta.filePath);
+        onNotify("success", tr("已加入待提交区", "Staged"), meta.filePath);
       }
       await reloadAfterMutation();
     } catch (err) {
-      onNotify("error", "暂存操作失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("暂存操作失败", "Staging failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusyAction(false);
     }
@@ -337,13 +337,13 @@ function GitDiffContent({
       })
       .join("\n\n");
     const excerpt =
-      patchBody.length > 8000 ? `${patchBody.slice(0, 8000)}\n...（已截断）` : patchBody;
+      patchBody.length > 8000 ? `${patchBody.slice(0, 8000)}\n${tr("...（已截断）", "... (truncated)")}` : patchBody;
     onHandoffDiffToAi({
       id: `diag-gitdiff-${Date.now()}`,
       source: "code_snippet",
       severity: "info",
-      title: `Diff 审查：${meta.filePath}`,
-      summary: `${isWorking ? (isStaged ? "待提交" : "未暂存") : `提交 ${meta.commitShortOid ?? ""}`} · +${diff.additions} / -${diff.deletions}`,
+      title: tr(`Diff 审查：${meta.filePath}`, `Diff Review: ${meta.filePath}`),
+      summary: `${isWorking ? (isStaged ? tr("待提交", "Staged") : tr("未暂存", "Unstaged")) : tr(`提交 ${meta.commitShortOid ?? ""}`, `Commit ${meta.commitShortOid ?? ""}`)} · +${diff.additions} / -${diff.deletions}`,
       createdAt: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -355,8 +355,11 @@ function GitDiffContent({
         language: "diff",
         mode: meta.mode,
       },
-      rawExcerpt: excerpt || "暂无文本 Diff 内容",
-      suggestedPromptZh: `请审查文件 \`${meta.filePath}\` 的以下变更，重点指出潜在 Bug、边界条件和可维护性建议。`,
+      rawExcerpt: excerpt || tr("暂无文本 Diff 内容", "No text diff available"),
+      suggestedPromptZh: tr(
+        `请审查文件 \`${meta.filePath}\` 的以下变更，重点指出潜在 Bug、边界条件和可维护性建议。`,
+        `Please review the following changes in \`${meta.filePath}\`, focusing on potential bugs, edge cases, and maintainability.`
+      ),
     });
   };
 
@@ -377,10 +380,10 @@ function GitDiffContent({
     setRestoringFromStaged(true);
     try {
       const currentIndex = await riffwaveApi.gitShowFile(effectiveRoot, "", meta.filePath);
-      if (currentIndex !== draftContent) throw new Error("暂存区已变化，请刷新后重试");
+      if (currentIndex !== draftContent) throw new Error(tr("暂存区已变化，请刷新后重试", "Staged index changed; please refresh and retry"));
       if (stagedDiskInfo.exists) {
         const current = await riffwaveApi.readFullFileText(effectiveRoot, meta.filePath);
-        if (current.content !== stagedDiskInfo.content) throw new Error("源文件已变化，请刷新后重试");
+        if (current.content !== stagedDiskInfo.content) throw new Error(tr("源文件已变化，请刷新后重试", "Source file changed; please refresh and retry"));
       }
       await riffwaveApi.writeFileAtomic(effectiveRoot, meta.filePath, draftContent);
       setStagedDiskInfo({
@@ -424,17 +427,20 @@ function GitDiffContent({
 
   const leftTitle = isWorking
     ? isStaged
-      ? "HEAD（上次提交）"
-      : "暂存区"
+      ? tr("HEAD（上次提交）", "HEAD (Last Commit)")
+      : tr("暂存区", "Staged Index")
     : meta.parentOid
-      ? `父提交 ${meta.parentOid.slice(0, 7)}（修改前）`
-      : "修改前 (Before)";
+      ? tr(`父提交 ${meta.parentOid.slice(0, 7)}（修改前）`, `Parent ${meta.parentOid.slice(0, 7)} (Before)`)
+      : tr("修改前 (Before)", "Before");
 
   const rightTitle = isWorking
     ? isStaged
-      ? "待提交（暂存区）"
-      : "工作区（当前修改）"
-    : `提交 ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}（修改后）`;
+      ? tr("待提交（暂存区）", "Staged")
+      : tr("工作区（当前修改）", "Working Tree (Modified)")
+    : tr(
+        `提交 ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}（修改后）`,
+        `Commit ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""} (After)`
+      );
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
@@ -445,17 +451,17 @@ function GitDiffContent({
       >
         <div className="flex items-center gap-2 min-w-0 flex-[1_1_280px] overflow-x-auto rw-scroll">
           {isWorking && reviewIndex < 0 && !isDirty && (
-            <span className="text-caption shrink-0 text-[var(--text-muted)]">不在当前列表</span>
+            <span className="text-caption shrink-0 text-[var(--text-muted)]">{tr("不在当前列表", "Not in current list")}</span>
           )}
           {isWorking && reviewCount > 0 && (
             <div className="flex items-center gap-1 shrink-0 text-caption font-mono-code text-[var(--text-secondary)]">
               <button type="button" className="rw-btn rw-btn-ghost p-1" disabled={reviewIndex <= 0}
-                title="上一个文件 (Alt+Shift+↑)" onClick={() => onNavigate(reviewIndex - 1)}>
+                title={tr("上一个文件 (Alt+Shift+↑)", "Previous file (Alt+Shift+↑)")} onClick={() => onNavigate(reviewIndex - 1)}>
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="tabular-nums" title="当前筛选中的变更">{reviewIndex < 0 ? "–" : reviewIndex + 1}/{reviewCount}</span>
+              <span className="tabular-nums" title={tr("当前筛选中的变更", "Changes in current filter")}>{reviewIndex < 0 ? "–" : reviewIndex + 1}/{reviewCount}</span>
               <button type="button" className="rw-btn rw-btn-ghost p-1" disabled={reviewIndex + 1 >= reviewCount}
-                title="下一个文件 (Alt+Shift+↓)" onClick={() => onNavigate(reviewIndex + 1)}>
+                title={tr("下一个文件 (Alt+Shift+↓)", "Next file (Alt+Shift+↓)")} onClick={() => onNavigate(reviewIndex + 1)}>
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -473,9 +479,12 @@ function GitDiffContent({
           >
             {isWorking
               ? isStaged
-                ? "待提交"
-                : "未暂存"
-              : `提交 ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}`}
+                ? tr("待提交", "Staged")
+                : tr("未暂存", "Unstaged")
+              : tr(
+                  `提交 ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}`,
+                  `Commit ${meta.commitShortOid ?? meta.commitOid?.slice(0, 7) ?? ""}`
+                )}
           </span>
 
           <div className="font-mono-code text-footnote truncate selectable min-w-12" dir="rtl" title={meta.filePath}>
@@ -495,7 +504,7 @@ function GitDiffContent({
                 className="rw-badge text-micro shrink-0"
                 style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
               >
-                暂存区只读
+                {tr("暂存区只读", "Staged (Read-only)")}
               </span>
             ) : isDirty ? (
               <div className="flex items-center gap-1 shrink-0">
@@ -503,24 +512,24 @@ function GitDiffContent({
                   className="rw-badge text-micro"
                   style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
                 >
-                  未保存
+                  {tr("未保存", "Unsaved")}
                 </span>
                 <button
                   type="button"
                   disabled={savingDraft}
                   onClick={() => void onSaveDraft(false)}
                   className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
-                  title="保存修改到磁盘 (Ctrl+S)"
+                  title={tr("保存修改到磁盘 (Ctrl+S)", "Save to disk (Ctrl+S)")}
                 >
                   <Save className="w-3 h-3" />
-                  <span>{savingDraft ? "保存中" : "保存"}</span>
+                  <span>{savingDraft ? tr("保存中", "Saving") : tr("保存", "Save")}</span>
                 </button>
                 <button
                   type="button"
                   disabled={savingDraft}
                   onClick={() => onLiveBufferChange(savedDiskContent, savedDiskContent)}
                   className="rw-btn py-0.5 px-1.5 text-caption"
-                  title="放弃未保存修改"
+                  title={tr("放弃未保存修改", "Discard unsaved changes")}
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -531,7 +540,7 @@ function GitDiffContent({
                 style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
               >
                 <Check className="w-3 h-3" />
-                已保存
+                {tr("已保存", "Saved")}
               </span>
             ) : null
           )}
@@ -553,7 +562,7 @@ function GitDiffContent({
               )}
             >
               <ExternalLink className="w-3 h-3" />
-              <span>定位源文件</span>
+              <span>{tr("定位源文件", "Locate Source")}</span>
             </button>
             <button
               type="button"
@@ -562,7 +571,7 @@ function GitDiffContent({
               }
               className="p-1 border-l text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{ borderColor: "var(--border-subtle)" }}
-              title="在右侧分栏打开源文件（左看 Diff，右改源码）"
+              title={tr("在右侧分栏打开源文件（左看 Diff，右改源码）", "Open source file split right (Diff on left, source on right)")}
             >
               <SplitSquareHorizontal className="w-3 h-3" />
             </button>
@@ -573,7 +582,7 @@ function GitDiffContent({
             <div
               className="flex items-center rounded-[var(--radius-xs)] border overflow-hidden shrink-0"
               style={{ borderColor: "var(--border-default)", backgroundColor: "var(--bg-panel)" }}
-              title="跳转上一处/下一处不同 (Alt+↑ / Alt+↓ 或 F7)"
+              title={tr("跳转上一处/下一处不同 (Alt+↑ / Alt+↓ 或 F7)", "Jump to previous/next diff (Alt+↑ / Alt+↓ or F7)")}
             >
               <button
                 type="button"
@@ -609,7 +618,7 @@ function GitDiffContent({
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                 : undefined
             }
-            title={softWrap ? "已开启自动换行" : "开启自动换行"}
+            title={softWrap ? tr("已开启自动换行", "Word wrap enabled") : tr("开启自动换行", "Enable word wrap")}
           >
             <WrapText className="w-3 h-3" />
           </button>
@@ -625,7 +634,7 @@ function GitDiffContent({
                 ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                 : undefined
             }
-            title="忽略行首尾空白，Git 补丁忽略所有空白 (-w)"
+            title={tr("忽略行首尾空白，Git 补丁忽略所有空白 (-w)", "Ignore leading/trailing whitespace; Git patch ignores all whitespace (-w)")}
           >
             -w
           </button>
@@ -636,11 +645,11 @@ function GitDiffContent({
               setDiffOptions((prev) => ({ ...prev, contextLines: Number(e.target.value) }))
             }
             className="rw-input py-0.5 px-1.5 text-caption"
-            title="显示上下文行数"
+            title={tr("显示上下文行数", "Context lines")}
           >
-            <option value={3}>折叠未改动</option>
-            <option value={10}>10行</option>
-            <option value={5000}>全文件</option>
+            <option value={3}>{tr("折叠未改动", "Collapse unchanged")}</option>
+            <option value={10}>{tr("10行", "10 lines")}</option>
+            <option value={5000}>{tr("全文件", "Full file")}</option>
           </select>
 
           <div
@@ -656,7 +665,7 @@ function GitDiffContent({
                   ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }
                   : { color: "var(--text-muted)" }
               }
-              title="左右并排对比"
+              title={tr("左右并排对比", "Side-by-side diff")}
             >
               <Columns2 className="w-3 h-3" />
             </button>
@@ -669,7 +678,7 @@ function GitDiffContent({
                   ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }
                   : { color: "var(--text-muted)" }
               }
-              title="单栏对比"
+              title={tr("单栏对比", "Inline diff")}
             >
               <Rows2 className="w-3 h-3" />
             </button>
@@ -681,7 +690,7 @@ function GitDiffContent({
                 type="button"
                 onClick={() => onOpenFileHistory(meta.filePath, "history")}
                 className="rw-btn py-0.5 px-1.5 text-caption"
-                title="查看此文件提交历史"
+                title={tr("查看此文件提交历史", "View file commit history")}
               >
                 <History className="w-3 h-3" />
               </button>
@@ -689,7 +698,7 @@ function GitDiffContent({
                 type="button"
                 onClick={() => onOpenFileHistory(meta.filePath, "blame")}
                 className="rw-btn py-0.5 px-1.5 text-caption"
-                title="逐行 Blame 追溯"
+                title={tr("逐行 Blame 追溯", "Git Blame")}
               >
                 <ListTree className="w-3 h-3" />
               </button>
@@ -700,19 +709,27 @@ function GitDiffContent({
             <button
               type="button"
               disabled={mutationDisabled || reviewIndex < 0}
-              title={reviewIndex < 0 ? "当前版本不在变更列表内" : isDirty ? "请先保存修改，再暂存" : isStaged ? "取消暂存" : "暂存文件"}
+              title={
+                reviewIndex < 0
+                  ? tr("当前版本不在变更列表内", "Not in current changes list")
+                  : isDirty
+                    ? tr("请先保存修改，再暂存", "Save changes before staging")
+                    : isStaged
+                      ? tr("取消暂存", "Unstage file")
+                      : tr("暂存文件", "Stage file")
+              }
               onClick={() => void handleToggleStageFile()}
               className="rw-btn py-0.5 px-2 text-caption"
             >
               {isStaged ? (
                 <>
                   <RotateCcw className="w-3 h-3" />
-                  <span>移出</span>
+                  <span>{tr("移出", "Unstage")}</span>
                 </>
               ) : (
                 <>
                   <Check className="w-3 h-3 text-[var(--status-ok)]" />
-                  <span>暂存</span>
+                  <span>{tr("暂存", "Stage")}</span>
                 </>
               )}
             </button>
@@ -765,14 +782,14 @@ function GitDiffContent({
             {stagedDiskInfo.exists && <button
               type="button"
               disabled={restoringFromStaged || mutationDisabled || bufferDirty}
-              title={bufferDirty ? "请先处理未保存的修改" : "将覆盖工作区中的未暂存修改"}
+              title={bufferDirty ? tr("请先处理未保存的修改", "Resolve unsaved changes first") : tr("将覆盖工作区中的未暂存修改", "Will overwrite unstaged changes in working tree")}
               onClick={() => void handleRestoreSourceFromStaged()}
               className="rw-btn py-0.5 px-2 text-caption font-medium"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>{confirmRestore ? "确认覆盖未暂存修改" : tr("用暂存区恢复源文件", "Restore file from staged")}</span>
+              <span>{confirmRestore ? tr("确认覆盖未暂存修改", "Confirm overwrite") : tr("用暂存区恢复源文件", "Restore file from staged")}</span>
             </button>}
-            {confirmRestore && <button type="button" className="rw-btn text-caption" onClick={() => setConfirmRestore(false)}>取消</button>}
+            {confirmRestore && <button type="button" className="rw-btn text-caption" onClick={() => setConfirmRestore(false)}>{tr("取消", "Cancel")}</button>}
             {onSwitchToWorkingDiff && (
               <button
                 type="button"
@@ -792,17 +809,17 @@ function GitDiffContent({
           className="px-3 py-1 border-b text-caption text-[var(--text-muted)] flex items-center justify-between gap-2 shrink-0"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
-          <span className="truncate">提交说明：{meta.commitSubject}</span>
-          <span className="text-caption shrink-0">提示：双击任意代码行可直接跳转到源文件对应行</span>
+          <span className="truncate">{tr(`提交说明：${meta.commitSubject}`, `Commit: ${meta.commitSubject}`)}</span>
+          <span className="text-caption shrink-0">{tr("提示：双击任意代码行可直接跳转到源文件对应行", "Tip: double-click any line to jump to source")}</span>
         </div>
       )}
 
       {/* Full-Height Unified Diff Canvas (Monaco + Floating Hunk/Line Actions) */}
       {error ? (
         <div role="alert" className="m-auto p-6 text-center max-w-full space-y-3">
-          <p className="text-footnote text-[var(--status-err)] break-all">无法读取差异 · {error}</p>
-          <button type="button" className="rw-btn" onClick={() => setLocalNonce((n) => n + 1)}>重新加载</button>
-          <button type="button" className="rw-btn ml-2" onClick={() => onOpenSourceFile(meta.filePath)}>打开源文件</button>
+          <p className="text-footnote text-[var(--status-err)] break-all">{tr("无法读取差异", "Failed to load diff")} · {error}</p>
+          <button type="button" className="rw-btn" onClick={() => setLocalNonce((n) => n + 1)}>{tr("重新加载", "Reload")}</button>
+          <button type="button" className="rw-btn ml-2" onClick={() => onOpenSourceFile(meta.filePath)}>{tr("打开源文件", "Open Source")}</button>
         </div>
       ) : !diff?.isBinary ? (
         <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">

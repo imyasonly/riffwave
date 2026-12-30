@@ -11,6 +11,7 @@ import {
   Sparkles,
   Table2,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { DbEngine, DbExplainResultDto } from "@/types/riffwave";
 import { parseExplainPlan, type ExplainPlanNode } from "./explainPlanParser";
 
@@ -37,6 +38,7 @@ function PlanNodeCard({
   maxCost: number;
   maxRows: number;
 }) {
+  const { tr } = useI18n();
   const [expanded, setExpanded] = useState(depth < 3);
   const heatRatio =
     typeof node.cost === "number" && maxCost > 0
@@ -67,7 +69,7 @@ function PlanNodeCard({
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
                 className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                aria-label={expanded ? "折叠节点" : "展开节点"}
+                aria-label={expanded ? tr("折叠节点", "Collapse node") : tr("展开节点", "Expand node")}
               >
                 {expanded ? (
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -119,11 +121,11 @@ function PlanNodeCard({
               <span>Cost {formatNumber(node.cost)}</span>
             )}
             {typeof node.rows === "number" && (
-              <span>Est {formatNumber(node.rows)} 行</span>
+              <span>{tr(`Est ${formatNumber(node.rows)} 行`, `Est ${formatNumber(node.rows)} rows`)}</span>
             )}
             {typeof node.actualRows === "number" && (
               <span style={{ color: "var(--accent-cyan)" }}>
-                Act {formatNumber(node.actualRows)} 行
+                {tr(`Act ${formatNumber(node.actualRows)} 行`, `Act ${formatNumber(node.actualRows)} rows`)}
               </span>
             )}
             {typeof node.actualTimeMs === "number" && (
@@ -177,18 +179,19 @@ function PlanNodeCard({
 }
 
 export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanViewProps) {
+  const { tr, lang } = useI18n();
   const [mode, setMode] = useState<"visual" | "raw">("visual");
   const [copied, setCopied] = useState(false);
 
   const parsed = useMemo(
-    () => (explain ? parseExplainPlan(engine, explain.planText) : null),
-    [engine, explain]
+    () => (explain ? parseExplainPlan(engine, explain.planText, lang) : null),
+    [engine, explain, lang]
   );
 
   if (!explain || !parsed) {
     return (
       <div className="py-10 text-center text-footnote text-[var(--text-muted)]">
-        点击工具栏「EXPLAIN」查看当前查询的可视化执行计划
+        {tr("点击工具栏「EXPLAIN」查看当前查询的可视化执行计划", "Click \"EXPLAIN\" in the toolbar to view the visual execution plan")}
       </div>
     );
   }
@@ -216,7 +219,7 @@ export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanView
               }}
             >
               <GitFork className="w-3 h-3" />
-              可视化树
+              {tr("可视化树", "Visual Tree")}
             </button>
             <button
               type="button"
@@ -229,12 +232,12 @@ export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanView
               }}
             >
               <FileText className="w-3 h-3" />
-              原始计划
+              {tr("原始计划", "Raw Plan")}
             </button>
           </div>
 
           <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-            {explain.format.toUpperCase()} · {parsed.totalNodes} 节点 · {explain.durationMs} ms
+            {explain.format.toUpperCase()} · {tr(`${parsed.totalNodes} 节点`, `${parsed.totalNodes} nodes`)} · {explain.durationMs} ms
           </span>
 
           {parsed.warnings.length > 0 && (
@@ -243,7 +246,7 @@ export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanView
               style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
             >
               <AlertTriangle className="w-2.5 h-2.5" />
-              {parsed.warnings.length} 项性能提示
+              {tr(`${parsed.warnings.length} 项性能提示`, `${parsed.warnings.length} warnings`)}
             </span>
           )}
         </div>
@@ -259,11 +262,11 @@ export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanView
             className="rw-btn py-1 px-2 text-caption"
           >
             {copied ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-            复制
+            {tr("复制", "Copy")}
           </button>
           <button type="button" onClick={onSendToAi} className="rw-btn py-1 px-2.5 text-caption">
             <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
-            AI 优化分析
+            {tr("AI 优化分析", "AI Optimize")}
           </button>
         </div>
       </div>
@@ -272,7 +275,7 @@ export function ExplainPlanView({ engine, explain, onSendToAi }: ExplainPlanView
         {mode === "visual" ? (
           parsed.nodes.length === 0 ? (
             <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-              未能解析为树形结构，请切换「原始计划」查看完整输出。
+              {tr("未能解析为树形结构，请切换「原始计划」查看完整输出。", "Unable to parse as a tree; switch to \"Raw Plan\" to view full output.")}
             </div>
           ) : (
             parsed.nodes.map((node) => (

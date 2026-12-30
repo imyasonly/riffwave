@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { riffwaveApi } from "@/lib/riffwave-api";
+import { useI18n } from "@/lib/i18n";
 import type {
   HostProfileDto,
   KnownHostEntryDto,
@@ -46,7 +47,7 @@ interface McpServerViewProps {
 
 function CopySnippetButton({
   text,
-  label = "复制",
+  label,
   ariaLabel,
   className = "rw-btn py-1 px-2 text-caption shrink-0",
 }: {
@@ -55,6 +56,7 @@ function CopySnippetButton({
   ariaLabel: string;
   className?: string;
 }) {
+  const { tr } = useI18n();
   const [state, setState] = useState<"idle" | "ok" | "fail">("idle");
   const [announcement, setAnnouncement] = useState("");
   const lastMsgRef = useRef("");
@@ -88,7 +90,7 @@ function CopySnippetButton({
       }
     }
     setState(ok ? "ok" : "fail");
-    let msg = ok ? "已复制" : "复制失败";
+    let msg = ok ? tr("已复制", "Copied") : tr("复制失败", "Copy failed");
     if (msg === lastMsgRef.current) msg += "\u00A0";
     lastMsgRef.current = msg;
     setAnnouncement("");
@@ -114,7 +116,13 @@ function CopySnippetButton({
         ) : (
           <Copy className="w-3.5 h-3.5" />
         )}
-        <span>{state === "ok" ? "已复制" : state === "fail" ? "失败" : label}</span>
+        <span>
+          {state === "ok"
+            ? tr("已复制", "Copied")
+            : state === "fail"
+              ? tr("失败", "Failed")
+              : (label ?? tr("复制", "Copy"))}
+        </span>
       </button>
       <span role="status" className="sr-only">
         {announcement}
@@ -171,6 +179,7 @@ export function McpServerView({
   onMaybeHostKeyError,
   onNotify,
 }: McpServerViewProps) {
+  const { tr, lang } = useI18n();
   const [status, setStatus] = useState<OpsMcpStatusDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -238,11 +247,11 @@ export function McpServerView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setLoadError(msg);
-      onNotify("warn", "读取 MCP 服务状态失败", msg);
+      onNotify("warn", tr("读取 MCP 服务状态失败", "Failed to load MCP server status"), msg);
     } finally {
       setLoading(false);
     }
-  }, [onNotify, syncDraftsFromStatus]);
+  }, [onNotify, syncDraftsFromStatus, tr]);
 
   useEffect(() => {
     void loadStatus();
@@ -256,7 +265,7 @@ export function McpServerView({
       syncDraftsFromStatus(updated);
       if (successMsg) onNotify("success", successMsg);
     } catch (err) {
-      onNotify("error", "保存 MCP 设置失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存 MCP 设置失败", "Failed to save MCP settings"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -270,9 +279,19 @@ export function McpServerView({
         ? await riffwaveApi.opsMcpStopServer()
         : await riffwaveApi.opsMcpStartServer();
       setStatus(updated);
-      onNotify("success", updated.running ? "MCP Streamable HTTP 服务已启动" : "MCP 服务已停止", updated.running ? updated.endpointUrl : undefined);
+      onNotify(
+        "success",
+        updated.running
+          ? tr("MCP Streamable HTTP 服务已启动", "MCP Streamable HTTP server started")
+          : tr("MCP 服务已停止", "MCP server stopped"),
+        updated.running ? updated.endpointUrl : undefined
+      );
     } catch (err) {
-      onNotify("error", status.running ? "停止 MCP 服务失败" : "启动 MCP 服务失败", err instanceof Error ? err.message : String(err));
+      onNotify(
+        "error",
+        status.running ? tr("停止 MCP 服务失败", "Failed to stop MCP server") : tr("启动 MCP 服务失败", "Failed to start MCP server"),
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setBusy(false);
     }
@@ -287,7 +306,7 @@ export function McpServerView({
       const tok = await riffwaveApi.opsMcpRevealToken();
       setRevealedToken(tok);
     } catch (err) {
-      onNotify("error", "读取令牌失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("读取令牌失败", "Failed to reveal token"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -298,9 +317,13 @@ export function McpServerView({
       setStatus(updated);
       setRevealedToken(null);
       setConfirmRotate(false);
-      onNotify("success", "已轮换 Bearer Token", "请同步更新已接入的外部客户端配置");
+      onNotify(
+        "success",
+        tr("已轮换 Bearer Token", "Bearer token rotated"),
+        tr("请同步更新已接入的外部客户端配置", "Update any connected external client configurations")
+      );
     } catch (err) {
-      onNotify("error", "轮换令牌失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("轮换令牌失败", "Failed to rotate token"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -337,21 +360,24 @@ export function McpServerView({
         if (probed.state === "connected") {
           onNotify(
             "success",
-            "已接入并完成连通验证",
-            `AI Studio 已发现 ${probed.tools.length} 个运维工具 (${current.endpointUrl})`
+            tr("已接入并完成连通验证", "Connected and verified"),
+            tr(
+              `AI Studio 已发现 ${probed.tools.length} 个运维工具 (${current.endpointUrl})`,
+              `AI Studio discovered ${probed.tools.length} ops tools (${current.endpointUrl})`
+            )
           );
         } else {
-          onNotify("warn", "已写入 AI Studio 配置，但探测未通过", probed.lastError || probed.state);
+          onNotify("warn", tr("已写入 AI Studio 配置，但探测未通过", "Saved to AI Studio config, but probe failed"), probed.lastError || probed.state);
         }
       } catch (probeErr) {
         onNotify(
           "warn",
-          "已写入 AI Studio 配置，但探测失败",
+          tr("已写入 AI Studio 配置，但探测失败", "Saved to AI Studio config, but probe failed"),
           probeErr instanceof Error ? probeErr.message : String(probeErr)
         );
       }
     } catch (err) {
-      onNotify("error", "接入 AI Studio 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("接入 AI Studio 失败", "Failed to connect AI Studio"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -362,16 +388,19 @@ export function McpServerView({
     try {
       const res = await riffwaveApi.opsTestConnection(hostId);
       if (res.ok) {
-        onNotify("success", `主机连接与指纹校验通过（${res.latencyMs} ms）`);
+        onNotify(
+          "success",
+          tr(`主机连接与指纹校验通过（${res.latencyMs} ms）`, `Host connection & fingerprint verified (${res.latencyMs} ms)`)
+        );
       } else {
-        onNotify("warn", "主机连接测试未通过", res.error || undefined);
+        onNotify("warn", tr("主机连接测试未通过", "Host connection test failed"), res.error || undefined);
       }
       void loadStatus();
     } catch (err) {
       if (onMaybeHostKeyError(err, () => handleTestAndTrustHost(hostId))) {
         return;
       }
-      onNotify("error", "主机连接测试失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("主机连接测试失败", "Host connection test failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setTestingHostId(null);
     }
@@ -385,10 +414,10 @@ export function McpServerView({
     try {
       await riffwaveApi.opsRemoveKnownHost(host, port);
       setConfirmRevokeKey(null);
-      onNotify("info", "已撤销主机指纹信任", hostPort);
+      onNotify("info", tr("已撤销主机指纹信任", "Host fingerprint trust revoked"), hostPort);
       void loadStatus();
     } catch (err) {
-      onNotify("error", "撤销信任失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("撤销信任失败", "Failed to revoke trust"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -398,7 +427,7 @@ export function McpServerView({
       onHostsUpdated(updatedHosts);
       void loadStatus();
     } catch (err) {
-      onNotify("error", "更新主机 MCP 授权失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("更新主机 MCP 授权失败", "Failed to update host MCP access"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -409,13 +438,19 @@ export function McpServerView({
     try {
       const val = toolArgsDraft.trim() ? JSON.parse(toolArgsDraft) : {};
       if (typeof val !== "object" || val === null || Array.isArray(val)) {
-        setToolResult({ ok: false, text: "参数必须是 JSON 对象（例如 {}）。" });
+        setToolResult({ ok: false, text: tr("参数必须是 JSON 对象（例如 {}）。", "Arguments must be a JSON object (e.g. {}).") });
         setToolRunning(false);
         return;
       }
       parsedArgs = val as Record<string, unknown>;
     } catch (err) {
-      setToolResult({ ok: false, text: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}` });
+      setToolResult({
+        ok: false,
+        text: tr(
+          `JSON 解析失败：${err instanceof Error ? err.message : String(err)}`,
+          `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`
+        ),
+      });
       setToolRunning(false);
       return;
     }
@@ -463,13 +498,19 @@ export function McpServerView({
 
   const clientSnippets: Record<ClientTab, { title: string; code: string; desc: string }> = {
     claude: {
-      title: "Claude Code CLI 接入命令",
-      desc: "通过 Streamable HTTP 协议直连本机运行中的 RiffWave Ops MCP。",
+      title: tr("Claude Code CLI 接入命令", "Claude Code CLI Setup"),
+      desc: tr(
+        "通过 Streamable HTTP 协议直连本机运行中的 RiffWave Ops MCP。",
+        "Connect directly to the local RiffWave Ops MCP server via Streamable HTTP."
+      ),
       code: `claude mcp add --transport http riffwave-ops ${endpointUrl} \\\n  --header "Authorization: Bearer ${tokenForSnippet}"`,
     },
     cursor: {
       title: "Cursor / Windsurf (.mcp.json)",
-      desc: "写入项目或全局 MCP 配置文件，即可调用全部 17 项运维工具。",
+      desc: tr(
+        "写入项目或全局 MCP 配置文件，即可调用全部 17 项运维工具。",
+        "Add to your project or global MCP config to access all 17 ops tools."
+      ),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -486,8 +527,11 @@ export function McpServerView({
       ),
     },
     stdio: {
-      title: "Codex / Antigravity / 桌面端 (Stdio 模式)",
-      desc: "无需启动 HTTP 端口，直接以子进程通过标准输入输出通信。",
+      title: tr("Codex / Antigravity / 桌面端 (Stdio 模式)", "Codex / Antigravity / Desktop (Stdio)"),
+      desc: tr(
+        "无需启动 HTTP 端口，直接以子进程通过标准输入输出通信。",
+        "Communicate directly as a child process over stdio without starting an HTTP port."
+      ),
       code: JSON.stringify(
         {
           mcpServers: {
@@ -502,24 +546,27 @@ export function McpServerView({
       ),
     },
     curl: {
-      title: "HTTP / cURL 快速自检",
-      desc: "验证服务鉴权与 JSON-RPC initialize 握手。",
+      title: tr("HTTP / cURL 快速自检", "HTTP / cURL Quick Check"),
+      desc: tr(
+        "验证服务鉴权与 JSON-RPC initialize 握手。",
+        "Verify authentication and the JSON-RPC initialize handshake."
+      ),
       code: `curl -i -X POST ${endpointUrl} \\\n  -H "Authorization: Bearer ${tokenForSnippet}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}'`,
     },
   };
 
   const panelTabs: ReadonlyArray<SegmentedTabItem<McpSubPanel>> = [
-    { id: "server", label: "服务与认证", icon: PlugZap },
-    { id: "policy", label: "安全闸门与授权", icon: Shield },
-    { id: "clients", label: "客户端接入", icon: Terminal },
-    { id: "tools", label: "工具与调试台", icon: Wrench, badge: status?.tools?.length ?? 0 },
+    { id: "server", label: tr("服务与认证", "Server & Auth"), icon: PlugZap },
+    { id: "policy", label: tr("安全闸门与授权", "Security & Access"), icon: Shield },
+    { id: "clients", label: tr("客户端接入", "Clients"), icon: Terminal },
+    { id: "tools", label: tr("工具与调试台", "Tools & Playground"), icon: Wrench, badge: status?.tools?.length ?? 0 },
   ];
 
   if (loading && !status) {
     return (
       <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
         <Loader2 className="w-4 h-4 animate-spin mr-2" />
-        正在加载 MCP 服务控制台...
+        {tr("正在加载 MCP 服务控制台...", "Loading MCP server console...")}
       </div>
     );
   }
@@ -533,7 +580,7 @@ export function McpServerView({
         >
           <AlertTriangle className="w-6 h-6 mx-auto text-[var(--status-warn)]" />
           <div className="text-body font-semibold text-[var(--text-primary)]">
-            加载 MCP 服务控制台失败
+            {tr("加载 MCP 服务控制台失败", "Failed to load MCP server console")}
           </div>
           <div className="text-footnote text-[var(--text-muted)] break-words">{loadError}</div>
           <button
@@ -542,7 +589,7 @@ export function McpServerView({
             className="rw-btn rw-btn-primary mx-auto"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            重新加载
+            {tr("重新加载", "Reload")}
           </button>
         </div>
       </div>
@@ -557,8 +604,11 @@ export function McpServerView({
         {!isTauri && (
           <WebPreviewNoticeCard
             compact
-            featureTitle="MCP 服务控制中心"
-            featureDescription="嵌入式 Streamable HTTP 服务、令牌加密轮换与实时 SSH 工具调试均由 Rust 原生引擎驱动，请在 Tauri 桌面端运行以启用完整能力。"
+            featureTitle={tr("MCP 服务控制中心", "MCP Server Control Center")}
+            featureDescription={tr(
+              "嵌入式 Streamable HTTP 服务、令牌加密轮换与实时 SSH 工具调试均由 Rust 原生引擎驱动，请在 Tauri 桌面端运行以启用完整能力。",
+              "The embedded Streamable HTTP server, encrypted token rotation, and live SSH tool playground are powered by the native Rust engine. Run in the Tauri desktop app for full support."
+            )}
           />
         )}
 
@@ -590,7 +640,7 @@ export function McpServerView({
                     color: status?.running ? "var(--status-ok)" : "var(--text-muted)",
                   }}
                 >
-                  {status?.running ? "运行中" : "已停止"}
+                  {status?.running ? tr("运行中", "Running") : tr("已停止", "Stopped")}
                 </span>
                 {settings?.readOnlyMode && (
                   <span
@@ -601,7 +651,7 @@ export function McpServerView({
                     }}
                   >
                     <ShieldAlert className="w-3 h-3" />
-                    只读安全模式
+                    {tr("只读安全模式", "Read-Only Mode")}
                   </span>
                 )}
               </div>
@@ -622,7 +672,9 @@ export function McpServerView({
                   onClick={() =>
                     void saveSettings(
                       { ...settings, readOnlyMode: !settings.readOnlyMode },
-                      !settings.readOnlyMode ? "已开启只读安全模式" : "已解除只读安全模式"
+                      !settings.readOnlyMode
+                        ? tr("已开启只读安全模式", "Read-only safe mode enabled")
+                        : tr("已解除只读安全模式", "Read-only safe mode disabled")
                     )
                   }
                   className="rw-btn text-footnote"
@@ -637,7 +689,7 @@ export function McpServerView({
                   }
                 >
                   <ShieldAlert className="w-3.5 h-3.5" />
-                  {settings.readOnlyMode ? "解除只读" : "只读熔断"}
+                  {settings.readOnlyMode ? tr("解除只读", "Unlock Writes") : tr("只读熔断", "Read-Only")}
                 </button>
               )}
 
@@ -649,7 +701,7 @@ export function McpServerView({
                   className="rw-btn text-footnote"
                 >
                   <PlugZap className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                  一键接入 AI Studio
+                  {tr("一键接入 AI Studio", "Connect AI Studio")}
                 </button>
               )}
 
@@ -667,7 +719,7 @@ export function McpServerView({
                   ) : (
                     <Play className="w-3.5 h-3.5" />
                   )}
-                  {status?.running ? "停止服务" : "启动 HTTP 服务"}
+                  {status?.running ? tr("停止服务", "Stop Server") : tr("启动 HTTP 服务", "Start HTTP Server")}
                 </button>
               )}
             </div>
@@ -678,14 +730,14 @@ export function McpServerView({
             style={{ borderColor: "var(--border-subtle)" }}
           >
             {[
-              { label: "活跃会话", value: String(status?.activeSessions ?? 0) },
-              { label: "累计调用", value: String(status?.totalToolCalls ?? 0) },
+              { label: tr("活跃会话", "Active Sessions"), value: String(status?.activeSessions ?? 0) },
+              { label: tr("累计调用", "Total Calls"), value: String(status?.totalToolCalls ?? 0) },
               {
-                label: "已授权主机",
+                label: tr("已授权主机", "Authorized Hosts"),
                 value: `${status?.exposedHostsCount ?? 0} / ${status?.hostsCount ?? hosts.length}`,
               },
               {
-                label: "可用工具",
+                label: tr("可用工具", "Enabled Tools"),
                 value: `${(status?.tools ?? []).filter((t) => t.enabled).length} / ${status?.tools?.length ?? 17}`,
               },
             ].map((m) => (
@@ -712,7 +764,7 @@ export function McpServerView({
             items={panelTabs}
             activeId={subPanel}
             onChange={setSubPanel}
-            ariaLabel="MCP 控制台分区切换"
+            ariaLabel={tr("MCP 控制台分区切换", "MCP console sections")}
           />
           <button
             type="button"
@@ -720,7 +772,7 @@ export function McpServerView({
             className="rw-btn py-1 px-2.5 text-footnote"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            刷新状态
+            {tr("刷新状态", "Refresh")}
           </button>
         </div>
 
@@ -729,15 +781,21 @@ export function McpServerView({
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <SwitchRow
-                title="启用 RiffWave Ops MCP"
-                description="总开关。关闭后，所有外部 stdio / HTTP MCP 调用将被拒绝并自动停止监听。"
+                title={tr("启用 RiffWave Ops MCP", "Enable RiffWave Ops MCP")}
+                description={tr(
+                  "总开关。关闭后，所有外部 stdio / HTTP MCP 调用将被拒绝并自动停止监听。",
+                  "Master switch. When off, all external stdio/HTTP MCP calls are rejected and the listener stops."
+                )}
                 checked={settings.enabled}
                 disabled={!isTauri || busy}
                 onChange={(v) => void saveSettings({ ...settings, enabled: v })}
               />
               <SwitchRow
-                title="随桌面端自动启动 HTTP 服务"
-                description="开启后，每次打开 RiffWave 将自动在本地回环地址监听 Streamable HTTP。"
+                title={tr("随桌面端自动启动 HTTP 服务", "Auto-start HTTP server on launch")}
+                description={tr(
+                  "开启后，每次打开 RiffWave 将自动在本地回环地址监听 Streamable HTTP。",
+                  "Automatically listen for Streamable HTTP on localhost whenever RiffWave opens."
+                )}
                 checked={settings.autoStartHttp}
                 disabled={!isTauri || busy}
                 onChange={(v) => void saveSettings({ ...settings, autoStartHttp: v })}
@@ -754,7 +812,7 @@ export function McpServerView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1.5 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                    HTTP 监听地址（推荐仅绑定回环）
+                    {tr("HTTP 监听地址（推荐仅绑定回环）", "HTTP Bind Address (loopback recommended)")}
                   </span>
                   <input
                     type="text"
@@ -767,7 +825,7 @@ export function McpServerView({
 
                 <label className="space-y-1.5 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                    鉴权模式
+                    {tr("鉴权模式", "Authentication Mode")}
                   </span>
                   <select
                     value={settings.authMode}
@@ -780,8 +838,12 @@ export function McpServerView({
                     disabled={!isTauri || busy}
                     className="rw-input w-full"
                   >
-                    <option value="bearer_token">本地 Bearer Token（常量时间比对，开箱即用）</option>
-                    <option value="oauth_jwks">外部 OAuth 2.1 RS256 JWKS（公网反代部署）</option>
+                    <option value="bearer_token">
+                      {tr("本地 Bearer Token（常量时间比对，开箱即用）", "Local Bearer Token (constant-time check, ready out of the box)")}
+                    </option>
+                    <option value="oauth_jwks">
+                      {tr("外部 OAuth 2.1 RS256 JWKS（公网反代部署）", "External OAuth 2.1 RS256 JWKS (for public reverse proxy)")}
+                    </option>
                   </select>
                 </label>
               </div>
@@ -796,7 +858,7 @@ export function McpServerView({
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-caption font-medium text-[var(--text-secondary)]">
-                      访问令牌（AES-256-GCM 加密持久化）
+                      {tr("访问令牌（AES-256-GCM 加密持久化）", "Access Token (AES-256-GCM encrypted at rest)")}
                     </span>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -806,10 +868,10 @@ export function McpServerView({
                         className="rw-btn py-1 px-2 text-caption"
                       >
                         {revealedToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                        {revealedToken ? "隐藏" : "显示"}
+                        {revealedToken ? tr("隐藏", "Hide") : tr("显示", "Reveal")}
                       </button>
                       {revealedToken && (
-                        <CopySnippetButton text={revealedToken} ariaLabel="复制 Bearer Token" />
+                        <CopySnippetButton text={revealedToken} ariaLabel={tr("复制 Bearer Token", "Copy Bearer Token")} />
                       )}
                       {confirmRotate ? (
                         <>
@@ -819,14 +881,14 @@ export function McpServerView({
                             onClick={() => void handleRotateToken()}
                             className="rw-btn rw-btn-danger py-1 px-2 text-caption"
                           >
-                            确认轮换
+                            {tr("确认轮换", "Confirm Rotate")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRotate(false)}
                             className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
                           >
-                            取消
+                            {tr("取消", "Cancel")}
                           </button>
                         </>
                       ) : (
@@ -837,13 +899,13 @@ export function McpServerView({
                           className="rw-btn py-1 px-2 text-caption"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          轮换令牌
+                          {tr("轮换令牌", "Rotate Token")}
                         </button>
                       )}
                     </div>
                   </div>
                   <div className="font-mono-code text-footnote text-[var(--text-primary)] break-all selectable">
-                    {revealedToken || settings.bearerTokenPreview || "尚未生成"}
+                    {revealedToken || settings.bearerTokenPreview || tr("尚未生成", "Not generated yet")}
                   </div>
                 </div>
               ) : (
@@ -869,7 +931,9 @@ export function McpServerView({
                     />
                   </label>
                   <label className="space-y-1 block">
-                    <span className="text-caption text-[var(--text-secondary)]">公钥 JWKS 文件路径</span>
+                    <span className="text-caption text-[var(--text-secondary)]">
+                      {tr("公钥 JWKS 文件路径", "Public JWKS File Path")}
+                    </span>
                     <input
                       type="text"
                       value={oauthJwksFile}
@@ -889,7 +953,9 @@ export function McpServerView({
                     />
                   </label>
                   <label className="space-y-1 block sm:col-span-2">
-                    <span className="text-caption text-[var(--text-secondary)]">允许的 OAuth Subject（逗号分隔）</span>
+                    <span className="text-caption text-[var(--text-secondary)]">
+                      {tr("允许的 OAuth Subject（逗号分隔）", "Allowed OAuth Subjects (comma-separated)")}
+                    </span>
                     <input
                       type="text"
                       value={oauthSubjects}
@@ -903,7 +969,10 @@ export function McpServerView({
 
               <label className="space-y-1.5 block">
                 <span className="text-caption text-[var(--text-secondary)]">
-                  允许的浏览器 Origin（每行一个精确 HTTPS 来源，留空则拒绝全部浏览器跨域请求）
+                  {tr(
+                    "允许的浏览器 Origin（每行一个精确 HTTPS 来源，留空则拒绝全部浏览器跨域请求）",
+                    "Allowed Browser Origins (one exact HTTPS origin per line; empty rejects all browser CORS)"
+                  )}
                 </span>
                 <textarea
                   rows={2}
@@ -938,12 +1007,15 @@ export function McpServerView({
                             .filter(Boolean),
                         },
                       },
-                      "已保存 MCP 网络与认证设置（重启 HTTP 服务后生效）"
+                      tr(
+                        "已保存 MCP 网络与认证设置（重启 HTTP 服务后生效）",
+                        "MCP network & auth settings saved (restart HTTP server to apply)"
+                      )
                     )
                   }
                   className="rw-btn rw-btn-primary text-footnote"
                 >
-                  保存服务与认证配置
+                  {tr("保存服务与认证配置", "Save Server & Auth Config")}
                 </button>
               </div>
             </div>
@@ -955,76 +1027,106 @@ export function McpServerView({
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               <SwitchRow
-                title="只读安全模式（总熔断）"
-                description="强制拦截全部写文件、命令执行、提权、上传下载、容器操作、真实发布与配置导入。"
+                title={tr("只读安全模式（总熔断）", "Read-Only Safe Mode (Kill Switch)")}
+                description={tr(
+                  "强制拦截全部写文件、命令执行、提权、上传下载、容器操作、真实发布与配置导入。",
+                  "Blocks all file writes, command execution, sudo, transfers, container actions, real deploys, and config imports."
+                )}
                 checked={settings.readOnlyMode}
                 danger
                 disabled={!isTauri || busy}
                 onChange={(v) => void saveSettings({ ...settings, readOnlyMode: v })}
               />
               <SwitchRow
-                title="允许使用已保存凭据"
-                description="关闭后仅可查看主机清单与审计日志，无法发起任何 SSH / SFTP 连接。"
+                title={tr("允许使用已保存凭据", "Allow Saved Credentials")}
+                description={tr(
+                  "关闭后仅可查看主机清单与审计日志，无法发起任何 SSH / SFTP 连接。",
+                  "When disabled, only host inventory and audit logs are accessible; all SSH/SFTP connections are blocked."
+                )}
                 checked={settings.useSavedCredentials}
                 disabled={!isTauri || busy}
                 onChange={(v) => void saveSettings({ ...settings, useSavedCredentials: v })}
               />
               <SwitchRow
-                title="允许执行远程命令 (run_command)"
-                description="支持 cwd、环境变量、stdin 与有界输出截断。"
+                title={tr("允许执行远程命令 (run_command)", "Allow Remote Commands (run_command)")}
+                description={tr(
+                  "支持 cwd、环境变量、stdin 与有界输出截断。",
+                  "Supports cwd, environment variables, stdin, and bounded output truncation."
+                )}
                 checked={settings.allowCommands}
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowCommands: v })}
               />
               <SwitchRow
-                title="允许 sudo / run_as 提权"
-                description="已保存密码仅经 stdin 管道传入 sudo -S，并自动从输出中脱敏。"
+                title={tr("允许 sudo / run_as 提权", "Allow Privilege Escalation (sudo / run_as)")}
+                description={tr(
+                  "已保存密码仅经 stdin 管道传入 sudo -S，并自动从输出中脱敏。",
+                  "Saved passwords are piped via stdin to sudo -S only and redacted from output."
+                )}
                 checked={settings.allowSudo}
                 danger
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowSudo: v })}
               />
               <SwitchRow
-                title="允许写入远程文本文件"
-                description="启用 write_remote_text_file（支持写入前自动生成时间戳备份）。"
+                title={tr("允许写入远程文本文件", "Allow Remote File Writes")}
+                description={tr(
+                  "启用 write_remote_text_file（支持写入前自动生成时间戳备份）。",
+                  "Enables write_remote_text_file (with optional timestamped backup before overwriting)."
+                )}
                 checked={settings.allowFileWrites}
                 danger
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowFileWrites: v })}
               />
               <SwitchRow
-                title="允许 SFTP 上传 / 下载"
-                description="启用 upload_file 与 download_file（默认拒绝覆盖本地已有文件）。"
+                title={tr("允许 SFTP 上传 / 下载", "Allow SFTP Transfers")}
+                description={tr(
+                  "启用 upload_file 与 download_file（默认拒绝覆盖本地已有文件）。",
+                  "Enables upload_file and download_file (refuses to overwrite existing local files by default)."
+                )}
                 checked={settings.allowFileTransfers}
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowFileTransfers: v })}
               />
               <SwitchRow
-                title="允许容器启停等高危操作"
-                description="启用 docker_container_action（start / stop / restart）。"
+                title={tr("允许容器启停等高危操作", "Allow Container Lifecycle Actions")}
+                description={tr(
+                  "启用 docker_container_action（start / stop / restart）。",
+                  "Enables docker_container_action (start / stop / restart)."
+                )}
                 checked={settings.allowDestructiveOps}
                 danger
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowDestructiveOps: v })}
               />
               <SwitchRow
-                title="允许执行真实发布配方"
-                description="dry_run 预览始终可用；真实执行必须开启此开关。"
+                title={tr("允许执行真实发布配方", "Allow Live Deploy Recipes")}
+                description={tr(
+                  "dry_run 预览始终可用；真实执行必须开启此开关。",
+                  "dry_run previews are always allowed; live execution requires this toggle."
+                )}
                 checked={settings.allowDeployRecipes}
                 danger
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowDeployRecipes: v })}
               />
               <SwitchRow
-                title="允许应用 ~/.ssh/config 导入"
-                description="预览始终可用；写入主机列表必须开启此开关。"
+                title={tr("允许应用 ~/.ssh/config 导入", "Allow ~/.ssh/config Import")}
+                description={tr(
+                  "预览始终可用；写入主机列表必须开启此开关。",
+                  "Previews are always allowed; persisting imported hosts requires this toggle."
+                )}
                 checked={settings.allowConfigImport}
                 disabled={!isTauri || busy || settings.readOnlyMode}
                 onChange={(v) => void saveSettings({ ...settings, allowConfigImport: v })}
               />
               <SwitchRow
-                title="记录 SHA-256 审计哈希链"
-                description="每次远程调用写入 ops-audit.jsonl 并自动脱敏密钥与令牌。"
+                title={tr("记录 SHA-256 审计哈希链", "SHA-256 Audit Hash Chain")}
+                description={tr(
+                  "每次远程调用写入 ops-audit.jsonl 并自动脱敏密钥与令牌。",
+                  "Appends every remote call to ops-audit.jsonl with secrets and tokens redacted."
+                )}
                 checked={settings.auditEnabled}
                 disabled={!isTauri || busy}
                 onChange={(v) => void saveSettings({ ...settings, auditEnabled: v })}
@@ -1043,10 +1145,13 @@ export function McpServerView({
                 <div>
                   <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-[var(--status-ok)]" />
-                    灾难性命令安全护栏
+                    {tr("灾难性命令安全护栏", "Destructive Command Guardrails")}
                   </h3>
                   <p className="text-caption text-[var(--text-muted)] m-0 mt-0.5">
-                    内置拦截 rm -rf /、mkfs、dd 写裸盘、fork 炸弹、chmod 777 / 与 reboot/shutdown；可追加自定义正则或关键字。
+                    {tr(
+                      "内置拦截 rm -rf /、mkfs、dd 写裸盘、fork 炸弹、chmod 777 / 与 reboot/shutdown；可追加自定义正则或关键字。",
+                      "Built-in blocks for rm -rf /, mkfs, raw dd, fork bombs, chmod 777 /, and reboot/shutdown; append custom regexes or keywords below."
+                    )}
                   </p>
                 </div>
                 <input
@@ -1057,7 +1162,7 @@ export function McpServerView({
                   onChange={(e) =>
                     void saveSettings({ ...settings, commandGuardrailEnabled: e.target.checked })
                   }
-                  aria-label="启用灾难性命令安全护栏"
+                  aria-label={tr("启用灾难性命令安全护栏", "Enable destructive command guardrails")}
                   {...({ switch: "" } as Record<string, string>)}
                 />
               </div>
@@ -1067,7 +1172,7 @@ export function McpServerView({
                   type="text"
                   value={newPattern}
                   onChange={(e) => setNewPattern(e.target.value)}
-                  placeholder="添加自定义拦截规则（例如 DROP TABLE 或 helm uninstall）"
+                  placeholder={tr("添加自定义拦截规则（例如 DROP TABLE 或 helm uninstall）", "Add custom block pattern (e.g. DROP TABLE or helm uninstall)")}
                   className="rw-input flex-1 font-mono-code text-footnote"
                 />
                 <button
@@ -1085,7 +1190,7 @@ export function McpServerView({
                   className="rw-btn text-footnote shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  添加规则
+                  {tr("添加规则", "Add Pattern")}
                 </button>
               </div>
 
@@ -1112,7 +1217,7 @@ export function McpServerView({
                           })
                         }
                         className="cursor-pointer hover:opacity-75"
-                        aria-label={`移除拦截规则 ${pat}`}
+                        aria-label={tr(`移除拦截规则 ${pat}`, `Remove pattern ${pat}`)}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -1135,12 +1240,12 @@ export function McpServerView({
                 style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
               >
                 <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-                  主机 MCP 访问授权矩阵
+                  {tr("主机 MCP 访问授权矩阵", "Host MCP Access Matrix")}
                 </h3>
               </div>
               {hosts.length === 0 ? (
                 <div className="p-6 text-center text-footnote text-[var(--text-muted)]">
-                  尚未配置远程主机
+                  {tr("尚未配置远程主机", "No remote hosts configured")}
                 </div>
               ) : (
                 <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
@@ -1172,7 +1277,9 @@ export function McpServerView({
                                 color: trusted ? "var(--status-ok)" : "var(--status-warn)",
                               }}
                             >
-                              {trusted ? "指纹已信任" : "未信任（无头 MCP 将拒绝）"}
+                              {trusted
+                                ? tr("指纹已信任", "Fingerprint Trusted")
+                                : tr("未信任（无头 MCP 将拒绝）", "Untrusted (Headless MCP Blocked)")}
                             </span>
                             {allowed && blockedJump && (
                               <span
@@ -1183,7 +1290,7 @@ export function McpServerView({
                                 }}
                               >
                                 <AlertTriangle className="w-3 h-3" />
-                                经过未授权跳板机
+                                {tr("经过未授权跳板机", "Uses Unauthorized Jump Host")}
                               </span>
                             )}
                           </div>
@@ -1201,7 +1308,7 @@ export function McpServerView({
                               ) : (
                                 <PlugZap className="w-3 h-3 text-[var(--accent-cyan)]" />
                               )}
-                              测试并建立信任
+                              {tr("测试并建立信任", "Test & Trust")}
                             </button>
                           )}
                           <input
@@ -1209,7 +1316,7 @@ export function McpServerView({
                             className="rw-switch"
                             checked={allowed}
                             onChange={(e) => void handleHostAccessToggle(h.id, e.target.checked)}
-                            aria-label={`允许 MCP 访问主机 ${h.name}`}
+                            aria-label={tr(`允许 MCP 访问主机 ${h.name}`, `Allow MCP access to host ${h.name}`)}
                             {...({ switch: "" } as Record<string, string>)}
                           />
                         </div>
@@ -1233,20 +1340,23 @@ export function McpServerView({
                 style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
               >
                 <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-                  受信任主机密钥 (ops-known-hosts)
+                  {tr("受信任主机密钥 (ops-known-hosts)", "Trusted Host Keys (ops-known-hosts)")}
                 </h3>
                 <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
-                  {knownHosts.length} 条记录
+                  {tr(`${knownHosts.length} 条记录`, `${knownHosts.length} entries`)}
                 </span>
               </div>
               {knownHosts.length === 0 ? (
                 <div className="p-5 text-center text-footnote text-[var(--text-muted)]">
-                  尚未信任任何 SSH 主机指纹。无头 MCP 严格 fail-closed，请先点击上方「测试并建立信任」。
+                  {tr(
+                    "尚未信任任何 SSH 主机指纹。无头 MCP 严格 fail-closed，请先点击上方「测试并建立信任」。",
+                    "No SSH host fingerprints trusted yet. Headless MCP fails closed; click \"Test & Trust\" above first."
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto rw-scroll-x">
                   <table className="w-full border-collapse text-left min-w-[560px]">
-                    <caption className="sr-only">受信任 SSH 主机密钥列表</caption>
+                    <caption className="sr-only">{tr("受信任 SSH 主机密钥列表", "Trusted SSH host keys")}</caption>
                     <thead>
                       <tr
                         className="border-b text-caption text-[var(--text-muted)]"
@@ -1255,10 +1365,10 @@ export function McpServerView({
                           borderColor: "var(--border-subtle)",
                         }}
                       >
-                        <th scope="col" className="py-2 px-4 font-medium">主机:端口</th>
-                        <th scope="col" className="py-2 px-3 font-medium">算法</th>
-                        <th scope="col" className="py-2 px-3 font-medium">SHA-256 指纹</th>
-                        <th scope="col" className="py-2 px-4 font-medium text-right">操作</th>
+                        <th scope="col" className="py-2 px-4 font-medium">{tr("主机:端口", "Host:Port")}</th>
+                        <th scope="col" className="py-2 px-3 font-medium">{tr("算法", "Algorithm")}</th>
+                        <th scope="col" className="py-2 px-3 font-medium">{tr("SHA-256 指纹", "SHA-256 Fingerprint")}</th>
+                        <th scope="col" className="py-2 px-4 font-medium text-right">{tr("操作", "Actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1287,14 +1397,14 @@ export function McpServerView({
                                     onClick={() => void handleRevokeKnownHost(kh.hostPort)}
                                     className="rw-btn rw-btn-danger py-0.5 px-2 text-micro"
                                   >
-                                    确认撤销
+                                    {tr("确认撤销", "Confirm Revoke")}
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmRevokeKey(null)}
                                     className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-micro"
                                   >
-                                    取消
+                                    {tr("取消", "Cancel")}
                                   </button>
                                 </span>
                               ) : (
@@ -1303,7 +1413,7 @@ export function McpServerView({
                                   onClick={() => setConfirmRevokeKey(kh.hostPort)}
                                   className="rw-btn rw-btn-ghost py-0.5 px-2 text-micro text-[var(--status-err)]"
                                 >
-                                  撤销信任
+                                  {tr("撤销信任", "Revoke")}
                                 </button>
                               )}
                             </td>
@@ -1337,7 +1447,7 @@ export function McpServerView({
                     { id: "claude", label: "Claude Code" },
                     { id: "cursor", label: "Cursor / Windsurf" },
                     { id: "stdio", label: "Codex / Stdio" },
-                    { id: "curl", label: "cURL 自检" },
+                    { id: "curl", label: tr("cURL 自检", "cURL Check") },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -1352,7 +1462,7 @@ export function McpServerView({
               </div>
               <CopySnippetButton
                 text={clientSnippets[clientTab].code}
-                ariaLabel={`复制 ${clientSnippets[clientTab].title}`}
+                ariaLabel={tr(`复制 ${clientSnippets[clientTab].title}`, `Copy ${clientSnippets[clientTab].title}`)}
               />
             </div>
 
@@ -1384,22 +1494,31 @@ export function McpServerView({
                     color: "var(--status-warn)",
                   }}
                 >
-                  未在当前环境检测到 <code className="font-mono-code">riffwave-ops-mcp</code> 可执行文件，请先运行{" "}
-                  <code className="font-mono-code">cargo build -p core-ops --bin riffwave-ops-mcp</code> 或将其加入系统 PATH。
+                  {lang === "en" ? (
+                    <>
+                      Could not find <code className="font-mono-code">riffwave-ops-mcp</code> in the current environment. Run{" "}
+                      <code className="font-mono-code">cargo build -p core-ops --bin riffwave-ops-mcp</code> or add it to your PATH.
+                    </>
+                  ) : (
+                    <>
+                      未在当前环境检测到 <code className="font-mono-code">riffwave-ops-mcp</code> 可执行文件，请先运行{" "}
+                      <code className="font-mono-code">cargo build -p core-ops --bin riffwave-ops-mcp</code> 或将其加入系统 PATH。
+                    </>
+                  )}
                 </div>
               )}
               {!revealedToken && clientTab !== "stdio" && (
                 <div className="flex items-center gap-2 text-caption text-[var(--text-muted)]">
-                  <span>提示：当前配置片段使用占位符，点击</span>
+                  <span>{tr("提示：当前配置片段使用占位符，点击", "Tip: This snippet uses a placeholder. Click")}</span>
                   <button
                     type="button"
                     disabled={!isTauri}
                     onClick={() => void handleRevealToken()}
                     className="underline cursor-pointer text-[var(--accent-cyan)]"
                   >
-                    显示真实令牌
+                    {tr("显示真实令牌", "Reveal Token")}
                   </button>
-                  <span>后即可直接复制使用。</span>
+                  <span>{tr("后即可直接复制使用。", "to insert your actual token before copying.")}</span>
                 </div>
               )}
             </div>
@@ -1422,10 +1541,10 @@ export function McpServerView({
                 style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
               >
                 <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  已注册工具 ({status?.tools.length ?? 0})
+                  {tr(`已注册工具 (${status?.tools.length ?? 0})`, `Registered Tools (${status?.tools.length ?? 0})`)}
                 </span>
                 <span className="text-micro text-[var(--text-muted)]">
-                  点击工具可载入右侧调试台
+                  {tr("点击工具可载入右侧调试台", "Click a tool to load into playground")}
                 </span>
               </div>
               <div className="max-h-[420px] overflow-y-auto rw-scroll divide-y" style={{ borderColor: "var(--border-subtle)" }}>
@@ -1468,7 +1587,7 @@ export function McpServerView({
                               color: "var(--accent-cyan)",
                             }}
                           >
-                            只读
+                            {tr("只读", "Read-only")}
                           </span>
                         ) : t.destructive ? (
                           <span
@@ -1478,7 +1597,7 @@ export function McpServerView({
                               color: "var(--status-warn)",
                             }}
                           >
-                            写入/高危
+                            {tr("写入/高危", "Write / Risky")}
                           </span>
                         ) : null}
                         <span
@@ -1490,12 +1609,12 @@ export function McpServerView({
                             color: t.enabled ? "var(--status-ok)" : "var(--status-err)",
                           }}
                         >
-                          {t.enabled ? "已放行" : "受限"}
+                          {t.enabled ? tr("已放行", "Allowed") : tr("受限", "Blocked")}
                         </span>
                       </div>
                     </div>
                     <div className="text-caption text-[var(--text-muted)] line-clamp-2">
-                      {t.blockedReason ? `策略提示：${t.blockedReason} · ` : ""}
+                      {t.blockedReason ? tr(`策略提示：${t.blockedReason} · `, `Policy: ${t.blockedReason} · `) : ""}
                       {t.description}
                     </div>
                   </button>
@@ -1514,7 +1633,7 @@ export function McpServerView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                    调试台 · <code className="font-mono-code text-footnote">{selectedTool}</code>
+                    {tr("调试台", "Playground")} · <code className="font-mono-code text-footnote">{selectedTool}</code>
                   </span>
                   <button
                     type="button"
@@ -1527,7 +1646,7 @@ export function McpServerView({
                     ) : (
                       <Play className="w-3.5 h-3.5" />
                     )}
-                    调用测试
+                    {tr("调用测试", "Run Tool")}
                   </button>
                 </div>
                 <textarea
@@ -1535,7 +1654,7 @@ export function McpServerView({
                   value={toolArgsDraft}
                   onChange={(e) => setToolArgsDraft(e.target.value)}
                   className="rw-input w-full font-mono-code text-caption"
-                  aria-label="MCP 工具 JSON 参数"
+                  aria-label={tr("MCP 工具 JSON 参数", "MCP tool JSON arguments")}
                 />
                 {toolResult && (
                   <pre
@@ -1563,12 +1682,12 @@ export function McpServerView({
                   style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                 >
                   <span className="text-footnote font-semibold text-[var(--text-primary)]">
-                    实时调用流 ({mergedEvents.length})
+                    {tr(`实时调用流 (${mergedEvents.length})`, `Live Call Feed (${mergedEvents.length})`)}
                   </span>
                 </div>
                 {mergedEvents.length === 0 ? (
                   <div className="p-4 text-center text-caption text-[var(--text-muted)]">
-                    暂无 MCP 调用记录
+                    {tr("暂无 MCP 调用记录", "No MCP tool calls yet")}
                   </div>
                 ) : (
                   <div className="max-h-48 overflow-y-auto rw-scroll divide-y" style={{ borderColor: "var(--border-subtle)" }}>

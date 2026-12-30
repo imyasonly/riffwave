@@ -2,6 +2,7 @@ import { GitPathSurface } from "../git-pro/GitPathSurface";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Pause, Play, ChevronRight, ChevronsDownUp, ChevronsUpDown, ExternalLink, FileDiff, RefreshCw, Sparkles, Undo2 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { GitDiffHunk, GitFileDiff } from "@/types/riffwave";
 import { FileTypeIcon } from "./fileIcons";
@@ -43,6 +44,7 @@ type PickedLines = { id: string; file: Entry; patch: GitFileDiff; index: number;
 const savedPositions = new Map<string, ReadingPosition>();
 
 export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty, unsaved, onOpenDiff, onOpenFile, onRefresh }: Props) {
+  const { tr } = useI18n();
   const { workspacePath, activeGitRepoPath, handoffToAi, notify, refreshCheckpoints, agentEditingPaths, gitStatus } = useWorkbench();
   const repoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
   const positionKey = JSON.stringify([repoPath, paneId, source]);
@@ -243,7 +245,7 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
       const fresh = await riffwaveApi.gitFileDiff(repoPath, file.filePath, file.staged);
       if (JSON.stringify(fresh.hunks) !== JSON.stringify(patch.hunks)) {
         setReload((v) => v + 1);
-        throw new Error("文件已变化，已刷新差异，请重新选择");
+        throw new Error(tr("文件已变化，已刷新差异，请重新选择", "File changed; diff refreshed, please re-select"));
       }
       if (lines?.size) {
         await riffwaveApi.gitStageLines(repoPath, file.filePath, index, [...lines].sort((a, b) => a - b), file.staged);
@@ -252,7 +254,7 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
       setPicked(null);
       await onRefresh([file.filePath]);
     } catch (e) {
-      notify("error", "代码块暂存操作失败", message(e));
+      notify("error", tr("代码块暂存操作失败", "Failed to stage hunk"), message(e));
     } finally {
       setBusy(false);
     }
@@ -264,81 +266,86 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
     try {
       const backup = await riffwaveApi.gitUndoCheckpointReview(repoPath, source.refName, snapshot.version, undo);
       await Promise.all([onRefresh(undo === "all" ? snapshot.files.map((f) => f.path) : [undo.filePath], undo === "all"), refreshCheckpoints()]);
-      notify("success", undo === "all" ? "已恢复工作区" : "已撤回所选代码块", "自动备份 " + backup.split("/").pop());
+      notify("success", undo === "all" ? tr("已恢复工作区", "Workspace restored") : tr("已撤回所选代码块", "Reverted selected hunk"), tr("自动备份 ", "Backup ") + backup.split("/").pop());
     } catch (e) {
-      notify("error", "未能撤回修改", message(e));
+      notify("error", tr("未能撤回修改", "Failed to revert changes"), message(e));
     } finally {
       setUndo(null);
       setBusy(false);
     }
   };
 
-  const title = source.kind === "working" ? "工作区与暂存区" :
+  const title = source.kind === "working" ? tr("工作区与暂存区", "Working Tree & Staged") :
     source.kind === "commit" ? source.oid.slice(0, 8) + " · " + source.subject :
-    source.kind === "compare" ? source.label : "快照以来的变更 · " + source.refName.split("/").pop();
+    source.kind === "compare" ? source.label : tr("快照以来的变更 · ", "Changes since checkpoint · ") + source.refName.split("/").pop();
   return (
     <div className="flex flex-col flex-1 min-h-0 min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[var(--border-default)] bg-[var(--bg-panel)] text-footnote">
         <FileDiff className="w-4 h-4 text-[var(--accent-primary)]" />
         <span title={title} className="truncate font-semibold flex-1 min-w-20">{title}</span>
-        {loading && <span className="text-caption text-[var(--text-muted)]">刷新中…</span>}
+        {loading && <span className="text-caption text-[var(--text-muted)]">{tr("刷新中…", "Refreshing…")}</span>}
         <span className="font-mono-code tabular-nums text-[var(--text-muted)]">{active ? active.index + 1 : 0} / {files.length}</span>
-        <button title="审阅上一个文件" className="rw-btn p-1" disabled={!active?.index}
+        <button title={tr("审阅上一个文件", "Previous file")} className="rw-btn p-1" disabled={!active?.index}
           onClick={() => goTo(active.index - 1)}><ArrowUp className="w-3.5 h-3.5" /></button>
-        <button title="审阅下一个文件" className="rw-btn p-1" disabled={!active || active.index >= files.length - 1}
+        <button title={tr("审阅下一个文件", "Next file")} className="rw-btn p-1" disabled={!active || active.index >= files.length - 1}
           onClick={() => goTo(active.index + 1)}><ArrowDown className="w-3.5 h-3.5" /></button>
-        {source.kind !== "checkpoint" && <button title={paused ? "恢复按需加载" : "暂停加载新补丁"}
+        {source.kind !== "checkpoint" && <button title={paused ? tr("恢复按需加载", "Resume lazy loading") : tr("暂停加载新补丁", "Pause loading new patches")}
           className="rw-btn p-1" onClick={() => setPaused(!paused)}>
           {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
         </button>}
-        <input className="rw-input px-2 py-1 w-36" placeholder="筛选审阅路径" value={query}
+        <input className="rw-input px-2 py-1 w-36" placeholder={tr("筛选审阅路径", "Filter paths...")} value={query}
           onChange={(e) => { restorePosition.current = undefined; setPicked(null); setQuery(e.target.value); scroll.current?.scrollTo(0, 0); }} />
-        <button className="rw-btn p-1" title={collapsed.size ? "展开所有文件" : "折叠所有文件"}
+        <button className="rw-btn p-1" title={collapsed.size ? tr("展开所有文件", "Expand all files") : tr("折叠所有文件", "Collapse all files")}
           onClick={() => setCollapsed(collapsed.size ? new Set() : new Set(files.map(keyFor)))}>
           {collapsed.size ? <ChevronsUpDown className="w-4 h-4" /> : <ChevronsDownUp className="w-4 h-4" />}
         </button>
-        <button className="rw-btn p-1" disabled={busy || loading} title="刷新审阅"
+        <button className="rw-btn p-1" disabled={busy || loading} title={tr("刷新审阅", "Refresh review")}
           onClick={() => { if (source.kind === "working") void onRefresh(); else setReload((v) => v + 1); }}>
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
       {picked && (
         <div className="px-3 py-1 flex items-center gap-2 border-b border-[var(--border-default)] bg-[var(--bg-selected)] text-caption">
-          <span className="truncate flex-1" title={picked.file.filePath}>{picked.file.filePath} · 第 {picked.index + 1} 块 · 已选 {picked.lines.size} 行</span>
+          <span className="truncate flex-1" title={picked.file.filePath}>
+            {tr(
+              `${picked.file.filePath} · 第 ${picked.index + 1} 块 · 已选 ${picked.lines.size} 行`,
+              `${picked.file.filePath} · Hunk #${picked.index + 1} · ${picked.lines.size} ${picked.lines.size === 1 ? "line" : "lines"} selected`
+            )}
+          </span>
           <button disabled={busy || dirty.has(picked.file.filePath)} className="rw-btn rw-btn-primary py-1"
             onClick={() => void stage(picked.file, picked.patch, picked.index, picked.lines)}>
-            {picked.file.staged ? "取消暂存选中行" : "暂存选中行"}
+            {picked.file.staged ? tr("取消暂存选中行", "Unstage Selected Lines") : tr("暂存选中行", "Stage Selected Lines")}
           </button>
-          <button className="rw-btn py-1" onClick={() => setPicked(null)}>清空选择</button>
+          <button className="rw-btn py-1" onClick={() => setPicked(null)}>{tr("清空选择", "Clear Selection")}</button>
         </div>
       )}
       {source.kind === "checkpoint" && (
         <div className="px-3 py-2 flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] text-caption">
           <span className="flex-1 text-[var(--text-secondary)]">
-            {protectedWork ? "请先处理未保存编辑、进行中的写入或合并冲突，再撤回。" :
-              "包含快照后所有磁盘修改。保留仅标记已审阅，撤回前会自动备份，不改变暂存区。"}
+            {protectedWork ? tr("请先处理未保存编辑、进行中的写入或合并冲突，再撤回。", "Resolve unsaved edits, active writes, or merge conflicts before reverting.") :
+              tr("包含快照后所有磁盘修改。保留仅标记已审阅，撤回前会自动备份，不改变暂存区。", "Includes all disk edits since checkpoint. Keep only marks hunks reviewed; reverting creates an automatic backup without touching staged changes.")}
           </span>
-          <span className="text-[var(--status-ok)]">已保留 {accepted.size} 块</span>
+          <span className="text-[var(--status-ok)]">{tr(`已保留 ${accepted.size} 块`, `${accepted.size} kept`)}</span>
           <button className="rw-btn px-2 py-1" disabled={!snapshot?.files.length || busy || protectedWork || !!undo}
-            onClick={() => setUndo("all")}>恢复整个快照</button>
+            onClick={() => setUndo("all")}>{tr("恢复整个快照", "Restore Checkpoint")}</button>
         </div>
       )}
       {undo && (
         <div role="alert" className="px-3 py-2 flex gap-2 items-center text-caption bg-[var(--status-err-soft)]">
           <span className="flex-1 break-all">{undo === "all" ?
-            "将覆盖整个工作区，包括隐藏、已保留的修改，并删除快照后新增的非忽略文件。" :
-            `将撤回 ${undo.filePath} 的第 ${undo.hunkIndex + 1} 块，包括其中的手动编辑。`}</span>
-          <button className="rw-btn rw-btn-danger" disabled={busy || protectedWork} onClick={() => void restore()}>确认撤回</button>
-          <button className="rw-btn" disabled={busy} onClick={() => setUndo(null)}>取消</button>
+            tr("将覆盖整个工作区，包括隐藏、已保留的修改，并删除快照后新增的非忽略文件。", "This will overwrite the entire working tree (including hidden and kept changes) and delete untracked files added since the checkpoint.") :
+            tr(`将撤回 ${undo.filePath} 的第 ${undo.hunkIndex + 1} 块，包括其中的手动编辑。`, `Revert hunk #${undo.hunkIndex + 1} in ${undo.filePath}, including any manual edits inside it.`)}</span>
+          <button className="rw-btn rw-btn-danger" disabled={busy || protectedWork} onClick={() => void restore()}>{tr("确认撤回", "Confirm Revert")}</button>
+          <button className="rw-btn" disabled={busy} onClick={() => setUndo(null)}>{tr("取消", "Cancel")}</button>
         </div>
       )}
       <GitPathSurface>
-      <div ref={scroll} role="region" aria-label="连续差异" className="flex-1 min-h-0 overflow-auto rw-scroll bg-[var(--bg-inset)]"
+      <div ref={scroll} role="region" aria-label={tr("连续差异", "Continuous diff")} className="flex-1 min-h-0 overflow-auto rw-scroll bg-[var(--bg-inset)]"
         style={{ overflowAnchor: "none" }}
         onScroll={(e) => setViewport({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}>
         {(loading && !entries.length && source.kind !== "working") || error || !files.length ? (
           <div className="p-8 text-center text-footnote text-[var(--text-muted)] break-all">
-            {loading ? "正在读取变更…" : error || (query || source.kind === "working" ? "当前列表中没有匹配的变更" : "没有差异")}
+            {loading ? tr("正在读取变更…", "Loading changes…") : error || (query || source.kind === "working" ? tr("当前列表中没有匹配的变更", "No matching changes in current list") : tr("没有差异", "No differences"))}
           </div>
         ) : (
           <div className="relative min-w-full" style={{ height: layout.height }}>
@@ -357,24 +364,24 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
                       <Chevron className="w-3.5 h-3.5 shrink-0" /><FileTypeIcon path={file.filePath} />
                       <span className="truncate font-mono-code" aria-label={file.filePath}>{file.filePath}</span>
                     </button>
-                    {source.kind === "working" && <span className="text-caption text-[var(--text-muted)]">{file.staged ? "已暂存" : "工作区"}</span>}
-                    {modified && <span className="text-caption text-[var(--status-warn)]">仅磁盘</span>}
+                    {source.kind === "working" && <span className="text-caption text-[var(--text-muted)]">{file.staged ? tr("已暂存", "Staged") : tr("工作区", "Working")}</span>}
+                    {modified && <span className="text-caption text-[var(--status-warn)]">{tr("仅磁盘", "Disk only")}</span>}
                     {data && <span className="font-mono-code text-caption"><span className="text-[var(--status-ok)]">+{data.additions}</span> <span className="text-[var(--status-err)]">−{data.deletions}</span></span>}
                     {(source.kind === "working" || source.kind === "commit") &&
-                      <button className="rw-btn p-1" title="在编辑器中对比" onClick={() => onOpenDiff(source.kind === "working" ?
+                      <button className="rw-btn p-1" title={tr("在编辑器中对比", "Open diff in editor")} onClick={() => onOpenDiff(source.kind === "working" ?
                         { mode: "working", ...file } : { mode: "commit", filePath: file.filePath, commitOid: source.oid, parentOid: source.parent, commitShortOid: source.oid.slice(0, 8), commitSubject: source.subject })}>
                         <FileDiff className="w-3.5 h-3.5" />
                       </button>}
-                    <button className="rw-btn p-1" title="打开当前工作区文件" onClick={() => onOpenFile(file.filePath)}><ExternalLink className="w-3.5 h-3.5" /></button>
+                    <button className="rw-btn p-1" title={tr("打开当前工作区文件", "Open working file")} onClick={() => onOpenFile(file.filePath)}><ExternalLink className="w-3.5 h-3.5" /></button>
                   </div>
                   {!folded && (!data?.hunks.length ? (
                     <div className="px-4 py-3 text-caption text-[var(--text-muted)] truncate">
-                      {!patch ? (paused ? "已暂停加载" : "正在读取…") : "error" in patch ? (
+                      {!patch ? (paused ? tr("已暂停加载", "Paused") : tr("正在读取…", "Loading…")) : "error" in patch ? (
                         <><button className="rw-btn mr-2" onClick={() => {
                           setPaused(false);
                           setPatches((prev) => { const next = new Map(prev); next.delete(key); return next; });
-                        }}>重试</button>{patch.error}</>
-                      ) : patch.isBinary ? "二进制变更" : "无文本差异或仅元数据变更"}
+                        }}>{tr("重试", "Retry")}</button>{patch.error}</>
+                      ) : patch.isBinary ? tr("二进制变更", "Binary change") : tr("无文本差异或仅元数据变更", "No text diff or metadata-only change")}
                     </div>
                   ) : data.hunks.map((hunk) => {
                     const start = offset;
@@ -389,23 +396,23 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
                       <div key={id}>
                         <div className="absolute inset-x-0 flex gap-2 items-center px-2 text-caption bg-[var(--bg-selected)]" style={{ top: HEADER + start * ROW, height: ROW }}>
                           <span className="flex-1 truncate font-mono-code text-[var(--text-secondary)]">{hunk.header}</span>
-                          <button className="rw-btn shrink-0 px-1.5 py-0" title="将此变更块带到 AI 输入框，确认后发送"
+                          <button className="rw-btn shrink-0 px-1.5 py-0" title={tr("将此变更块带到 AI 输入框，确认后发送", "Send this hunk to AI input box for review")}
                             onClick={() => {
-                              const origin = source.kind === "working" ? (file.staged ? "已暂存" : "工作区") : title;
-                              const label = modified ? origin + "（不含未保存编辑）" : origin;
+                              const origin = source.kind === "working" ? (file.staged ? tr("已暂存", "Staged") : tr("工作区", "Working")) : title;
+                              const label = modified ? origin + tr("（不含未保存编辑）", " (excluding unsaved edits)") : origin;
                               handoffToAi(buildCodeDiagnostic(hunkContext(hunk, resolvePath(file.filePath), label)));
-                            }}><Sparkles className="w-3 h-3" />AI 审查此块</button>
+                            }}><Sparkles className="w-3 h-3" />{tr("AI 审查此块", "AI Review")}</button>
                           {source.kind === "working" && <button className="rw-btn px-1.5 py-0" disabled={busy || modified || !!picked}
-                            onClick={() => void stage(file, data, hunk.index)}>{file.staged ? "取消暂存此块" : untracked.has(file.filePath) ? "暂存新文件" : "暂存此块"}</button>}
+                            onClick={() => void stage(file, data, hunk.index)}>{file.staged ? tr("取消暂存此块", "Unstage Hunk") : untracked.has(file.filePath) ? tr("暂存新文件", "Stage File") : tr("暂存此块", "Stage Hunk")}</button>}
                           {source.kind === "checkpoint" && <>
                             <button className="rw-btn px-1.5 py-0" aria-pressed={kept} disabled={loading || busy || !!undo} onClick={() => setAccepted((prev) => {
                               const next = new Map(prev);
                               if (kept) next.delete(mark); else next.set(mark, hunk);
                               return next;
-                            })}><Check className="w-3 h-3" />{kept ? "已保留" : "保留"}</button>
+                            })}><Check className="w-3 h-3" />{kept ? tr("已保留", "Kept") : tr("保留", "Keep")}</button>
                             {snapshot?.reversible.includes(file.filePath) &&
                               <button className="rw-btn px-1.5 py-0" disabled={busy || protectedWork || kept || !!undo}
-                                onClick={() => setUndo({ filePath: file.filePath, hunkIndex: hunk.index })}><Undo2 className="w-3 h-3" />撤回此块</button>}
+                                onClick={() => setUndo({ filePath: file.filePath, hunkIndex: hunk.index })}><Undo2 className="w-3 h-3" />{tr("撤回此块", "Revert Hunk")}</button>}
                           </>}
                         </div>
                         {hunk.lines.slice(lo, hi).map((line, i) => {
@@ -423,8 +430,8 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
                               {source.kind === "working" && <span className="w-6 shrink-0 flex justify-center">
                                 {line.kind !== "context" && selectable.has(key) && (
                                   <button role="checkbox" aria-checked={checked}
-                                    aria-label={`选择${line.kind === "add" ? "新增" : "删除"}行 ${line.newLine ?? line.oldLine}${file.filePath}`}
-                                    title="选择此行，Shift 连选同一代码块" disabled={busy || modified}
+                                    aria-label={tr(`选择${line.kind === "add" ? "新增" : "删除"}行 ${line.newLine ?? line.oldLine} ${file.filePath}`, `Select ${line.kind === "add" ? "added" : "deleted"} line ${line.newLine ?? line.oldLine} in ${file.filePath}`)}
+                                    title={tr("选择此行，Shift 连选同一代码块", "Select line (Shift+click for range in hunk)")} disabled={busy || modified}
                                     onDoubleClick={(e) => e.stopPropagation()}
                                     className="w-3.5 h-3.5 rounded-sm border border-[var(--border-strong)] cursor-pointer hover:border-[var(--accent-primary)] aria-checked:bg-[var(--accent-primary)]"
                                     onClick={(e) => {
@@ -438,7 +445,7 @@ export function ReviewStream({ paneId, source, review, nonce, resolvePath, dirty
                               <span className="text-center w-7 shrink-0 select-none" style={{ color: sign === "+" ? "var(--status-ok)" : "var(--status-err)" }}>{sign}</span>
                               <span className="selectable whitespace-pre overflow-x-auto [scrollbar-width:none]">{spans.map((part, j) => part.changed ?
                                 <mark key={j} className="rounded-sm text-inherit" style={{ backgroundColor:
-                                  line.kind === "add" ? "rgba(48,190,115,.34)" : "rgba(252,90,90,.35)" }}>{part.text}</mark> : part.text)}</span>
+                                  line.kind === "add" ? "var(--diff-add-word)" : "var(--diff-del-word)" }}>{part.text}</mark> : part.text)}</span>
                             </div>
                           );
                         })}

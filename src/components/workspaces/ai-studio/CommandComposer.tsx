@@ -28,17 +28,48 @@ import {
 } from "lucide-react";
 import { HighlightedText, ListBox, Switch, fuzzyMatch } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { SLASH_COMMANDS, loadRecentModels, pushRecentModel } from "./storage";
 import { parseCodeLink } from "@/lib/code-location";
 import type { DiagnosticContext, AgentTodoItem, AttachedContextChip, FileTreeNode, PermissionMode } from "@/types/riffwave";
 
-const PERMISSION_OPTIONS: Array<{ id: PermissionMode; label: string; desc: string }> = [
-  { id: "read_only", label: "只读", desc: "仅允许浏览/搜索/只读命令，禁止改写文件" },
-  { id: "workspace_write", label: "安全写入", desc: "工作区改动自动存档护航；危险命令/删除需确认" },
-  { id: "auto_edit", label: "自动编辑", desc: "文件读写与删除免确认；非只读命令需确认" },
-  { id: "danger_full_access", label: "全权限", desc: "所有工具与命令直接执行（谨慎使用）" },
+const PERMISSION_OPTIONS: Array<{
+  id: PermissionMode;
+  label: string;
+  labelEn: string;
+  desc: string;
+  descEn: string;
+}> = [
+  {
+    id: "read_only",
+    label: "只读",
+    labelEn: "Read-Only",
+    desc: "仅允许浏览/搜索/只读命令，禁止改写文件",
+    descEn: "Allow read, search, and read-only commands; block file writes",
+  },
+  {
+    id: "workspace_write",
+    label: "安全写入",
+    labelEn: "Safe Write",
+    desc: "工作区改动自动存档护航；危险命令/删除需确认",
+    descEn: "Auto-snapshot workspace edits; confirm deletes and risky commands",
+  },
+  {
+    id: "auto_edit",
+    label: "自动编辑",
+    labelEn: "Auto Edit",
+    desc: "文件读写与删除免确认；非只读命令需确认",
+    descEn: "Auto-approve file edits and deletes; confirm non-read-only commands",
+  },
+  {
+    id: "danger_full_access",
+    label: "全权限",
+    labelEn: "Full Access",
+    desc: "所有工具与命令直接执行（谨慎使用）",
+    descEn: "Run all tools and commands without confirmation (use with caution)",
+  },
 ];
 
 interface CommandComposerProps {
@@ -161,6 +192,7 @@ export function CommandComposer({
     openPluginsHub,
     notify,
   } = useWorkbench();
+  const { tr, isEn } = useI18n();
 
   const [openMenu, setOpenMenu] = useState<ComposerMenu>(null);
   const [fileList, setFileList] = useState<string[]>([]);
@@ -219,7 +251,11 @@ export function CommandComposer({
 
   const ensureFilesLoaded = async () => {
     if (!hasWorkspace) {
-      notify("info", "当前为无项目快速对话模式", "打开本地项目后即可使用 @ 引用仓库文件上下文。");
+      notify(
+        "info",
+        tr("当前为无项目快速对话模式", "Running in scratchpad mode"),
+        tr("打开本地项目后即可使用 @ 引用仓库文件上下文。", "Open a local project to reference files with @.")
+      );
       return false;
     }
     const seq = ++fileLoadSeqRef.current;
@@ -246,12 +282,15 @@ export function CommandComposer({
       .filter((s) => s.enabled)
       .map((s) => ({
         command: `/${s.name}`,
-        label: `技能 · ${s.name}`,
-        description: s.description || "已启用的 SKILL.md 技能",
+        label: tr(`技能 · ${s.name}`, `Skill · ${s.name}`),
+        labelEn: `Skill · ${s.name}`,
+        description: s.description || tr("已启用的 SKILL.md 技能", "Enabled SKILL.md skill"),
+        descriptionEn: s.description || "Enabled SKILL.md skill",
         template: `请使用技能 ${s.name} 处理以下任务：`,
+        templateEn: `Use skill ${s.name} to handle the following task:`,
       }));
     return [...SLASH_COMMANDS, ...dynamicSkills];
-  }, [skills]);
+  }, [skills, tr]);
 
   const filteredSlashCommands = useMemo(() => {
     const trimmed = prompt.trimStart();
@@ -261,7 +300,9 @@ export function CommandComposer({
       (c) =>
         c.command.toLowerCase().includes(q) ||
         c.label.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q)
+        c.labelEn.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.descriptionEn.toLowerCase().includes(q)
     );
     return matched.length > 0 ? matched : allSlashCommands;
   }, [allSlashCommands, prompt]);
@@ -320,11 +361,11 @@ export function CommandComposer({
     ? (() => {
         const currentVal = acpModel || activeAcpModels?.current;
         const found = activeAcpModels?.options.find((o) => o.value === currentVal);
-        return found?.name || currentVal || activeAcpAgent?.name || "CLI 默认模型";
+        return found?.name || currentVal || activeAcpAgent?.name || tr("CLI 默认模型", "CLI Default");
       })()
     : activeProvider
       ? selectedModel || activeProvider.defaultModel
-      : "配置模型";
+      : tr("配置模型", "Configure Model");
 
   const activeEffortLabel = isAcpEngine && activeAcpEfforts
     ? activeAcpEfforts.options.find((o) => o.value === (acpEffort || activeAcpEfforts.current))?.name ||
@@ -411,12 +452,12 @@ export function CommandComposer({
     try {
       const win = await riffwaveApi.readFileWindow(workspacePath, relPath, 1, 80);
       if (win.isBinary || !win.lines.length) {
-        notify("warn", "无法引用二进制或空文件", relPath);
+        notify("warn", tr("无法引用二进制或空文件", "Cannot attach binary or empty file"), relPath);
         return;
       }
       snippet = win.lines.join("\n");
     } catch {
-      notify("warn", "引用文件失败", relPath);
+      notify("warn", tr("引用文件失败", "Failed to attach file"), relPath);
       return;
     }
     onAddAttachment({
@@ -439,7 +480,7 @@ export function CommandComposer({
     if (cmd.command === "/plan") {
       onTogglePlanMode(!planMode);
       onPromptChange("");
-      notify("info", !planMode ? "已进入规划模式（Plan Mode）" : "已退出规划模式");
+      notify("info", !planMode ? tr("已进入规划模式（Plan Mode）", "Entered Plan Mode") : tr("已退出规划模式", "Exited Plan Mode"));
       return;
     }
     if (cmd.command === "/compact") {
@@ -452,14 +493,14 @@ export function CommandComposer({
       openPluginsHub("mcp");
       return;
     }
-    onPromptChange(cmd.template);
+    onPromptChange(isEn ? cmd.templateEn : cmd.template);
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const engineLabel = isNativeAgent
     ? "RiffWave Agent"
     : isDirectOnly
-      ? "纯对话 API"
+      ? tr("纯对话 API", "Direct Chat API")
       : activeAcpAgent?.name || activeCli?.name || selectedCliId;
 
   const activePerm = PERMISSION_OPTIONS.find((p) => p.id === permissionMode) ?? PERMISSION_OPTIONS[1];
@@ -487,7 +528,7 @@ export function CommandComposer({
           <summary className="list-none flex items-center gap-2 px-3 py-1.5 text-footnote font-medium text-[var(--text-secondary)] cursor-pointer select-none hover:bg-[var(--bg-hover)]">
             <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 group-open/todo:rotate-90" />
             <ListTodo className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>任务清单</span>
+            <span>{tr("任务清单", "Task Checklist")}</span>
             <span className="font-mono-code text-caption text-[var(--text-muted)] ml-auto">
               {completedTodos}/{todos.length}
             </span>
@@ -537,7 +578,7 @@ export function CommandComposer({
             }}
           >
             <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)] flex items-center justify-between">
-              <span>快捷指令与技能</span>
+              <span>{tr("快捷指令与技能", "Slash Commands & Skills")}</span>
               <span className="font-mono-code">↑↓ · Enter</span>
             </div>
             <div className="max-h-[240px] overflow-y-auto rw-scroll">
@@ -546,7 +587,7 @@ export function CommandComposer({
                 selectedIndex={slashIndex}
                 onSelectIndex={setSlashIndex}
                 onActivate={(item) => applySlashCommand(item)}
-                ariaLabel="快捷指令列表"
+                ariaLabel={tr("快捷指令列表", "Slash command list")}
                 idPrefix="slash"
                 renderItem={(item) => (
                   <div className="min-w-0 flex-1">
@@ -554,10 +595,12 @@ export function CommandComposer({
                       <span className="font-mono-code text-footnote font-semibold text-[var(--accent-primary)]">
                         {item.command}
                       </span>
-                      <span className="text-footnote text-[var(--text-primary)] truncate">{item.label}</span>
+                      <span className="text-footnote text-[var(--text-primary)] truncate">
+                        {tr(item.label, item.labelEn)}
+                      </span>
                     </div>
                     <div className="text-caption text-[var(--text-muted)] truncate mt-0.5">
-                      {item.description}
+                      {tr(item.description, item.descriptionEn)}
                     </div>
                   </div>
                 )}
@@ -598,7 +641,7 @@ export function CommandComposer({
                     void attachFile(fileMatches[fileIndex].path);
                   }
                 }}
-                placeholder="模糊搜索工作区文件..."
+                placeholder={tr("模糊搜索工作区文件...", "Search workspace files...")}
                 className="rw-input flex-1 py-1 text-footnote font-mono-code"
               />
             </div>
@@ -608,7 +651,7 @@ export function CommandComposer({
                 selectedIndex={fileIndex}
                 onSelectIndex={setFileIndex}
                 onActivate={(item) => void attachFile(item.path)}
-                ariaLabel="工作区文件列表"
+                ariaLabel={tr("工作区文件列表", "Workspace files")}
                 idPrefix="ctxfile"
                 renderItem={(item) => (
                   <span className="flex items-center gap-2 min-w-0 font-mono-code text-caption">
@@ -620,7 +663,7 @@ export function CommandComposer({
                 )}
                 empty={
                   <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                    没有匹配的文件
+                    {tr("没有匹配的文件", "No matching files")}
                   </div>
                 }
               />
@@ -644,7 +687,7 @@ export function CommandComposer({
               style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
             >
               <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
-                执行引擎
+                {tr("执行引擎", "Execution Engine")}
               </div>
               <button
                 type="button"
@@ -667,14 +710,14 @@ export function CommandComposer({
               >
                 <span className="flex items-center gap-1.5 min-w-0">
                   <Cpu className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">纯对话 API</span>
+                  <span className="truncate">{tr("纯对话 API", "Direct Chat API")}</span>
                 </span>
                 {isDirectOnly && <Check className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />}
               </button>
 
               {(acpAgents.length > 0 || legacyClis.length > 0) && (
                 <div className="px-2 pt-2.5 pb-1 text-caption font-semibold text-[var(--text-muted)]">
-                  本机官方 CLI 订阅
+                  {tr("本机官方 CLI 订阅", "Local Official CLIs")}
                 </div>
               )}
 
@@ -688,18 +731,18 @@ export function CommandComposer({
                     onClick={() => onSelectCli(agent.id)}
                     className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[var(--radius-sm)] text-left text-footnote cursor-pointer transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-45 disabled:cursor-not-allowed"
                     style={selected ? { backgroundColor: "var(--bg-selected)", color: "var(--text-primary)", fontWeight: 600 } : { color: "var(--text-secondary)" }}
-                    title={agent.installed ? "官方 CLI 订阅驱动 · 免 API Key" : agent.installHint}
+                    title={agent.installed ? tr("官方 CLI 订阅驱动 · 免 API Key", "Official CLI subscription · No API key needed") : agent.installHint}
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <Terminal className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
                       <span className="truncate">{agent.name}</span>
                     </span>
                     {!agent.installed ? (
-                      <span className="text-micro text-[var(--text-muted)] shrink-0">未装</span>
+                      <span className="text-micro text-[var(--text-muted)] shrink-0">{tr("未装", "Missing")}</span>
                     ) : selected ? (
                       <Check className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
                     ) : (
-                      <span className="text-micro text-[var(--status-ok)] shrink-0">免Key</span>
+                      <span className="text-micro text-[var(--status-ok)] shrink-0">{tr("免Key", "Sub")}</span>
                     )}
                   </button>
                 );
@@ -721,7 +764,7 @@ export function CommandComposer({
                       <span className="truncate">{cli.name}</span>
                     </span>
                     {!cli.installed ? (
-                      <span className="text-micro text-[var(--text-muted)] shrink-0">未装</span>
+                      <span className="text-micro text-[var(--text-muted)] shrink-0">{tr("未装", "Missing")}</span>
                     ) : selected ? (
                       <Check className="w-3 h-3 text-[var(--accent-primary)] shrink-0" />
                     ) : null}
@@ -740,7 +783,7 @@ export function CommandComposer({
                     type="text"
                     value={modelSearch}
                     onChange={(e) => setModelSearch(e.target.value)}
-                    placeholder={isAcpEngine ? "搜索 CLI 可用模型..." : "搜索供应商或模型..."}
+                    placeholder={isAcpEngine ? tr("搜索 CLI 可用模型...", "Search CLI models...") : tr("搜索供应商或模型...", "Search providers or models...")}
                     className="rw-input w-full pl-7 py-1 text-footnote"
                   />
                 </div>
@@ -750,8 +793,8 @@ export function CommandComposer({
                     disabled={probingAcpId === selectedCliId}
                     onClick={() => void probeAcpAgent(selectedCliId)}
                     className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-                    title="重新探测 CLI 模型列表"
-                    aria-label="重新探测 CLI 模型列表"
+                    title={tr("重新探测 CLI 模型列表", "Re-probe CLI model list")}
+                    aria-label={tr("重新探测 CLI 模型列表", "Re-probe CLI model list")}
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${probingAcpId === selectedCliId ? "animate-spin" : ""}`} />
                   </button>
@@ -779,7 +822,7 @@ export function CommandComposer({
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium">
                               <HighlightedText text={opt.name} indices={opt.indices} />
-                              {opt.recent && <span className="ml-1.5 text-micro text-[var(--accent-primary)]">最近</span>}
+                              {opt.recent && <span className="ml-1.5 text-micro text-[var(--accent-primary)]">{tr("最近", "Recent")}</span>}
                             </div>
                           </div>
                           {active && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />}
@@ -788,7 +831,9 @@ export function CommandComposer({
                     })
                   ) : (
                     <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                      {probingAcpId === selectedCliId ? "正在探测可用模型…" : "CLI 未返回可选模型，使用默认配置"}
+                      {probingAcpId === selectedCliId
+                        ? tr("正在探测可用模型…", "Probing available models…")
+                        : tr("CLI 未返回可选模型，使用默认配置", "No model list returned; using CLI default")}
                     </div>
                   )
                 ) : filteredProviderModels.length > 0 ? (
@@ -809,7 +854,7 @@ export function CommandComposer({
                         <div className="min-w-0 flex-1">
                           <div className="text-footnote font-mono-code text-[var(--text-primary)] truncate">
                             <HighlightedText text={entry.model} indices={entry.indices} />
-                            {entry.recent && <span className="ml-1.5 font-sans text-micro text-[var(--accent-primary)]">最近</span>}
+                            {entry.recent && <span className="ml-1.5 font-sans text-micro text-[var(--accent-primary)]">{tr("最近", "Recent")}</span>}
                           </div>
                           <div className="text-micro text-[var(--text-muted)] truncate">{entry.providerName}</div>
                         </div>
@@ -819,7 +864,7 @@ export function CommandComposer({
                   })
                 ) : (
                   <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                    未找到匹配的模型
+                    {tr("未找到匹配的模型", "No matching models")}
                   </div>
                 )}
               </div>
@@ -829,7 +874,7 @@ export function CommandComposer({
                 <div className="pt-2 border-t space-y-1.5" style={{ borderColor: "var(--border-subtle)" }}>
                   {activeAcpModes && (
                     <label className="flex items-center justify-between gap-2 text-caption text-[var(--text-secondary)]">
-                      <span>模式{acpSessionLive ? "（即时）" : ""}</span>
+                      <span>{tr("模式", "Mode")}{acpSessionLive ? tr("（即时）", " (live)") : ""}</span>
                       <select
                         value={acpMode || activeAcpModes.current}
                         onChange={(e) => onChangeAcpMode?.(e.target.value)}
@@ -843,7 +888,7 @@ export function CommandComposer({
                   )}
                   {activeAcpEfforts && (
                     <label className="flex items-center justify-between gap-2 text-caption text-[var(--text-secondary)]">
-                      <span>推理强度</span>
+                      <span>{tr("推理强度", "Reasoning Effort")}</span>
                       <select
                         value={acpEffort || activeAcpEfforts.current}
                         onChange={(e) => onChangeAcpEffort?.(e.target.value)}
@@ -866,11 +911,11 @@ export function CommandComposer({
                 >
                   <label className="flex items-center gap-1.5 text-caption text-[var(--text-secondary)] cursor-pointer select-none">
                     <Switch
-                      ariaLabel="通过本地网关路由"
+                      ariaLabel={tr("通过本地网关路由", "Route via local gateway")}
                       checked={routeViaGateway}
                       onChange={onToggleRouteViaGateway}
                     />
-                    <span>本地网关</span>
+                    <span>{tr("本地网关", "Local Gateway")}</span>
                   </label>
                   <button
                     type="button"
@@ -881,7 +926,7 @@ export function CommandComposer({
                     className="inline-flex items-center gap-1 text-caption text-[var(--accent-primary)] hover:underline cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3 h-3" />
-                    管理供应商与密钥
+                    {tr("管理供应商与密钥", "Manage Providers & Keys")}
                   </button>
                 </div>
               )}
@@ -900,7 +945,7 @@ export function CommandComposer({
             }}
           >
             <div className="px-2 py-1 text-caption font-semibold text-[var(--text-muted)]">
-              执行权限策略
+              {tr("执行权限策略", "Permission Policy")}
             </div>
             {PERMISSION_OPTIONS.map((opt) => {
               const active = permissionMode === opt.id;
@@ -920,10 +965,10 @@ export function CommandComposer({
                       className="text-footnote font-medium"
                       style={{ color: opt.id === "danger_full_access" ? "var(--status-warn)" : "var(--text-primary)" }}
                     >
-                      {opt.label}
+                      {tr(opt.label, opt.labelEn)}
                     </div>
                     <div className="text-caption text-[var(--text-muted)] leading-snug mt-0.5">
-                      {opt.desc}
+                      {tr(opt.desc, opt.descEn)}
                     </div>
                   </div>
                   {active && <Check className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5" />}
@@ -949,7 +994,7 @@ export function CommandComposer({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <AtSign className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
-              <span className="flex-1">引用工作区文件</span>
+              <span className="flex-1">{tr("引用工作区文件", "Reference Workspace File")}</span>
               <span className="text-micro font-mono-code text-[var(--text-muted)]">@</span>
             </button>
 
@@ -962,7 +1007,7 @@ export function CommandComposer({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <Slash className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-              <span className="flex-1">快捷指令与技能</span>
+              <span className="flex-1">{tr("快捷指令与技能", "Slash Commands & Skills")}</span>
               <span className="text-micro font-mono-code text-[var(--text-muted)]">/</span>
             </button>
 
@@ -972,9 +1017,9 @@ export function CommandComposer({
               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)]">
                 <span className="flex items-center gap-2.5 text-footnote text-[var(--text-primary)]">
                   <Map className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                  <span>规划模式 (Plan)</span>
+                  <span>{tr("规划模式 (Plan)", "Plan Mode")}</span>
                 </span>
-                <Switch ariaLabel="规划模式" checked={planMode} onChange={onTogglePlanMode} />
+                <Switch ariaLabel={tr("规划模式", "Plan Mode")} checked={planMode} onChange={onTogglePlanMode} />
               </div>
             )}
 
@@ -982,9 +1027,9 @@ export function CommandComposer({
               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)]">
                 <span className="flex items-center gap-2.5 text-footnote text-[var(--text-primary)]">
                   <GitFork className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                  <span>Git Worktree 隔离</span>
+                  <span>{tr("Git Worktree 隔离", "Git Worktree Isolation")}</span>
                 </span>
-                <Switch ariaLabel="Git Worktree 隔离" checked={useWorktree} onChange={onToggleWorktree} />
+                <Switch ariaLabel={tr("Git Worktree 隔离", "Git Worktree Isolation")} checked={useWorktree} onChange={onToggleWorktree} />
               </div>
             )}
 
@@ -999,7 +1044,7 @@ export function CommandComposer({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <Plug className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-              <span className="flex-1">插件 / MCP / Skills</span>
+              <span className="flex-1">{tr("插件 / MCP / Skills", "Plugins / MCP / Skills")}</span>
               {extCount > 0 && (
                 <span className="rw-badge text-micro font-mono-code" style={{ backgroundColor: "var(--accent-primary-soft)", color: "var(--accent-primary)" }}>
                   {extCount}
@@ -1013,7 +1058,7 @@ export function CommandComposer({
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[var(--radius-sm)] text-left text-footnote text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <Sliders className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-              <span className="flex-1">高级推理参数</span>
+              <span className="flex-1">{tr("高级推理参数", "Model Parameters")}</span>
             </button>
           </div>
         )}
@@ -1029,8 +1074,8 @@ export function CommandComposer({
             }}
           >
             <div className="flex items-center justify-between">
-              <span className="text-footnote font-semibold text-[var(--text-primary)]">高级推理参数</span>
-              <button type="button" onClick={() => setOpenMenu(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer" aria-label="关闭">
+              <span className="text-footnote font-semibold text-[var(--text-primary)]">{tr("高级推理参数", "Model Parameters")}</span>
+              <button type="button" onClick={() => setOpenMenu(null)} className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer" aria-label={tr("关闭", "Close")}>
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1041,7 +1086,7 @@ export function CommandComposer({
                 rows={3}
                 value={systemPrompt}
                 onChange={(e) => onUpdateParams({ systemPrompt: e.target.value, temperature, maxTokens })}
-                placeholder="留空则使用 RiffWave 默认工程助手指令..."
+                placeholder={tr("留空则使用 RiffWave 默认工程助手指令...", "Leave blank to use RiffWave's default engineering assistant prompt...")}
                 className="rw-input w-full resize-none text-footnote"
               />
             </label>
@@ -1063,7 +1108,7 @@ export function CommandComposer({
             </label>
 
             <label className="block space-y-1">
-              <span className="text-footnote text-[var(--text-secondary)]">Max Tokens（输出上限）</span>
+              <span className="text-footnote text-[var(--text-secondary)]">{tr("Max Tokens（输出上限）", "Max Tokens (Output Limit)")}</span>
               <input
                 type="number"
                 min={256}
@@ -1098,7 +1143,7 @@ export function CommandComposer({
                   type="button"
                   onClick={() => onRemoveAttachment(chip.id)}
                   className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  aria-label={`移除 ${chip.label}`}
+                  aria-label={tr(`移除 ${chip.label}`, `Remove ${chip.label}`)}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -1115,10 +1160,10 @@ export function CommandComposer({
                   borderColor: "var(--accent-primary)",
                   color: "var(--accent-primary)",
                 }}
-                title="点击关闭规划模式"
+                title={tr("点击关闭规划模式", "Click to exit Plan Mode")}
               >
                 <Map className="w-3 h-3" />
-                <span>规划模式</span>
+                <span>{tr("规划模式", "Plan Mode")}</span>
                 <X className="w-2.5 h-2.5" />
               </button>
             )}
@@ -1133,7 +1178,7 @@ export function CommandComposer({
                   borderColor: "var(--border-subtle)",
                   color: "var(--accent-primary)",
                 }}
-                title="点击关闭 Worktree 隔离"
+                title={tr("点击关闭 Worktree 隔离", "Click to disable Worktree isolation")}
               >
                 <GitFork className="w-3 h-3" />
                 <span>Worktree</span>
@@ -1147,10 +1192,10 @@ export function CommandComposer({
                 onClick={() => onToggleRouteViaGateway(false)}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-xs)] text-caption border cursor-pointer text-[var(--text-secondary)]"
                 style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
-                title="点击关闭本地网关路由"
+                title={tr("点击关闭本地网关路由", "Click to disable local gateway routing")}
               >
                 <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
-                <span>本地网关</span>
+                <span>{tr("本地网关", "Local Gateway")}</span>
                 <X className="w-2.5 h-2.5" />
               </button>
             )}
@@ -1163,34 +1208,48 @@ export function CommandComposer({
               <Sparkles className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
               <strong className="truncate flex-1" title={diagnostic.title}>{diagnostic.title}</strong>
               {source && <button type="button" className="rw-btn shrink-0 text-caption"
-                title="定位到当前工作区文件，历史版本行号可能不同"
+                title={tr("定位到当前工作区文件，历史版本行号可能不同", "Jump to current workspace file (line numbers may differ across versions)")}
                 onClick={() => openCodeLocation({ ...source, line: Number.isSafeInteger(sourceLine) && sourceLine > 0 ? sourceLine : source.line })}>
-                回到源码
+                {tr("回到源码", "Go to Source")}
               </button>}
-              <button type="button" className="rw-btn p-1" aria-label="移除上下文" title="移除上下文" onClick={onClearDiagnostic}>
+              <button type="button" className="rw-btn p-1" aria-label={tr("移除上下文", "Remove context")} title={tr("移除上下文", "Remove context")} onClick={onClearDiagnostic}>
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
             <details className="px-2.5 pb-1 text-[var(--text-secondary)]">
-              <summary className="truncate cursor-pointer" title={diagnostic.summary}>预览 · {diagnostic.summary}</summary>
+              <summary className="truncate cursor-pointer" title={diagnostic.summary}>{tr("预览", "Preview")} · {diagnostic.summary}</summary>
               <pre className="mt-1 max-h-[18vh] overflow-auto rw-scroll font-mono-code text-caption whitespace-pre-wrap break-all">{diagnostic.rawExcerpt}</pre>
             </details>
             <div className="flex flex-wrap gap-1 px-2 pb-1.5">
-              {diagnostic.suggestedPromptZh && (
-                <button type="button" className="rw-btn text-caption text-[var(--accent-primary)]"
-                  title={diagnostic.suggestedPromptZh} onClick={() => appendSuggestion(diagnostic.suggestedPromptZh)}>
-                  使用建议
-                </button>
-              )}
+              {(() => {
+                const suggested = isEn
+                  ? (diagnostic.suggestedPromptEn || diagnostic.suggestedPromptZh)
+                  : diagnostic.suggestedPromptZh;
+                return suggested ? (
+                  <button type="button" className="rw-btn text-caption text-[var(--accent-primary)]"
+                    title={suggested} onClick={() => appendSuggestion(suggested)}>
+                    {tr("使用建议", "Use Suggestion")}
+                  </button>
+                ) : null;
+              })()}
               {diagnostic.source === "code_snippet" && <>
                 <button type="button" className="rw-btn text-caption"
-                  onClick={() => appendSuggestion("请只给出可预览的修改建议，不要写文件。把涉及的现有文件合并在一个 diff 代码块中，使用标准 unified diff，包含 --- a/路径、+++ b/路径、准确的 @@ 行号和上下文。")}>
-                  建议补丁
+                  onClick={() => appendSuggestion(tr(
+                    "请只给出可预览的修改建议，不要写文件。把涉及的现有文件合并在一个 diff 代码块中，使用标准 unified diff，包含 --- a/路径、+++ b/路径、准确的 @@ 行号和上下文。",
+                    "Provide a previewable edit suggestion without writing files. Combine affected files in a single standard unified diff block with --- a/path, +++ b/path, accurate @@ line headers, and context."
+                  ))}>
+                  {tr("建议补丁", "Suggest Patch")}
                 </button>
                 <button type="button" className="rw-btn text-caption"
-                  onClick={() => appendSuggestion("请解释这段代码的执行流程、关键约束和边界情况。")}>解释代码</button>
+                  onClick={() => appendSuggestion(tr(
+                    "请解释这段代码的执行流程、关键约束和边界情况。",
+                    "Explain the execution flow, key invariants, and edge cases of this code."
+                  ))}>{tr("解释代码", "Explain")}</button>
                 <button type="button" className="rw-btn text-caption"
-                  onClick={() => appendSuggestion("请针对这段代码给出覆盖正常流程、边界和失败场景的测试用例及断言。")}>设计测试</button>
+                  onClick={() => appendSuggestion(tr(
+                    "请针对这段代码给出覆盖正常流程、边界和失败场景的测试用例及断言。",
+                    "Design test cases and assertions for this code covering happy paths, edge cases, and failure scenarios."
+                  ))}>{tr("设计测试", "Write Tests")}</button>
               </>}
             </div>
           </div>
@@ -1233,10 +1292,10 @@ export function CommandComposer({
                 onAddAttachment({
                   id: `paste-${Date.now()}`,
                   kind: "snippet",
-                  label: `粘贴内容 (${lineCount} 行)`,
+                  label: tr(`粘贴内容 (${lineCount} 行)`, `Pasted snippet (${lineCount} lines)`),
                   content: text,
                 });
-                notify("info", `已折叠粘贴内容（${lineCount} 行）为上下文附件`);
+                notify("info", tr(`已折叠粘贴内容（${lineCount} 行）为上下文附件`, `Collapsed pasted content (${lineCount} lines) into attachment`));
               }
             }}
             onKeyDown={(e) => {
@@ -1275,13 +1334,19 @@ export function CommandComposer({
               }
               if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) {
                 e.preventDefault();
-                if (!sending && prompt.trim()) onSend();
+                if (!sending && (prompt.trim() || attachments.length > 0)) onSend();
               }
             }}
             placeholder={
               hasWorkspace
-                ? "描述你想做什么，输入 / 调用指令，输入 @ 引用文件（Enter 发送）…"
-                : "输入问题、代码或报错日志（Enter 发送，Shift+Enter 换行）…"
+                ? tr(
+                    "描述你想做什么，输入 / 调用指令，输入 @ 引用文件（Enter 发送）…",
+                    "Describe what to build, / for commands, @ to mention files (Enter to send)…"
+                  )
+                : tr(
+                    "输入问题、代码或报错日志（Enter 发送，Shift+Enter 换行）…",
+                    "Ask a question, paste code or error logs (Enter to send, Shift+Enter for newline)…"
+                  )
             }
             className="w-full bg-transparent border-0 resize-none outline-none text-body-sm leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
@@ -1299,8 +1364,8 @@ export function CommandComposer({
                 borderColor: openMenu === "plus" ? "var(--border-strong)" : "var(--border-subtle)",
                 backgroundColor: openMenu === "plus" ? "var(--bg-hover)" : "transparent",
               }}
-              title="附件、模式、插件与高级参数"
-              aria-label="更多输入选项"
+              title={tr("附件、模式、插件与高级参数", "Attachments, modes, plugins & parameters")}
+              aria-label={tr("更多输入选项", "More composer options")}
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -1318,7 +1383,7 @@ export function CommandComposer({
                 borderColor: isExternalCli ? "var(--accent-primary)" : "var(--border-subtle)",
                 color: "var(--text-primary)",
               }}
-              title={`引擎：${engineLabel} · 点击切换引擎或模型`}
+              title={tr(`引擎：${engineLabel} · 点击切换引擎或模型`, `Engine: ${engineLabel} · Switch engine or model`)}
             >
               {isExternalCli ? (
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
@@ -1344,10 +1409,10 @@ export function CommandComposer({
                   borderColor: permissionMode === "danger_full_access" ? "var(--status-warn)" : "var(--border-subtle)",
                   color: permissionMode === "danger_full_access" ? "var(--status-warn)" : "var(--text-secondary)",
                 }}
-                title={activePerm.desc}
+                title={tr(activePerm.desc, activePerm.descEn)}
               >
                 <Shield className="w-3 h-3 shrink-0" />
-                <span>{activePerm.label}</span>
+                <span>{tr(activePerm.label, activePerm.labelEn)}</span>
               </button>
             )}
           </div>
@@ -1356,23 +1421,29 @@ export function CommandComposer({
           <button
             type="button"
             onClick={sending ? onStop : onSend}
-            disabled={!sending && !prompt.trim()}
+            disabled={!sending && !prompt.trim() && attachments.length === 0}
             className={`rw-btn h-8 min-w-[76px] px-3 shrink-0 ${sending ? "rw-btn-danger" : "rw-btn-primary"}`}
             style={{
               transition:
                 "background-color var(--dur-base) var(--ease-out), color var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out)",
             }}
-            title={sending ? "停止当前生成（Esc）" : prompt.trim() ? "发送（Enter）" : "请先输入指令"}
+            title={
+              sending
+                ? tr("停止当前生成（Esc）", "Stop generating (Esc)")
+                : prompt.trim() || attachments.length > 0
+                  ? tr("发送（Enter）", "Send (Enter)")
+                  : tr("请先输入指令", "Enter a prompt first")
+            }
           >
             {sending ? (
               <>
                 <Square className="w-3 h-3 fill-current" />
-                <span>停止</span>
+                <span>{tr("停止", "Stop")}</span>
               </>
             ) : (
               <>
                 <ArrowUp className="w-3.5 h-3.5" />
-                <span>发送</span>
+                <span>{tr("发送", "Send")}</span>
               </>
             )}
           </button>

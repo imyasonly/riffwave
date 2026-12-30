@@ -1018,6 +1018,7 @@ impl McpEngine {
                 local_path.display()
             )));
         }
+        guard_sensitive_local_path(&local_path, "upload")?;
         let file_name = local_path
             .file_name()
             .and_then(|n| n.to_str())
@@ -1071,6 +1072,7 @@ impl McpEngine {
                 local_dir.display()
             )));
         }
+        guard_sensitive_local_path(&local_dir, "download")?;
         let file_name = remote_path
             .trim_end_matches('/')
             .rsplit('/')
@@ -1088,6 +1090,7 @@ impl McpEngine {
                 )
             })?;
         let dest = local_dir.join(file_name);
+        guard_sensitive_local_path(&dest, "download")?;
         if dest.exists() && !overwrite {
             return Err(OpsError::InvalidConfig(format!(
                 "download destination already exists: {} (pass overwrite=true to replace)",
@@ -1194,6 +1197,11 @@ impl McpEngine {
         arguments: &Value,
         frontend: McpFrontend,
     ) -> Result<Value, OpsError> {
+        if !store.mcp_settings.allow_config_import && !frontend.startup_allows_import() {
+            return Err(OpsError::InvalidConfig(
+                "MCP 策略未开启「允许导入配置」，或启动时未附带 --allow-config-import。".to_string(),
+            ));
+        }
         let dry_run = optional_bool(arguments, "dry_run")?.unwrap_or(true);
         let target_group = optional_string(arguments, "target_group")?
             .map(str::trim)
@@ -2124,6 +2132,53 @@ pub fn tool_definitions(oauth_scope: Option<&str>) -> Value {
     }
 
     Value::Array(tools)
+}
+
+fn guard_sensitive_local_path(path: &std::path::Path, op: &str) -> Result<(), OpsError> {
+    let check_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let norm = check_path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let file_name = check_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    const SENSITIVE_FILENAMES: &[&str] = &[
+        "ops-secret.key",
+        "db-secret.key",
+        "ops-store.json",
+        "db-store.json",
+        "harness-config.json",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "authorized_keys",
+        "known_hosts",
+        ".netrc",
+        ".npmrc",
+        "credentials",
+    ];
+    if SENSITIVE_FILENAMES.contains(&file_name.as_str()) {
+        return Err(OpsError::InvalidConfig(format!(
+            "MCP SFTP {op} blocked for sensitive local credential/config file: {}",
+            check_path.display()
+        )));
+    }
+    if norm.contains("/.ssh/")
+        || norm.ends_with("/.ssh")
+        || norm.contains("/.aws/")
+        || norm.contains("/.gnupg/")
+    {
+        return Err(OpsError::InvalidConfig(format!(
+            "MCP SFTP {op} blocked for sensitive local directory: {}",
+            check_path.display()
+        )));
+    }
+    Ok(())
 }
 
 fn host_schema(extra_props: Value, required: &[&str]) -> Value {

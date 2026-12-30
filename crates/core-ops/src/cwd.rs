@@ -240,10 +240,9 @@ impl CwdTracker {
             format!("{}/{}", base_home?.trim_end_matches('/'), rest)
         } else if raw.starts_with('/') {
             raw.to_string()
-        } else if let Some(cur) = self.last.as_deref() {
-            format!("{}/{}", cur.trim_end_matches('/'), raw)
         } else {
-            return None;
+            let cur = self.last.as_deref()?;
+            format!("{}/{}", cur.trim_end_matches('/'), raw)
         };
         let norm = normalize_posix_path(&expanded);
         norm.starts_with('/').then_some(norm)
@@ -732,15 +731,15 @@ fn parse_title_cwd(title: &str) -> Option<Notification> {
         return None;
     }
     // Form 1: standalone path in title (`/opt/app` or `~/projects`)
-    if trimmed.starts_with('/') || trimmed == "~" || trimmed.starts_with("~/") {
-        if is_safe_prompt_path(trimmed) {
-            let path = if trimmed.starts_with('/') {
-                normalize_posix_path(trimmed)
-            } else {
-                trimmed.to_string()
-            };
-            return Some(Notification::UserTitle { host: None, path });
-        }
+    if (trimmed.starts_with('/') || trimmed == "~" || trimmed.starts_with("~/"))
+        && is_safe_prompt_path(trimmed)
+    {
+        let path = if trimmed.starts_with('/') {
+            normalize_posix_path(trimmed)
+        } else {
+            trimmed.to_string()
+        };
+        return Some(Notification::UserTitle { host: None, path });
     }
     // Form 2: `[user@host /path]`
     if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {

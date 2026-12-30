@@ -9,14 +9,29 @@ export function withSessionAuth(
   token: string,
   resolved: string,
 ) {
-  if (!token.trim() || spec.headers.some((h) => h.key.trim().toLowerCase() === "authorization")) return spec;
-  const base = new URL(env.variables.BASE_URL);
-  if (!/^https?:$/.test(base.protocol) || base.origin !== new URL(resolved).origin)
-    throw Error("认证仅限当前环境 BASE_URL 同源地址");
+  const cleaned = token.trim().replace(/^Bearer\s+/i, "");
+  if (!cleaned || spec.headers.some((h) => h.enabled && h.key.trim().toLowerCase() === "authorization")) {
+    return spec;
+  }
+  const rawBase = (env.variables.BASE_URL ?? "").trim();
+  if (!rawBase) {
+    throw new Error("请先在当前环境变量中配置 BASE_URL 后再使用会话认证");
+  }
+  let base: URL;
+  let target: URL;
+  try {
+    base = new URL(rawBase);
+    target = new URL(resolved);
+  } catch {
+    throw new Error("BASE_URL 或请求地址格式无效，无法校验同源认证");
+  }
+  if (!/^https?:$/.test(base.protocol) || base.origin !== target.origin) {
+    throw new Error("认证仅限当前环境 BASE_URL 同源地址");
+  }
   return {
     ...spec,
     followRedirects: false,
-    headers: [...spec.headers, { enabled: true, key: "Authorization", value: "Bearer " + token.trim() }],
+    headers: [...spec.headers, { enabled: true, key: "Authorization", value: `Bearer ${cleaned}` }],
   };
 }
 

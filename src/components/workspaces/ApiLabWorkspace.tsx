@@ -6,6 +6,8 @@ import type { ScanStats } from "@/types/riffwave";
 import "./api-lab/workbench.css";
 import { FileCode2, PanelLeft } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { t } from "@/lib/i18n-core";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   DiagnosticContext,
@@ -48,7 +50,24 @@ function loadSplitRatio(): number {
   return 50;
 }
 
+function translateSessionAuthError(
+  msg: string,
+  tr: (zh: string, en: string) => string
+): string {
+  switch (msg) {
+    case "请先在当前环境变量中配置 BASE_URL 后再使用会话认证":
+      return tr(msg, "Configure BASE_URL in the active environment before using session auth");
+    case "BASE_URL 或请求地址格式无效，无法校验同源认证":
+      return tr(msg, "Invalid BASE_URL or request URL; cannot verify same-origin auth");
+    case "认证仅限当前环境 BASE_URL 同源地址":
+      return tr(msg, "Session auth is restricted to the active BASE_URL origin");
+    default:
+      return msg;
+  }
+}
+
 export function ApiLabWorkspace() {
+  const { tr, lang } = useI18n();
   const {
     workspacePath,
     activeTab,
@@ -84,6 +103,10 @@ export function ApiLabWorkspace() {
   const selected = source && activeReq?.id === source.id ? source : null;
   const currentRequest = useRef(activeReq);
   currentRequest.current = activeReq;
+  const workspacePathRef = useRef(workspacePath);
+  workspacePathRef.current = workspacePath;
+  const sendSeqRef = useRef(0);
+  const scanSeqRef = useRef(0);
   const shown = activeTab === "api" && !launchpadOpen;
   const [response, setResponse] = useState<HttpResponseSnapshot | null>(null);
   const [envModalOpen, setEnvModalOpen] = useState(false);
@@ -105,9 +128,21 @@ export function ApiLabWorkspace() {
   const splitWrapRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load persisted collections, environments & history whenever workspace changes
+  // Reset workspace-scoped state & load persisted collections/environments/history whenever workspace changes
   useEffect(() => {
     let cancelled = false;
+    // Clear project-scoped request, routes, response, and session Bearer tokens immediately to prevent cross-project leaks
+    setActiveReq(null);
+    setResponse(null);
+    setDiscoveredRoutes([]);
+    setHasScannedRoutes(false);
+    setStats(undefined);
+    setSource(null);
+    setAuth(new Map());
+    setSending(false);
+    sendSeqRef.current += 1;
+    scanSeqRef.current += 1;
+
     void (async () => {
       try {
         const data = await riffwaveApi.httpLoadCollections(workspacePath);
@@ -122,7 +157,6 @@ export function ApiLabWorkspace() {
           envs.some((e) => e.name === prev) ? prev : envs[0].name
         );
         setHistory(data.history);
-        if (currentRequest.current) return;
         setResponse(null);
         setActiveReq(
           data.requests.length > 0 ? structuredClone(data.requests[0]) : null
@@ -131,7 +165,7 @@ export function ApiLabWorkspace() {
         if (!cancelled) {
           notify(
             "error",
-            "加载 API Lab 集合失败",
+            t("加载 API Lab 集合失败", "Failed to load API Lab collections"),
             err instanceof Error ? err.message : String(err)
           );
         }
@@ -199,23 +233,23 @@ export function ApiLabWorkspace() {
       const cloned: HttpRequestSpec = {
         ...structuredClone(req),
         id: `req-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-        name: `${req.name} (副本)`,
+        name: `${req.name} (${tr("副本", "Copy")})`,
       };
       try {
         const saved = await riffwaveApi.httpSaveRequest(workspacePath, cloned);
         setRequests((prev) => [...prev, saved]);
         setActiveReq(structuredClone(saved));
         setResponse(null);
-        notify("success", "已复制请求", saved.name);
+        notify("success", tr("已复制请求", "Request duplicated"), saved.name);
       } catch (err) {
         notify(
           "error",
-          "复制请求失败",
+          tr("复制请求失败", "Failed to duplicate request"),
           err instanceof Error ? err.message : String(err)
         );
       }
     },
-    [notify, workspacePath]
+    [notify, tr, workspacePath]
   );
 
   const handleDeleteRequest = useCallback(
@@ -232,49 +266,55 @@ export function ApiLabWorkspace() {
           );
           setResponse(null);
         }
-        notify("info", "已删除请求");
+        notify("info", tr("已删除请求", "Request deleted"));
       } catch (err) {
         notify(
           "error",
-          "删除请求失败",
+          tr("删除请求失败", "Failed to delete request"),
           err instanceof Error ? err.message : String(err)
         );
       }
     },
-    [activeReq?.id, notify, workspacePath]
+    [activeReq?.id, notify, tr, workspacePath]
   );
 
   const handleScanRoutes = useCallback(async () => {
     if (scanning || !hasWorkspace) return;
+    const reqSeq = ++scanSeqRef.current;
+    const targetWs = workspacePath;
     setSidebarOpen(true);
     setSidebarTab("routes");
     setScanning(true);
     try {
-      const report = await riffwaveApi.httpDiscoverRoutes(workspacePath);
-      const found=Array.isArray(report)?report:report.routes;
-      setStats(Array.isArray(report)?undefined:report.stats);
+      const report = await riffwaveApi.httpDiscoverRoutes(targetWs);
+      if (reqSeq !== scanSeqRef.current || workspacePathRef.current !== targetWs) return;
+      const found = Array.isArray(report) ? report : report.routes;
+      setStats(Array.isArray(report) ? undefined : report.stats);
       setDiscoveredRoutes(found);
       setHasScannedRoutes(true);
       if (found.length > 0) return;
       if (!isTauri) {
         notify(
           "info",
-          "Web 预览模式不支持本地代码扫描",
-          "运行 pnpm tauri dev 后可自动提取项目路由"
+          tr("Web 预览模式不支持本地代码扫描", "Local code scanning is unavailable in Web preview"),
+          tr("运行 pnpm tauri dev 后可自动提取项目路由", "Run pnpm tauri dev to extract project routes automatically")
         );
       } else {
-        notify("info", "扫描完成，未发现匹配的框架路由");
+        notify("info", tr("扫描完成，未发现匹配的框架路由", "Scan complete — no matching framework routes found"));
       }
     } catch (err) {
+      if (reqSeq !== scanSeqRef.current) return;
       notify(
         "error",
-        "扫描路由失败",
+        tr("扫描路由失败", "Failed to scan routes"),
         err instanceof Error ? err.message : String(err)
       );
     } finally {
-      setScanning(false);
+      if (reqSeq === scanSeqRef.current) {
+        setScanning(false);
+      }
     }
-  }, [hasWorkspace, isTauri, notify, setSidebarOpen, workspacePath, scanning]);
+  }, [hasWorkspace, isTauri, notify, setSidebarOpen, tr, workspacePath, scanning]);
 
   const handleSelectRoute = useCallback(
     (route: DiscoveredRoute) => {
@@ -333,15 +373,15 @@ export function ApiLabWorkspace() {
     try {
       await riffwaveApi.httpClearHistory(workspacePath);
       setHistory([]);
-      notify("info", "已清空请求历史");
+      notify("info", tr("已清空请求历史", "Request history cleared"));
     } catch (err) {
       notify(
         "error",
-        "清空历史失败",
+        tr("清空历史失败", "Failed to clear history"),
         err instanceof Error ? err.message : String(err)
       );
     }
-  }, [notify, workspacePath]);
+  }, [notify, tr, workspacePath]);
 
   const handleSave = useCallback(async () => {
     if (!activeReq) return;
@@ -364,26 +404,26 @@ export function ApiLabWorkspace() {
           : [...prev, saved];
       });
       setActiveReq(structuredClone(saved));
-      notify("success", "请求已保存", `.riffwave/api/${saved.collection}`);
+      notify("success", tr("请求已保存", "Request saved"), `.riffwave/api/${saved.collection}`);
     } catch (err) {
       notify(
         "error",
-        "保存请求失败",
+        tr("保存请求失败", "Failed to save request"),
         err instanceof Error ? err.message : String(err)
       );
     }
-  }, [activeReq, notify, workspacePath]);
+  }, [activeReq, notify, tr, workspacePath]);
 
   const handleSend = useCallback(async () => {
     if (!activeReq || sending) return;
     if (!activeReq.url.trim()) {
-      notify("warn", "请先输入请求 URL");
+      notify("warn", tr("请先输入请求 URL", "Please enter a request URL"));
       focusUrlSoon();
       return;
     }
 
     if (routeParams(activeReq.url).length || /\$\{[^}]+\}/.test(activeReq.url)) {
-      notify("warn", "请先补全路径参数或配置占位符");
+      notify("warn", tr("请先补全路径参数或配置占位符", "Please fill in path parameters or placeholder variables first"));
       return;
     }
     const { resolved, unresolvedVars } = buildResolvedUrl(
@@ -392,28 +432,49 @@ export function ApiLabWorkspace() {
       activeEnv.variables
     );
 
-    if (unresolvedVars.length > 0) {
+    const extraUnresolved = new Set<string>(unresolvedVars);
+    const scanVars = (text: string) => {
+      for (const m of text.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g)) {
+        const key = m[1];
+        if (!activeEnv.variables[key]) extraUnresolved.add(key);
+      }
+    };
+    for (const h of activeReq.headers) {
+      if (h.enabled) {
+        scanVars(h.key);
+        scanVars(h.value);
+      }
+    }
+    if (activeReq.body) scanVars(activeReq.body);
+
+    if (extraUnresolved.size > 0) {
+      const varList = Array.from(extraUnresolved).map((v) => `{{${v}}}`).join(", ");
       notify(
         "warn",
-        `存在未配置的环境变量：${unresolvedVars.map((v) => `{{${v}}}`).join(", ")}`,
-        "请点击右上角「环境变量」按钮设置变量值"
+        tr(`存在未配置的环境变量：${varList}`, `Undefined environment variables: ${varList}`),
+        tr("请点击右上角「环境变量」按钮设置变量值", "Click the Environments button in the top bar to configure values")
       );
       setEnvModalOpen(true);
       return;
     }
 
+    const sendSeq = ++sendSeqRef.current;
+    const reqId = activeReq.id;
+    const targetWs = workspacePath;
     setSending(true);
     const startedAt = performance.now();
     try {
       const prevTopHistoryId = history[0]?.id;
-      const spec=withSessionAuth(activeReq,activeEnv,auth.get(activeEnv.name)??"",resolved);
-      const snap = await riffwaveApi.httpExecuteRequest(spec, activeEnv, workspacePath);
-      if (currentRequest.current === activeReq) setResponse(snap);
+      const spec = withSessionAuth(activeReq, activeEnv, auth.get(activeEnv.name) ?? "", resolved);
+      const snap = await riffwaveApi.httpExecuteRequest(spec, activeEnv, targetWs);
+      if (sendSeq !== sendSeqRef.current || workspacePathRef.current !== targetWs) return;
+      if (currentRequest.current?.id === reqId) setResponse(snap);
 
       // Refresh persisted history from backend/localStorage to stay in sync without duplicates
       const refreshed = await riffwaveApi
-        .httpLoadCollections(workspacePath)
+        .httpLoadCollections(targetWs)
         .catch(() => null);
+      if (workspacePathRef.current !== targetWs) return;
       if (
         refreshed &&
         refreshed.history.length > 0 &&
@@ -424,7 +485,7 @@ export function ApiLabWorkspace() {
         setHistory((prev) => [
           {
             id: `h-${Date.now()}`,
-            timestamp: new Date().toLocaleTimeString(),
+            timestamp: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN"),
             method: activeReq.method,
             url: resolved || activeReq.url,
             status: snap.status,
@@ -437,17 +498,22 @@ export function ApiLabWorkspace() {
       if (snap.status >= 400 || snap.status === 0) {
         notify(
           "warn",
-          `接口返回 HTTP ${snap.status || "异常"}`,
-          "可点击「交给 AI 排查后端代码」立即诊断"
+          tr(
+            `接口返回 HTTP ${snap.status || "异常"}`,
+            `Endpoint returned HTTP ${snap.status || "Error"}`
+          ),
+          tr("可点击「交给 AI 排查后端代码」立即诊断", "Click \"Ask AI to Debug Backend\" to diagnose immediately")
         );
       }
     } catch (err) {
-      if (currentRequest.current !== activeReq) return;
+      if (sendSeq !== sendSeqRef.current || workspacePathRef.current !== targetWs) return;
+      if (currentRequest.current?.id !== reqId) return;
       const elapsed = Math.round(performance.now() - startedAt);
-      const errMsg = err instanceof Error ? err.message : String(err);
+      const rawErrMsg = err instanceof Error ? err.message : String(err);
+      const errMsg = translateSessionAuthError(rawErrMsg, tr);
       setResponse({
         status: 0,
-        statusText: "请求失败",
+        statusText: tr("请求失败", "Request Failed"),
         durationMs: elapsed,
         sizeBytes: 0,
         contentType: "text/plain",
@@ -456,9 +522,11 @@ export function ApiLabWorkspace() {
         bodyPretty: "",
         errorMessage: errMsg,
       });
-      notify("error", "请求未能完成", errMsg);
+      notify("error", tr("请求未能完成", "Request failed"), errMsg);
     } finally {
-      setSending(false);
+      if (sendSeq === sendSeqRef.current) {
+        setSending(false);
+      }
     }
   }, [
     auth,
@@ -466,8 +534,10 @@ export function ApiLabWorkspace() {
     activeReq,
     focusUrlSoon,
     history,
+    lang,
     notify,
     sending,
+    tr,
     workspacePath,
   ]);
 
@@ -483,9 +553,13 @@ export function ApiLabWorkspace() {
           ? nextActiveName
           : saved[0]?.name ?? "dev"
       );
-      notify("success", "环境变量已保存", `当前激活环境：${nextActiveName}`);
+      notify(
+        "success",
+        tr("环境变量已保存", "Environments saved"),
+        tr(`当前激活环境：${nextActiveName}`, `Active environment: ${nextActiveName}`)
+      );
     },
-    [notify, workspacePath]
+    [notify, tr, workspacePath]
   );
 
   const handleHandoffToAi = useCallback(() => {
@@ -496,6 +570,12 @@ export function ApiLabWorkspace() {
       activeEnv.variables
     );
     const finalUrl = resolved || activeReq.url;
+    const excerpt = (
+      response.bodyPretty ||
+      response.bodyRaw ||
+      response.errorMessage ||
+      ""
+    );
     const diag: DiagnosticContext = response.diagnostic ?? {
       id: `diag-http-${Date.now()}`,
       source: "http_failure",
@@ -504,27 +584,26 @@ export function ApiLabWorkspace() {
       title:
         response.status > 0
           ? `HTTP ${response.status} ${response.statusText} · ${activeReq.method} ${finalUrl}`
-          : `HTTP 请求失败 · ${activeReq.method} ${finalUrl}`,
+          : tr(`HTTP 请求失败 · ${activeReq.method} ${finalUrl}`, `HTTP Request Failed · ${activeReq.method} ${finalUrl}`),
       summary:
         response.errorMessage ||
-        `请求返回状态码 ${response.status} ${response.statusText}，耗时 ${response.durationMs} ms。`,
-      createdAt: new Date().toLocaleTimeString(),
+        tr(
+          `请求返回状态码 ${response.status} ${response.statusText}，耗时 ${response.durationMs} ms。`,
+          `Request returned status ${response.status} ${response.statusText} in ${response.durationMs} ms.`
+        ),
+      createdAt: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN"),
       metadata: {
         method: activeReq.method,
         url: finalUrl,
         status: String(response.status),
         durationMs: `${response.durationMs} ms`,
       },
-      rawExcerpt: (
-        response.bodyPretty ||
-        response.bodyRaw ||
-        response.errorMessage ||
-        ""
-      ).slice(0, 2000),
-      suggestedPromptZh: `API 调试请求 ${activeReq.method} ${finalUrl} 返回状态码 ${response.status || "网络错误"}（耗时 ${response.durationMs} ms），请结合后端代码排查根因并给出修复方案：\n\n${(response.bodyPretty || response.bodyRaw || response.errorMessage || "").slice(0, 1500)}`,
+      rawExcerpt: excerpt.slice(0, 2000),
+      suggestedPromptZh: `API 调试请求 ${activeReq.method} ${finalUrl} 返回状态码 ${response.status || "网络错误"}（耗时 ${response.durationMs} ms），请结合后端代码排查根因并给出修复方案：\n\n${excerpt.slice(0, 1500)}`,
+      suggestedPromptEn: `API debug request ${activeReq.method} ${finalUrl} returned status ${response.status || "network error"} (${response.durationMs} ms). Please trace the backend code to identify the root cause and suggest a fix:\n\n${excerpt.slice(0, 1500)}`,
     };
     handoffToAi(diag);
-  }, [activeEnv.variables, activeReq, handoffToAi, response]);
+  }, [activeEnv.variables, activeReq, handoffToAi, lang, response, tr]);
 
   const handleToggleSplit = useCallback(() => {
     setSplitOrientation((prev) => {
@@ -628,13 +707,21 @@ export function ApiLabWorkspace() {
                 </button>
                 <span className="text-[var(--text-muted)]">{selected.route.framework}</span>
                 {selected.route.contract && (selected.route.contract.params.length>0 || selected.route.contract.responseType) && <ContractView key={selected.id} data={selected.route.contract}/>}
-                {selected.route.framework === "Django" && <span className="text-[var(--status-warn)]">URL 声明未指定方法，请核对</span>}
-                {selected.route.bodyKind === "multipart" && <span className="text-[var(--status-warn)]">需要 multipart 文件上传</span>}
+                {selected.route.framework === "Django" && (
+                  <span className="text-[var(--status-warn)]">
+                    {tr("URL 声明未指定方法，请核对", "URL pattern does not specify HTTP method — please verify")}
+                  </span>
+                )}
+                {selected.route.bodyKind === "multipart" && (
+                  <span className="text-[var(--status-warn)]">
+                    {tr("需要 multipart 文件上传", "Requires multipart file upload")}
+                  </span>
+                )}
                 {activeReq.url === "{{BASE_URL}}" + fillRoute(selected.route.path, selected.values) &&
                   routeParams(selected.route.path).map((key) => (
                     <label key={key} className="flex gap-1.5 items-center">
                       {key}
-                      <input className="rw-input px-2 py-1 w-[115px] font-mono-code" placeholder="路径参数"
+                      <input className="rw-input px-2 py-1 w-[115px] font-mono-code" placeholder={tr("路径参数", "Path param")}
                         value={Object.hasOwn(selected.values, key) ? selected.values[key] : ""}
                         onChange={(e) => {
                           const values = { ...selected.values, [key]: e.target.value };
@@ -672,11 +759,11 @@ export function ApiLabWorkspace() {
               <div
                 role="separator"
                 aria-orientation={effectiveSplit === "horizontal" ? "vertical" : "horizontal"}
-                aria-label="调整请求与响应分栏比例"
+                aria-label={tr("调整请求与响应分栏比例", "Resize request and response split")}
                 data-orientation={effectiveSplit === "horizontal" ? "vertical" : "horizontal"}
                 data-dragging={draggingSplit ? "true" : "false"}
                 className="rw-resizer"
-                title="拖动调整比例，双击重置为 50%"
+                title={tr("拖动调整比例，双击重置为 50%", "Drag to resize, double-click to reset to 50%")}
                 onDoubleClick={() => {
                   setSplitRatio(50);
                   try {
@@ -743,9 +830,11 @@ export function ApiLabWorkspace() {
                 onClick={() => setSidebarOpen((v) => !v)}
                 className="rw-btn rw-btn-ghost p-1.5"
                 title={
-                  sidebarOpen ? "收起集合侧栏 (Ctrl+B)" : "展开集合侧栏 (Ctrl+B)"
+                  sidebarOpen
+                    ? tr("收起集合侧栏 (Ctrl+B)", "Collapse sidebar (Ctrl+B)")
+                    : tr("展开集合侧栏 (Ctrl+B)", "Expand sidebar (Ctrl+B)")
                 }
-                aria-label="切换集合侧栏"
+                aria-label={tr("切换集合侧栏", "Toggle collections sidebar")}
               >
                 <PanelLeft className="w-4 h-4" />
               </button>
@@ -761,7 +850,7 @@ export function ApiLabWorkspace() {
               onCreateRequest={() => handleCreateRequest()}
               onCreateBlankGet={() =>
                 handleCreateRequest({
-                  name: "空白 GET 请求",
+                  name: tr("空白 GET 请求", "Blank GET Request"),
                   method: "GET",
                   url: "",
                   bodyType: "none",

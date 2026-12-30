@@ -13,6 +13,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { ReflogEntry, ShadowCheckpointDto } from "@/types/riffwave";
 
 interface CheckpointsViewProps {
@@ -42,6 +43,7 @@ export function CheckpointsView({
   onDeleteCheckpoint,
   onClearCheckpoints,
 }: CheckpointsViewProps) {
+  const { tr } = useI18n();
   const [section, setSection] = useState<"checkpoints" | "reflog">("checkpoints");
   const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
@@ -80,12 +82,15 @@ export function CheckpointsView({
       const text = await onLoadCheckpointDiff(refName);
       setDiffByRef((prev) => ({
         ...prev,
-        [refName]: text || "当前工作区与该安全存档完全一致，无差异。",
+        [refName]: text || tr("当前工作区与该安全存档完全一致，无差异。", "Working tree matches this checkpoint with no differences."),
       }));
     } catch (err) {
       setDiffByRef((prev) => ({
         ...prev,
-        [refName]: `读取差异失败：${err instanceof Error ? err.message : String(err)}`,
+        [refName]: tr(
+          `读取差异失败：${err instanceof Error ? err.message : String(err)}`,
+          `Failed to load diff: ${err instanceof Error ? err.message : String(err)}`
+        ),
       }));
     } finally {
       setLoadingDiffRef(null);
@@ -147,7 +152,7 @@ export function CheckpointsView({
               }
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)]" />
-              <span>安全存档 ({checkpoints.length})</span>
+              <span>{tr(`安全存档 (${checkpoints.length})`, `Checkpoints (${checkpoints.length})`)}</span>
             </button>
             <button
               type="button"
@@ -163,7 +168,7 @@ export function CheckpointsView({
               }
             >
               <Undo2 className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-              <span>Git Reflog 撤销时光机 ({reflogEntries.length})</span>
+              <span>{tr(`Git Reflog 撤销时光机 (${reflogEntries.length})`, `Reflog Time Machine (${reflogEntries.length})`)}</span>
             </button>
           </div>
 
@@ -175,7 +180,7 @@ export function CheckpointsView({
               className="rw-btn py-1 px-2.5 text-footnote"
             >
               <RefreshCw className={`w-3 h-3 ${loadingReflog ? "animate-spin" : ""}`} />
-              <span>刷新 Reflog</span>
+              <span>{tr("刷新 Reflog", "Refresh Reflog")}</span>
             </button>
           )}
         </div>
@@ -194,7 +199,7 @@ export function CheckpointsView({
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-[var(--status-ok)] shrink-0" />
                   <h3 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                    安全存档时间线
+                    {tr("安全存档时间线", "Checkpoint Timeline")}
                   </h3>
                   <span
                     className="rw-badge font-mono-code text-caption"
@@ -205,7 +210,10 @@ export function CheckpointsView({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-footnote font-mono-code text-[var(--text-muted)] tabular-nums">
-                    共 {checkpoints.length} 个快照
+                    {tr(
+                      `共 ${checkpoints.length} 个快照`,
+                      `${checkpoints.length} ${checkpoints.length === 1 ? "snapshot" : "snapshots"}`
+                    )}
                   </span>
                   {checkpoints.length > 0 && (
                     confirmClearAll ? (
@@ -216,14 +224,14 @@ export function CheckpointsView({
                           onClick={() => void handleConfirmClearAll()}
                           className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                         >
-                          {clearingAll ? "清空中..." : "确认清空全部"}
+                          {clearingAll ? tr("清空中...", "Clearing...") : tr("确认清空全部", "Confirm Clear All")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmClearAll(false)}
                           className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                         >
-                          取消
+                          {tr("取消", "Cancel")}
                         </button>
                       </div>
                     ) : (
@@ -231,10 +239,10 @@ export function CheckpointsView({
                         type="button"
                         onClick={() => setConfirmClearAll(true)}
                         className="rw-btn py-0.5 px-2 text-caption hover:text-[var(--status-err)]"
-                        title="删除全部后台安全快照并释放 Git 引用"
+                        title={tr("删除全部后台安全快照并释放 Git 引用", "Delete all shadow checkpoints and release Git refs")}
                       >
                         <Trash2 className="w-3 h-3" />
-                        <span>清空全部</span>
+                        <span>{tr("清空全部", "Clear All")}</span>
                       </button>
                     )
                   )}
@@ -242,7 +250,10 @@ export function CheckpointsView({
               </div>
 
               <p className="text-footnote text-[var(--text-muted)] m-0 leading-relaxed">
-                复用 Git 对象库内容去重，未改动文件几乎不占空间；可随时删除单条或清空全部快照，不改动 HEAD 与正式提交记录。
+                {tr(
+                  "复用 Git 对象库内容去重，未改动文件几乎不占空间；可随时删除单条或清空全部快照，不改动 HEAD 与正式提交记录。",
+                  "Deduplicates unchanged files via Git object storage with minimal overhead. Delete individual snapshots or clear all anytime without altering HEAD or commit history."
+                )}
               </p>
 
               <form onSubmit={(e) => void handleCreate(e)} className="flex items-center gap-2">
@@ -250,13 +261,13 @@ export function CheckpointsView({
                   type="text"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
-                  placeholder="输入存档备注（如：重构路由前快照）..."
+                  placeholder={tr("输入存档备注（如：重构路由前快照）...", "Checkpoint label (e.g. before router refactor)...")}
                   className="rw-input flex-1 text-footnote"
-                  aria-label="安全存档备注"
+                  aria-label={tr("安全存档备注", "Checkpoint label")}
                 />
                 <button type="submit" disabled={creating} className="rw-btn rw-btn-primary">
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{creating ? "创建中..." : "创建安全存档"}</span>
+                  <span>{creating ? tr("创建中...", "Creating...") : tr("创建安全存档", "Create Checkpoint")}</span>
                 </button>
               </form>
             </div>
@@ -271,10 +282,13 @@ export function CheckpointsView({
               >
                 <History className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
                 <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-                  暂无安全存档记录
+                  {tr("暂无安全存档记录", "No checkpoints yet")}
                 </div>
                 <div className="text-footnote text-[var(--text-muted)]">
-                  点击上方「创建安全存档」，即可将当前工作区无污染备份至独立 Shadow Refs。
+                  {tr(
+                    "点击上方「创建安全存档」，即可将当前工作区无污染备份至独立 Shadow Refs。",
+                    "Click \"Create Checkpoint\" above to snapshot your working tree cleanly into isolated shadow refs."
+                  )}
                 </div>
               </div>
             ) : (
@@ -357,12 +371,12 @@ export function CheckpointsView({
                                 <ChevronRight className="w-3.5 h-3.5" />
                               )}
                               <FileDiff className="w-3 h-3" />
-                              <span>差异预览</span>
+                              <span>{tr("差异预览", "Preview Diff")}</span>
                             </button>
 
                             <button type="button" onClick={() => onRestoreCheckpoint(chk.refName)}
                               className="rw-btn rw-btn-teal py-1 px-2.5 text-footnote">
-                              <RotateCcw className="w-3 h-3" />审阅与恢复
+                              <RotateCcw className="w-3 h-3" />{tr("审阅与恢复", "Review & Restore")}
                             </button>
 
                             {confirmDeleteRef === chk.refName ? (
@@ -373,14 +387,14 @@ export function CheckpointsView({
                                   onClick={() => void handleConfirmDelete(chk.refName)}
                                   className="rw-btn rw-btn-danger py-1 px-2 text-caption"
                                 >
-                                  确认删除
+                                  {tr("确认删除", "Delete")}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteRef(null)}
                                   className="rw-btn rw-btn-ghost py-1 px-1.5 text-caption"
                                 >
-                                  取消
+                                  {tr("取消", "Cancel")}
                                 </button>
                               </div>
                             ) : (
@@ -389,8 +403,8 @@ export function CheckpointsView({
                                 disabled={deletingRef === chk.refName}
                                 onClick={() => setConfirmDeleteRef(chk.refName)}
                                 className="rw-btn rw-btn-ghost p-1.5 hover:text-[var(--status-err)]"
-                                title="删除此安全快照"
-                                aria-label="删除此安全快照"
+                                title={tr("删除此安全快照", "Delete checkpoint")}
+                                aria-label={tr("删除此安全快照", "Delete checkpoint")}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -411,7 +425,7 @@ export function CheckpointsView({
                                 className="px-3.5 py-4 text-footnote"
                                 style={{ color: "var(--syn-comment)" }}
                               >
-                                正在比对当前工作区与该存档的差异...
+                                {tr("正在比对当前工作区与该存档的差异...", "Comparing working tree against checkpoint...")}
                               </div>
                             ) : (
                               <pre
@@ -472,21 +486,24 @@ export function CheckpointsView({
               <div className="flex items-center gap-2">
                 <Undo2 className="w-4 h-4 text-[var(--accent-cyan)]" />
                 <h3 className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-                  Git Reflog 撤销时光机
+                  {tr("Git Reflog 撤销时光机", "Git Reflog Time Machine")}
                 </h3>
               </div>
               <p className="text-footnote text-[var(--text-muted)] m-0">
-                记录每一次 HEAD 移动（commit / rebase / reset / checkout / amend）。即使误操作变基或硬重置，也能一键回退至任意历史状态。
+                {tr(
+                  "记录每一次 HEAD 移动（commit / rebase / reset / checkout / amend）。即使误操作变基或硬重置，也能一键回退至任意历史状态。",
+                  "Tracks every HEAD movement (commit, rebase, reset, checkout, amend). Recover from accidental rebases or hard resets in one click."
+                )}
               </p>
             </div>
 
             {loadingReflog ? (
               <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                正在读取 Git Reflog...
+                {tr("正在读取 Git Reflog...", "Loading Git reflog...")}
               </div>
             ) : reflogEntries.length === 0 ? (
               <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                暂无 Reflog 记录。
+                {tr("暂无 Reflog 记录。", "No reflog entries found.")}
               </div>
             ) : (
               <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
@@ -533,7 +550,7 @@ export function CheckpointsView({
                               disabled={busy}
                               onClick={() => void runReflogReset(key, entry.oid, "soft")}
                               className="rw-btn rw-btn-teal py-1 px-2 text-caption"
-                              title="仅移动 HEAD，保留暂存区和工作区"
+                              title={tr("仅移动 HEAD，保留暂存区和工作区", "Move HEAD only; keep staged index and working tree")}
                             >
                               Reset Soft
                             </button>
@@ -542,7 +559,7 @@ export function CheckpointsView({
                               disabled={busy}
                               onClick={() => void runReflogReset(key, entry.oid, "mixed")}
                               className="rw-btn rw-btn-primary py-1 px-2 text-caption"
-                              title="移动 HEAD 并重置暂存区，保留工作区代码"
+                              title={tr("移动 HEAD 并重置暂存区，保留工作区代码", "Move HEAD and reset staged index; keep working tree")}
                             >
                               Reset Mixed
                             </button>
@@ -551,7 +568,7 @@ export function CheckpointsView({
                               onClick={() => setConfirmReflogKey(null)}
                               className="rw-btn rw-btn-ghost py-1 px-1.5 text-caption"
                             >
-                              取消
+                              {tr("取消", "Cancel")}
                             </button>
                           </>
                         ) : (
@@ -563,16 +580,16 @@ export function CheckpointsView({
                               className="rw-btn py-1 px-2 text-caption"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              <span>回退到此</span>
+                              <span>{tr("回退到此", "Reset Here")}</span>
                             </button>
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void onCheckoutDetached(entry.oid)}
                               className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
-                              title="以游离 HEAD 检出查看该节点"
+                              title={tr("以游离 HEAD 检出查看该节点", "Checkout as detached HEAD to inspect")}
                             >
-                              检出查看
+                              {tr("检出查看", "Checkout")}
                             </button>
                           </>
                         )}

@@ -33,6 +33,7 @@ import {
 import { resolvePreviewSpec, type PreviewLayout } from "@/components/workspaces/code-diff/previewMode";
 import { getFileName, inferLanguageTag } from "@/components/workspaces/code-diff/types";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import {
   initMonaco,
   mapToMonacoLanguage,
@@ -74,6 +75,7 @@ export function RemoteFileEditorModal({
   onDownload,
   onNotify,
 }: RemoteFileEditorModalProps) {
+  const { tr } = useI18n();
   const { theme, themePreset, preferences } = useWorkbench();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const monacoHostRef = useRef<HTMLDivElement>(null);
@@ -174,6 +176,15 @@ export function RemoteFileEditorModal({
         readOnly: !isEditable,
         automaticLayout: false,
         minimap: { enabled: false },
+        scrollbar: {
+          vertical: "visible",
+          horizontal: "auto",
+          verticalScrollbarSize: 10,
+          horizontalScrollbarSize: 10,
+          verticalSliderSize: 8,
+          horizontalSliderSize: 8,
+          useShadows: false,
+        },
         fontSize: preferences.codeFontSize || 13,
         lineHeight: Math.round((preferences.codeFontSize || 13) * (preferences.codeLineHeight || 1.55)),
         fontFamily: resolveComputedMonoFont(),
@@ -236,13 +247,15 @@ export function RemoteFileEditorModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showMonaco]);
 
-  // Dispose persistent Monaco instance only when modal component unmounts
+  // Dispose persistent Monaco instance and its model cleanly on unmount
   useEffect(() => {
     return () => {
       const ed = editorRef.current;
       if (ed) {
         (ed as unknown as { __rwCleanup?: () => void }).__rwCleanup?.();
+        const model = ed.getModel();
         ed.dispose();
+        model?.dispose();
         editorRef.current = null;
       }
     };
@@ -361,7 +374,7 @@ export function RemoteFileEditorModal({
     void navigator.clipboard.writeText(content).catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1400);
-    onNotify?.("info", "已复制文件内容", getFileName(remotePath));
+    onNotify?.("info", tr("已复制文件内容", "Copied file content"), getFileName(remotePath));
   };
 
   const formatBadge = useMemo(() => {
@@ -426,9 +439,12 @@ export function RemoteFileEditorModal({
             <span
               className="rw-badge text-micro shrink-0"
               style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
-              title="文件超过在线编辑大小限制，当前仅加载前 512 KB 供只读预览"
+              title={tr(
+                "文件超过在线编辑大小限制，当前仅加载前 512 KB 供只读预览",
+                "File exceeds inline edit limit; showing first 512 KB read-only"
+              )}
             >
-              只读预览 · 已截断
+              {tr("只读预览 · 已截断", "Read-only · Truncated")}
             </span>
           )}
           {dirty && (
@@ -436,7 +452,7 @@ export function RemoteFileEditorModal({
               className="rw-badge text-micro shrink-0"
               style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
             >
-              未保存
+              {tr("未保存", "Unsaved")}
             </span>
           )}
         </div>
@@ -448,13 +464,24 @@ export function RemoteFileEditorModal({
               className="flex items-center p-0.5 rounded-[var(--radius-sm)] border"
               style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
               role="tablist"
-              aria-label="远程文件预览模式"
+              aria-label={tr("远程文件预览模式", "Remote file preview mode")}
             >
               {(
                 [
-                  { id: "code", label: "源码", Icon: Code2 },
-                  { id: "split", label: "分栏", Icon: Columns2 },
-                  { id: "preview", label: previewSpec.label, Icon: Eye },
+                  { id: "code", label: tr("源码", "Code"), Icon: Code2 },
+                  { id: "split", label: tr("分栏", "Split"), Icon: Columns2 },
+                  {
+                    id: "preview",
+                    label:
+                      previewSpec.kind === "table"
+                        ? tr("表格", "Table")
+                        : previewSpec.kind === "sql"
+                          ? tr("结构/ER", "Schema/ER")
+                          : previewSpec.kind === "tree"
+                            ? tr("结构树", "Tree")
+                            : tr("预览", "Preview"),
+                    Icon: Eye,
+                  },
                 ] as const
               ).map(({ id, label, Icon }) => {
                 const active = previewLayout === id;
@@ -496,7 +523,7 @@ export function RemoteFileEditorModal({
                   fontWeight: binaryViewMode === "rich" ? 600 : 500,
                 }}
               >
-                预览
+                {tr("预览", "Preview")}
               </button>
               <button
                 type="button"
@@ -520,8 +547,8 @@ export function RemoteFileEditorModal({
                 onClick={() => setWordWrap((v) => !v)}
                 className="rw-btn rw-btn-ghost p-1.5"
                 style={wordWrap ? { color: "var(--accent-primary)" } : undefined}
-                title="切换自动换行"
-                aria-label="切换自动换行"
+                title={tr("切换自动换行", "Toggle word wrap")}
+                aria-label={tr("切换自动换行", "Toggle word wrap")}
               >
                 <WrapText className="w-3.5 h-3.5" />
               </button>
@@ -529,8 +556,8 @@ export function RemoteFileEditorModal({
                 type="button"
                 onClick={handleCopyAll}
                 className="rw-btn rw-btn-ghost p-1.5"
-                title="复制全文"
-                aria-label="复制全文"
+                title={tr("复制全文", "Copy all")}
+                aria-label={tr("复制全文", "Copy all")}
               >
                 {copied ? (
                   <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -546,8 +573,8 @@ export function RemoteFileEditorModal({
               type="button"
               onClick={onDownload}
               className="rw-btn rw-btn-ghost p-1.5"
-              title="下载到本地工作区"
-              aria-label="下载到本地工作区"
+              title={tr("下载到本地工作区", "Download to local workspace")}
+              aria-label={tr("下载到本地工作区", "Download to local workspace")}
             >
               <Download className="w-3.5 h-3.5" />
             </button>
@@ -557,8 +584,8 @@ export function RemoteFileEditorModal({
             type="button"
             onClick={() => setExpanded((v) => !v)}
             className="rw-btn rw-btn-ghost p-1.5"
-            title={expanded ? "还原窗口大小" : "放大预览窗口"}
-            aria-label={expanded ? "还原窗口大小" : "放大预览窗口"}
+            title={expanded ? tr("还原窗口大小", "Restore window size") : tr("放大预览窗口", "Expand preview window")}
+            aria-label={expanded ? tr("还原窗口大小", "Restore window size") : tr("放大预览窗口", "Expand preview window")}
           >
             {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -571,7 +598,7 @@ export function RemoteFileEditorModal({
               className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
             >
               <Save className="w-3.5 h-3.5" />
-              {saving ? "保存中..." : "保存 (Ctrl+S)"}
+              {saving ? tr("保存中...", "Saving...") : tr("保存 (Ctrl+S)", "Save (Ctrl+S)")}
             </button>
           )}
 
@@ -579,7 +606,7 @@ export function RemoteFileEditorModal({
             type="button"
             onClick={requestClose}
             className="rw-btn rw-btn-ghost p-1.5"
-            aria-label="关闭远程预览"
+            aria-label={tr("关闭远程预览", "Close remote preview")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -622,7 +649,7 @@ export function RemoteFileEditorModal({
         {loading ? (
           <div className="flex-1 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-            <span>正在通过 SFTP 读取并解析远程文件...</span>
+            <span>{tr("正在通过 SFTP 读取并解析远程文件...", "Reading & parsing remote file via SFTP...")}</span>
           </div>
         ) : isBinaryMode && preview ? (
           binaryViewMode === "hex" || preview.inspection.kind === "binary" ? (
@@ -654,7 +681,7 @@ export function RemoteFileEditorModal({
               rows={[]}
               totalRows={0}
               sheets={preview.inspection.sheets}
-              onCopyCell={(v) => onNotify?.("info", "已复制单元格", v)}
+              onCopyCell={(v) => onNotify?.("info", tr("已复制单元格", "Copied cell"), v)}
             />
           ) : preview.inspection.kind === "docx" ? (
             <DocxPreview
@@ -706,10 +733,10 @@ export function RemoteFileEditorModal({
                   {inspectLoading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                      正在解析 SQL 结构...
+                      {tr("正在解析 SQL 结构...", "Parsing SQL schema...")}
                     </>
                   ) : (
-                    "暂无法解析 SQL 结构，可切换源码查看"
+                    tr("暂无法解析 SQL 结构，可切换源码查看", "Unable to parse SQL schema; switch to Code view")
                   )}
                 </div>
               )
@@ -724,17 +751,17 @@ export function RemoteFileEditorModal({
                   delimiterLabel={
                     inspection.payload.delimiter === "\t" ? "TAB" : inspection.payload.delimiter
                   }
-                  onCopyCell={(v) => onNotify?.("info", "已复制单元格", v)}
+                  onCopyCell={(v) => onNotify?.("info", tr("已复制单元格", "Copied cell"), v)}
                 />
               ) : (
                 <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                   {inspectLoading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                      正在解析表格数据...
+                      {tr("正在解析表格数据...", "Parsing table data...")}
                     </>
                   ) : (
-                    "暂无法解析表格数据，可切换源码查看"
+                    tr("暂无法解析表格数据，可切换源码查看", "Unable to parse table data; switch to Code view")
                   )}
                 </div>
               )
@@ -747,17 +774,20 @@ export function RemoteFileEditorModal({
                   maxDepth={inspection.payload.maxDepth}
                   diagnostics={inspection.diagnostics}
                   onJumpToLine={jumpToLine}
-                  onCopyPath={(p) => onNotify?.("info", "已复制路径", p)}
+                  onCopyPath={(p) => onNotify?.("info", tr("已复制路径", "Copied path"), p)}
                 />
               ) : (
                 <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
                   {inspectLoading ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                      正在解析结构树...
+                      {tr("正在解析结构树...", "Parsing structure tree...")}
                     </>
                   ) : (
-                    "暂无法解析结构树（可能存在语法错误），可切换源码查看"
+                    tr(
+                      "暂无法解析结构树（可能存在语法错误），可切换源码查看",
+                      "Unable to parse structure tree (possible syntax error); switch to Code view"
+                    )
                   )}
                 </div>
               )
@@ -774,27 +804,41 @@ export function RemoteFileEditorModal({
         <span>
           {preview
             ? isTextMode
-              ? `UTF-8 · ${formatBadge} · ${lineCount} 行 · ${content.length} 字符 · ${formatBytes(preview.fileSize)}`
+              ? tr(
+                  `UTF-8 · ${formatBadge} · ${lineCount} 行 · ${content.length} 字符 · ${formatBytes(preview.fileSize)}`,
+                  `UTF-8 · ${formatBadge} · ${lineCount} lines · ${content.length} chars · ${formatBytes(preview.fileSize)}`
+                )
               : `${formatBadge} · ${formatBytes(preview.fileSize)}`
-            : "准备中..."}
+            : tr("准备中...", "Preparing...")}
         </span>
         {confirmDiscard ? (
           <div className="flex items-center gap-2 font-sans">
-            <span className="text-[var(--status-warn)]">存在未保存修改，确定放弃并关闭？</span>
+            <span className="text-[var(--status-warn)]">
+              {tr("存在未保存修改，确定放弃并关闭？", "Discard unsaved changes?")}
+            </span>
             <button type="button" onClick={onClose} className="rw-btn rw-btn-danger py-0.5 px-2 text-caption">
-              放弃修改
+              {tr("放弃修改", "Discard")}
             </button>
             <button type="button" onClick={() => setConfirmDiscard(false)} className="rw-btn py-0.5 px-2 text-caption">
-              继续编辑
+              {tr("继续编辑", "Keep Editing")}
             </button>
           </div>
         ) : (
           <span className="font-sans">
             {isEditable
-              ? "支持语法高亮与格式预览 · 按 Ctrl+S 直接通过 SFTP 写回远程服务器"
+              ? tr(
+                  "支持语法高亮与格式预览 · 按 Ctrl+S 直接通过 SFTP 写回远程服务器",
+                  "Syntax highlighting & preview · Press Ctrl+S to save via SFTP"
+                )
               : isBinaryMode
-                ? "只读格式预览 · 可点击右上角下载到本地查看"
-                : "大文件只读预览模式 · 如需编辑请先下载到本地"}
+                ? tr(
+                    "只读格式预览 · 可点击右上角下载到本地查看",
+                    "Read-only preview · Download via top-right button"
+                  )
+                : tr(
+                    "大文件只读预览模式 · 如需编辑请先下载到本地",
+                    "Large file read-only preview · Download locally to edit"
+                  )}
           </span>
         )}
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Shield, X } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 
 interface ChmodModalProps {
   open: boolean;
@@ -22,6 +23,7 @@ export function ChmodModal({
   onClose,
   onConfirm,
 }: ChmodModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [mode, setMode] = useState(0o644);
   const [octalText, setOctalText] = useState("0644");
@@ -72,9 +74,9 @@ export function ChmodModal({
   };
 
   const rows = [
-    { label: "所有者 (Owner)", shift: 6 },
-    { label: "用户组 (Group)", shift: 3 },
-    { label: "其他人 (Other)", shift: 0 },
+    { label: tr("所有者 (Owner)", "Owner"), shift: 6 },
+    { label: tr("用户组 (Group)", "Group"), shift: 3 },
+    { label: tr("其他人 (Other)", "Other"), shift: 0 },
   ];
 
   return (
@@ -98,14 +100,14 @@ export function ChmodModal({
           <Shield className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
           <div className="min-w-0">
             <h1 id="chmod-modal-title" className="text-body-sm font-semibold text-[var(--text-primary)] m-0">
-              修改权限 (chmod)
+              {tr("修改权限 (chmod)", "Change Permissions (chmod)")}
             </h1>
             <p className="text-caption font-mono-code text-[var(--text-muted)] truncate m-0">
               {remotePath}
             </p>
           </div>
         </div>
-        <button type="button" onClick={onClose} className="rw-btn rw-btn-ghost p-1.5" aria-label="关闭权限弹窗">
+        <button type="button" onClick={onClose} className="rw-btn rw-btn-ghost p-1.5" aria-label={tr("关闭权限弹窗", "Close permissions dialog")}>
           <X className="w-4 h-4" />
         </button>
       </div>
@@ -125,10 +127,10 @@ export function ChmodModal({
           style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
         >
           <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] text-caption text-[var(--text-muted)] px-3 py-2 border-b" style={{ borderColor: "var(--border-subtle)" }}>
-            <span>身份</span>
-            <span className="text-center">读取 R</span>
-            <span className="text-center">写入 W</span>
-            <span className="text-center">执行 X</span>
+            <span>{tr("身份", "Role")}</span>
+            <span className="text-center">{tr("读取 R", "Read R")}</span>
+            <span className="text-center">{tr("写入 W", "Write W")}</span>
+            <span className="text-center">{tr("执行 X", "Execute X")}</span>
           </div>
           {rows.map((r) => (
             <div
@@ -156,7 +158,7 @@ export function ChmodModal({
 
         <div className="flex items-center justify-between gap-3">
           <label className="flex items-center gap-2 text-footnote text-[var(--text-secondary)]">
-            <span>八进制</span>
+            <span>{tr("八进制", "Octal")}</span>
             <input
               type="text"
               value={octalText}
@@ -174,7 +176,7 @@ export function ChmodModal({
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className="rw-btn">
-            取消
+            {tr("取消", "Cancel")}
           </button>
           <button
             type="button"
@@ -182,7 +184,7 @@ export function ChmodModal({
             onClick={() => void handleApply()}
             className="rw-btn rw-btn-primary"
           >
-            {saving ? "应用中..." : "应用权限"}
+            {saving ? tr("应用中...", "Applying...") : tr("应用权限", "Apply")}
           </button>
         </div>
       </div>

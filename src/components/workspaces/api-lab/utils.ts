@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n-core";
 import type {
   EnvironmentProfile,
   HttpMethod,
@@ -163,7 +164,7 @@ export function createBlankRequest(
   const method = overrides.method ?? "GET";
   return {
     id: `req-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-    name: overrides.name ?? "新建 HTTP 请求",
+    name: overrides.name ?? t("新建 HTTP 请求", "New HTTP Request"),
     collection: overrides.collection ?? "default.toml",
     method,
     url: overrides.url ?? "",
@@ -182,7 +183,7 @@ export function createBlankRequest(
 
 export function deriveRequestName(method: HttpMethod, url: string): string {
   const trimmed = url.trim();
-  if (!trimmed) return "未命名请求";
+  if (!trimmed) return t("未命名请求", "Untitled Request");
   try {
     const normalized = /^https?:\/\//i.test(trimmed)
       ? trimmed
@@ -229,7 +230,7 @@ export function validateJsonBody(raw: string): {
     return {
       valid: false,
       empty: false,
-      error: err instanceof Error ? err.message : "JSON 语法错误",
+      error: err instanceof Error ? err.message : t("JSON 语法错误", "Invalid JSON syntax"),
     };
   }
 }

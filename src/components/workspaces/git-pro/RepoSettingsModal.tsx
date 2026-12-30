@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   GitPatchApplyResult,
@@ -35,6 +36,7 @@ export function RepoSettingsModal({
   onRefreshAll,
   onNotify,
 }: RepoSettingsModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<"remotes" | "config" | "cleanup" | "patch">(initialTab);
 
@@ -125,9 +127,9 @@ export function RepoSettingsModal({
       setNewRemoteName("");
       setNewRemoteUrl("");
       await onRefreshAll();
-      onNotify("success", "已添加远端仓库", newRemoteName.trim());
+      onNotify("success", tr("已添加远端仓库", "Remote added"), newRemoteName.trim());
     } catch (err) {
-      onNotify("error", "添加远端失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("添加远端失败", "Failed to add remote"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -140,9 +142,9 @@ export function RepoSettingsModal({
       await riffwaveApi.gitSetRemoteUrl(workspacePath, editingRemote.name, editingRemote.url.trim());
       setEditingRemote(null);
       await onRefreshAll();
-      onNotify("success", "已更新远端地址", editingRemote.name);
+      onNotify("success", tr("已更新远端地址", "Remote URL updated"), editingRemote.name);
     } catch (err) {
-      onNotify("error", "更新远端地址失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("更新远端地址失败", "Failed to update remote URL"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -153,9 +155,9 @@ export function RepoSettingsModal({
     try {
       await riffwaveApi.gitRemoveRemote(workspacePath, name);
       await onRefreshAll();
-      onNotify("warn", "已移除远端仓库", name);
+      onNotify("warn", tr("已移除远端仓库", "Remote removed"), name);
     } catch (err) {
-      onNotify("error", "移除远端失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("移除远端失败", "Failed to remove remote"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -180,9 +182,9 @@ export function RepoSettingsModal({
         }
       }
       setConfig(latest);
-      onNotify("success", "已保存仓库本地 Git 配置 (.git/config)");
+      onNotify("success", tr("已保存仓库本地 Git 配置 (.git/config)", "Saved repository Git config (.git/config)"));
     } catch (err) {
-      onNotify("error", "保存 Git 配置失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("保存 Git 配置失败", "Failed to save Git config"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -201,9 +203,15 @@ export function RepoSettingsModal({
       const remaining = await riffwaveApi.gitListMergedBranches(workspacePath);
       setMergedBranches(remaining);
       setSelectedMerged(remaining);
-      onNotify("success", `已安全清理 ${deleted} 个已合并本地分支`);
+      onNotify(
+        "success",
+        tr(
+          `已安全清理 ${deleted} 个已合并本地分支`,
+          `Safely deleted ${deleted} merged ${deleted === 1 ? "branch" : "branches"}`
+        )
+      );
     } catch (err) {
-      onNotify("error", "批量清理分支失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("批量清理分支失败", "Failed to delete merged branches"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -217,7 +225,7 @@ export function RepoSettingsModal({
       setPatchResult(res);
       if (res.ok && !checkOnly) {
         await onRefreshAll();
-        onNotify("success", "补丁已成功应用", res.message);
+        onNotify("success", tr("补丁已成功应用", "Patch applied"), res.message);
       }
     } catch (err) {
       setPatchResult({
@@ -246,7 +254,7 @@ export function RepoSettingsModal({
         borderColor: "var(--border-default)",
         color: "var(--text-primary)",
       }}
-      aria-label="仓库设置、远端、清理与补丁工具"
+      aria-label={tr("仓库设置、远端、清理与补丁工具", "Repository settings, remotes, cleanup & patch")}
     >
       <div className="flex flex-col max-h-[84vh]">
         {/* Header */}
@@ -256,7 +264,7 @@ export function RepoSettingsModal({
         >
           <div className="flex items-center gap-2">
             <Settings2 className="w-4 h-4 text-[var(--accent-primary)]" />
-            <span className="text-body-sm font-semibold">仓库管理中心</span>
+            <span className="text-body-sm font-semibold">{tr("仓库管理中心", "Repository Settings")}</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -266,10 +274,10 @@ export function RepoSettingsModal({
             >
               {(
                 [
-                  { id: "remotes", label: `远端 (${remotes.length})` },
-                  { id: "config", label: "仓库配置" },
-                  { id: "cleanup", label: "清理分支" },
-                  { id: "patch", label: "应用补丁" },
+                  { id: "remotes", label: tr(`远端 (${remotes.length})`, `Remotes (${remotes.length})`) },
+                  { id: "config", label: tr("仓库配置", "Config") },
+                  { id: "cleanup", label: tr("清理分支", "Cleanup") },
+                  { id: "patch", label: tr("应用补丁", "Apply Patch") },
                 ] as const
               ).map((item) => (
                 <button
@@ -300,7 +308,7 @@ export function RepoSettingsModal({
               <div className="space-y-2">
                 {remotes.length === 0 ? (
                   <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
-                    尚未配置任何远端仓库 (Remote)。
+                    {tr("尚未配置任何远端仓库 (Remote)。", "No remotes configured.")}
                   </div>
                 ) : (
                   remotes.map((r) => {
@@ -326,7 +334,7 @@ export function RepoSettingsModal({
                                 }}
                                 className="rw-btn py-0.5 px-2 text-caption"
                               >
-                                修改 URL
+                                {tr("修改 URL", "Edit URL")}
                               </button>
                             )}
                             {confirmRemoveRemote === r.name ? (
@@ -340,7 +348,7 @@ export function RepoSettingsModal({
                                   }}
                                   className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                                 >
-                                  确认移除
+                                  {tr("确认移除", "Confirm")}
                                 </button>
                                 <button
                                   type="button"
@@ -348,7 +356,7 @@ export function RepoSettingsModal({
                                   onClick={() => setConfirmRemoveRemote(null)}
                                   className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                                 >
-                                  取消
+                                  {tr("取消", "Cancel")}
                                 </button>
                               </>
                             ) : (
@@ -360,7 +368,7 @@ export function RepoSettingsModal({
                                   setConfirmRemoveRemote(r.name);
                                 }}
                                 className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption hover:text-[var(--status-err)]"
-                                title="移除此远端仓库"
+                                title={tr("移除此远端仓库", "Remove remote")}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -386,19 +394,19 @@ export function RepoSettingsModal({
                               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                             >
                               <Check className="w-3 h-3" />
-                              保存
+                              {tr("保存", "Save")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingRemote(null)}
                               className="rw-btn rw-btn-ghost py-1 px-2 text-caption"
                             >
-                              取消
+                              {tr("取消", "Cancel")}
                             </button>
                           </div>
                         ) : (
                           <div className="font-mono-code text-footnote text-[var(--text-secondary)] break-all selectable">
-                            {r.fetchUrl || r.pushUrl || "(未设置 URL)"}
+                            {r.fetchUrl || r.pushUrl || tr("(未设置 URL)", "(No URL)")}
                           </div>
                         )}
                       </div>
@@ -413,21 +421,21 @@ export function RepoSettingsModal({
                 style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
               >
                 <div className="text-footnote font-semibold text-[var(--text-secondary)]">
-                  添加新远端仓库
+                  {tr("添加新远端仓库", "Add new remote")}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <input
                     type="text"
                     value={newRemoteName}
                     onChange={(e) => setNewRemoteName(e.target.value)}
-                    placeholder="名称（如 origin / upstream）"
+                    placeholder={tr("名称（如 origin / upstream）", "Name (e.g. origin / upstream)")}
                     className="rw-input w-40 font-mono-code text-footnote"
                   />
                   <input
                     type="text"
                     value={newRemoteUrl}
                     onChange={(e) => setNewRemoteUrl(e.target.value)}
-                    placeholder="https://github.com/org/repo.git 或 git@..."
+                    placeholder={tr("https://github.com/org/repo.git 或 git@...", "https://github.com/org/repo.git or git@...")}
                     className="rw-input flex-1 min-w-[220px] font-mono-code text-footnote"
                   />
                   <button
@@ -436,7 +444,7 @@ export function RepoSettingsModal({
                     className="rw-btn rw-btn-primary"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    添加
+                    {tr("添加", "Add")}
                   </button>
                 </div>
               </form>
@@ -448,7 +456,7 @@ export function RepoSettingsModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="space-y-1 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)]">
-                    user.name（提交作者名）
+                    {tr("user.name（提交作者名）", "user.name (Author name)")}
                   </span>
                   <input
                     type="text"
@@ -459,7 +467,7 @@ export function RepoSettingsModal({
                 </label>
                 <label className="space-y-1 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)]">
-                    user.email（提交邮箱）
+                    {tr("user.email（提交邮箱）", "user.email (Author email)")}
                   </span>
                   <input
                     type="text"
@@ -470,53 +478,53 @@ export function RepoSettingsModal({
                 </label>
                 <label className="space-y-1 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)]">
-                    pull.rebase（Pull 策略）
+                    {tr("pull.rebase（Pull 策略）", "pull.rebase (Pull strategy)")}
                   </span>
                   <select
                     value={pullRebase}
                     onChange={(e) => setPullRebase(e.target.value)}
                     className="rw-input w-full text-footnote"
                   >
-                    <option value="">跟随全局默认</option>
-                    <option value="false">false（Merge 合并）</option>
-                    <option value="true">true（Rebase 线性变基）</option>
-                    <option value="merges">merges（保留合并拓扑变基）</option>
+                    <option value="">{tr("跟随全局默认", "Inherit global default")}</option>
+                    <option value="false">{tr("false（Merge 合并）", "false (Merge)")}</option>
+                    <option value="true">{tr("true（Rebase 线性变基）", "true (Rebase)")}</option>
+                    <option value="merges">{tr("merges（保留合并拓扑变基）", "merges (Preserve merges)")}</option>
                   </select>
                 </label>
                 <label className="space-y-1 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)]">
-                    core.autocrlf（换行符策略）
+                    {tr("core.autocrlf（换行符策略）", "core.autocrlf (Line endings)")}
                   </span>
                   <select
                     value={autocrlf}
                     onChange={(e) => setAutocrlf(e.target.value)}
                     className="rw-input w-full text-footnote"
                   >
-                    <option value="">跟随全局默认</option>
-                    <option value="true">true（Windows 推荐）</option>
-                    <option value="input">input（提交转 LF）</option>
-                    <option value="false">false（保持原样）</option>
+                    <option value="">{tr("跟随全局默认", "Inherit global default")}</option>
+                    <option value="true">{tr("true（Windows 推荐）", "true (Recommended on Windows)")}</option>
+                    <option value="input">{tr("input（提交转 LF）", "input (Convert to LF on commit)")}</option>
+                    <option value="false">{tr("false（保持原样）", "false (Leave unchanged)")}</option>
                   </select>
                 </label>
                 <label className="space-y-1 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)]">
-                    commit.gpgsign（GPG 提交签名）
+                    {tr("commit.gpgsign（GPG 提交签名）", "commit.gpgsign (GPG signing)")}
                   </span>
                   <select
                     value={gpgSign}
                     onChange={(e) => setGpgSign(e.target.value)}
                     className="rw-input w-full text-footnote"
                   >
-                    <option value="">跟随全局默认</option>
-                    <option value="true">true（开启签名）</option>
-                    <option value="false">false（关闭签名）</option>
+                    <option value="">{tr("跟随全局默认", "Inherit global default")}</option>
+                    <option value="true">{tr("true（开启签名）", "true (Enabled)")}</option>
+                    <option value="false">{tr("false（关闭签名）", "false (Disabled)")}</option>
                   </select>
                 </label>
               </div>
               <div className="flex justify-end pt-2">
                 <button type="submit" disabled={busy} className="rw-btn rw-btn-primary">
                   <Save className="w-3.5 h-3.5" />
-                  <span>{busy ? "保存中..." : "保存到仓库 .git/config"}</span>
+                  <span>{busy ? tr("保存中...", "Saving...") : tr("保存到仓库 .git/config", "Save to .git/config")}</span>
                 </button>
               </div>
             </form>
@@ -525,7 +533,9 @@ export function RepoSettingsModal({
           {tab === "cleanup" && (
             <div className="space-y-3">
               <p className="text-footnote text-[var(--text-muted)] m-0">
-                以下本地分支的所有提交均已完整合并到当前分支 <code className="font-mono-code text-[var(--text-primary)]">{gitStatus.branch}</code>（自动保护 main / master / develop），可安全批量清理：
+                {tr("以下本地分支的所有提交均已完整合并到当前分支", "All commits on these local branches are merged into")}{" "}
+                <code className="font-mono-code text-[var(--text-primary)]">{gitStatus.branch}</code>
+                {tr("（自动保护 main / master / develop），可安全批量清理：", " (main / master / develop are protected) and can be safely deleted:")}
               </p>
 
               {mergedBranches.length === 0 ? (
@@ -533,7 +543,7 @@ export function RepoSettingsModal({
                   className="rounded-[var(--radius-sm)] border p-6 text-center text-footnote text-[var(--text-muted)]"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  当前没有可安全清理的已合并多余分支。
+                  {tr("当前没有可安全清理的已合并多余分支。", "No merged local branches to clean up.")}
                 </div>
               ) : (
                 <>
@@ -570,7 +580,12 @@ export function RepoSettingsModal({
                       className="rw-btn rw-btn-danger"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>安全删除选中的 {selectedMerged.length} 个分支 (-d)</span>
+                      <span>
+                        {tr(
+                          `安全删除选中的 ${selectedMerged.length} 个分支 (-d)`,
+                          `Delete ${selectedMerged.length} selected ${selectedMerged.length === 1 ? "branch" : "branches"} (-d)`
+                        )}
+                      </span>
                     </button>
                   </div>
                 </>
@@ -583,7 +598,7 @@ export function RepoSettingsModal({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-footnote text-[var(--text-secondary)] flex items-center gap-1.5">
                   <FileDiff className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                  粘贴标准 Unified Diff / `git format-patch` 补丁文本
+                  {tr("粘贴标准 Unified Diff / `git format-patch` 补丁文本", "Paste a Unified Diff or `git format-patch` patch")}
                 </span>
                 <label className="flex items-center gap-1.5 text-footnote text-[var(--text-secondary)] cursor-pointer">
                   <input
@@ -591,7 +606,7 @@ export function RepoSettingsModal({
                     checked={applyToIndex}
                     onChange={(e) => setApplyToIndex(e.target.checked)}
                   />
-                  <span>直接应用到暂存区 (--cached)</span>
+                  <span>{tr("直接应用到暂存区 (--cached)", "Apply directly to index (--cached)")}</span>
                 </label>
               </div>
 
@@ -628,7 +643,7 @@ export function RepoSettingsModal({
                   onClick={() => void handleRunPatch(true)}
                   className="rw-btn"
                 >
-                  干跑校验 (--check)
+                  {tr("干跑校验 (--check)", "Dry run (--check)")}
                 </button>
                 <button
                   type="button"
@@ -636,7 +651,7 @@ export function RepoSettingsModal({
                   onClick={() => void handleRunPatch(false)}
                   className="rw-btn rw-btn-primary"
                 >
-                  应用补丁 (git apply)
+                  {tr("应用补丁 (git apply)", "Apply patch (git apply)")}
                 </button>
               </div>
             </div>

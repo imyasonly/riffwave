@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FileDiff, History, Plus, RotateCcw, ShieldCheck, Trash2, X } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { ShadowCheckpointDto } from "@/types/riffwave";
@@ -20,6 +21,7 @@ export function CheckpointDrawer() {
     setActiveTab,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
 
   const repoPath = activeGitRepoPath || gitStatus?.repoRoot || workspacePath;
 
@@ -60,10 +62,10 @@ export function CheckpointDrawer() {
     try {
       const diff = await riffwaveApi.gitDiffCheckpoint(repoPath, chk.refName);
       if (seq !== diffSeqRef.current) return;
-      setDiffText(diff || "与当前工作区完全一致，无差异。");
+      setDiffText(diff || tr("与当前工作区完全一致，无差异。", "Identical to current working tree — no diff."));
     } catch (err) {
       if (seq !== diffSeqRef.current) return;
-      setDiffText(`无法读取差异：${String(err)}`);
+      setDiffText(tr(`无法读取差异：${String(err)}`, `Failed to read diff: ${String(err)}`));
     }
   };
 
@@ -83,9 +85,9 @@ export function CheckpointDrawer() {
         setDiffText(null);
       }
       await refreshCheckpoints();
-      notify("warn", "已删除安全快照", chk.label);
+      notify("warn", tr("已删除安全快照", "Checkpoint deleted"), chk.label);
     } catch (err) {
-      notify("error", "删除快照失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("删除快照失败", "Failed to delete checkpoint"), err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingRef(null);
     }
@@ -99,9 +101,9 @@ export function CheckpointDrawer() {
       setSelected(null);
       setDiffText(null);
       await refreshCheckpoints();
-      notify("warn", `已清空全部 ${count} 个安全快照`);
+      notify("warn", tr(`已清空全部 ${count} 个安全快照`, `Cleared all ${count} checkpoints`));
     } catch (err) {
-      notify("error", "清空快照失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("清空快照失败", "Failed to clear checkpoints"), err instanceof Error ? err.message : String(err));
     } finally {
       setClearingAll(false);
     }
@@ -123,7 +125,8 @@ export function CheckpointDrawer() {
           boxShadow: "var(--shadow-popover)",
         }}
         role="dialog"
-        aria-label="Shadow Checkpoints 时光机"
+        aria-modal="true"
+        aria-label={tr("Shadow Checkpoints 时光机", "Shadow Checkpoints")}
       >
         <div
           className="h-12 px-4 flex items-center justify-between border-b shrink-0"
@@ -131,7 +134,9 @@ export function CheckpointDrawer() {
         >
           <div className="flex items-center gap-2">
             <History className="w-4 h-4 text-[var(--status-ok)]" />
-            <h2 className="text-body-sm font-semibold m-0">Shadow Checkpoints 时光机</h2>
+            <h2 className="text-body-sm font-semibold m-0">
+              {tr("Shadow Checkpoints 时光机", "Shadow Checkpoints")}
+            </h2>
             <span
               className="rw-badge font-mono-code"
               style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
@@ -149,14 +154,14 @@ export function CheckpointDrawer() {
                     onClick={() => void handleClearAll()}
                     className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                   >
-                    {clearingAll ? "清空中..." : "确认清空"}
+                    {clearingAll ? tr("清空中...", "Clearing...") : tr("确认清空", "Confirm Clear")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(false)}
                     className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </div>
               ) : (
@@ -164,10 +169,10 @@ export function CheckpointDrawer() {
                   type="button"
                   onClick={() => setConfirmClearAll(true)}
                   className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption hover:text-[var(--status-err)]"
-                  title="清空全部安全快照"
+                  title={tr("清空全部安全快照", "Clear all checkpoints")}
                 >
                   <Trash2 className="w-3 h-3" />
-                  <span>清空</span>
+                  <span>{tr("清空", "Clear All")}</span>
                 </button>
               )
             )}
@@ -175,7 +180,7 @@ export function CheckpointDrawer() {
               type="button"
               onClick={() => setCheckpointDrawerOpen(false)}
               className="rw-btn rw-btn-ghost p-1"
-              aria-label="关闭时光机抽屉"
+              aria-label={tr("关闭时光机抽屉", "Close checkpoints drawer")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -187,7 +192,10 @@ export function CheckpointDrawer() {
           style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}
         >
           <p className="text-footnote text-[var(--text-muted)] m-0">
-            通过独立临时索引捕获整个工作区快照，不修改 Git HEAD、提交历史或暂存区。
+            {tr(
+              "通过独立临时索引捕获整个工作区快照，不修改 Git HEAD、提交历史或暂存区。",
+              "Captures a full workspace snapshot via an isolated temporary index without touching Git HEAD, commit history, or the staging area."
+            )}
           </p>
           <div className="flex gap-2">
             <input
@@ -198,7 +206,11 @@ export function CheckpointDrawer() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !isImeComposing(e) && hasWorkspace) void handleCreate();
               }}
-              placeholder={hasWorkspace ? "输入存档备注（如：AI 重构前）..." : "请先打开本地项目后再创建存档"}
+              placeholder={
+                hasWorkspace
+                  ? tr("输入存档备注（如：AI 重构前）...", "Checkpoint label (e.g. Before AI refactor)...")
+                  : tr("请先打开本地项目后再创建存档", "Open a local project before creating a checkpoint")
+              }
               className="rw-input flex-1"
             />
             <button
@@ -208,7 +220,7 @@ export function CheckpointDrawer() {
               className="rw-btn rw-btn-primary"
             >
               <Plus className="w-3.5 h-3.5" />
-              {creating ? "创建中..." : "立即存档"}
+              {creating ? tr("创建中...", "Saving...") : tr("立即存档", "Save Checkpoint")}
             </button>
           </div>
         </div>
@@ -216,11 +228,16 @@ export function CheckpointDrawer() {
         <div className="flex-1 overflow-y-auto rw-scroll p-3.5 space-y-2.5">
           {checkpoints.length === 0 ? (
             <div className="text-center py-12 space-y-1.5 text-[var(--text-muted)] text-body-sm">
-              <div className="font-medium text-[var(--text-secondary)]">暂无安全存档</div>
+              <div className="font-medium text-[var(--text-secondary)]">
+                {tr("暂无安全存档", "No checkpoints yet")}
+              </div>
               <div>
                 {hasWorkspace
-                  ? "点击上方「立即存档」创建首个工作区快照（需 Tauri 桌面端连接本地 Git 仓库）。"
-                  : "请先打开一个本地 Git 项目工作区。"}
+                  ? tr(
+                      "点击上方「立即存档」创建首个工作区快照（需 Tauri 桌面端连接本地 Git 仓库）。",
+                      "Click Save Checkpoint above to capture your first workspace snapshot (requires local Git repository in Desktop app)."
+                    )
+                  : tr("请先打开一个本地 Git 项目工作区。", "Open a local Git project workspace first.")}
               </div>
             </div>
           ) : (
@@ -256,11 +273,11 @@ export function CheckpointDrawer() {
                       className="rw-btn text-footnote py-1 px-2"
                     >
                       <FileDiff className="w-3 h-3" />
-                      比对差异
+                      {tr("比对差异", "Inspect Diff")}
                     </button>
                     <button type="button" onClick={() => handleReview(chk.refName)}
                       className="rw-btn rw-btn-teal text-footnote py-1 px-2">
-                      <RotateCcw className="w-3 h-3" />审阅与恢复
+                      <RotateCcw className="w-3 h-3" />{tr("审阅与恢复", "Review & Restore")}
                     </button>
 
                     {confirmDeleteRef === chk.refName ? (
@@ -271,14 +288,14 @@ export function CheckpointDrawer() {
                           onClick={() => void handleDelete(chk)}
                           className="rw-btn rw-btn-danger text-caption py-0.5 px-2"
                         >
-                          确认删除
+                          {tr("确认删除", "Delete")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteRef(null)}
                           className="rw-btn rw-btn-ghost text-caption py-0.5 px-1.5"
                         >
-                          取消
+                          {tr("取消", "Cancel")}
                         </button>
                       </div>
                     ) : (
@@ -287,7 +304,7 @@ export function CheckpointDrawer() {
                         disabled={deletingRef === chk.refName}
                         onClick={() => setConfirmDeleteRef(chk.refName)}
                         className="rw-btn rw-btn-ghost p-1 ml-auto hover:text-[var(--status-err)]"
-                        title="删除此安全快照"
+                        title={tr("删除此安全快照", "Delete checkpoint")}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -318,7 +335,7 @@ export function CheckpointDrawer() {
                   }}
                   className="text-[var(--code-muted)] hover:text-[var(--code-text)] cursor-pointer"
                 >
-                  关闭
+                  {tr("关闭", "Close")}
                 </button>
               </div>
               <pre className="p-2.5 text-footnote font-mono-code overflow-x-auto max-h-[220px] leading-relaxed m-0">

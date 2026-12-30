@@ -1,7 +1,10 @@
+import { t, type AppLanguage } from "@/lib/i18n-core";
+
 export type KeymapPresetId = "idea" | "vscode" | "riffwave" | "eclipse";
 
 export type KeymapActionId =
   | "workbench.commandPalette"
+  | "workbench.settings"
   | "workbench.keymapSettings"
   | "workbench.modelHub"
   | "workbench.toggleSidebar"
@@ -38,8 +41,11 @@ export type KeymapCategory = "工作台" | "导航与搜索" | "编辑与差异"
 export interface KeymapActionDef {
   id: KeymapActionId;
   category: KeymapCategory;
+  categoryEn: string;
   title: string;
+  titleEn: string;
   description: string;
+  descriptionEn: string;
   scope: KeymapScope;
   /** Whether the shortcut is allowed to fire when focus is inside <input>/<textarea>/contenteditable */
   allowInInput: boolean;
@@ -48,9 +54,41 @@ export interface KeymapActionDef {
 export interface KeymapPresetMeta {
   id: KeymapPresetId;
   name: string;
+  nameEn: string;
   shortName: string;
   description: string;
+  descriptionEn: string;
   isDefault?: boolean;
+}
+
+export function getKeymapCategoryLabel(category: KeymapCategory, lang: AppLanguage): string {
+  if (lang !== "en") return category;
+  switch (category) {
+    case "工作台":
+      return "Workbench";
+    case "导航与搜索":
+      return "Navigation & Search";
+    case "编辑与差异":
+      return "Editor & Diff";
+  }
+}
+
+export function getKeymapPresetCopy(
+  preset: KeymapPresetMeta,
+  lang: AppLanguage
+): { name: string; description: string } {
+  return lang === "en"
+    ? { name: preset.nameEn, description: preset.descriptionEn }
+    : { name: preset.name, description: preset.description };
+}
+
+export function getKeymapActionCopy(
+  action: KeymapActionDef,
+  lang: AppLanguage
+): { category: string; title: string; description: string } {
+  return lang === "en"
+    ? { category: action.categoryEn, title: action.titleEn, description: action.descriptionEn }
+    : { category: action.category, title: action.title, description: action.description };
 }
 
 export interface KeymapConflict {
@@ -82,27 +120,35 @@ export const KEYMAP_PRESETS: KeymapPresetMeta[] = [
   {
     id: "idea",
     name: "IntelliJ IDEA",
+    nameEn: "IntelliJ IDEA",
     shortName: "IDEA",
     description: "JetBrains 默认键位（Shift+Shift 全局搜索、Ctrl+B 跳定义、Alt+F7 查引用、Alt+1 侧栏）",
+    descriptionEn: "JetBrains defaults (Shift+Shift Search Everywhere, Ctrl+B Go to Definition, Alt+F7 Find Usages, Alt+1 Sidebar)",
     isDefault: true,
   },
   {
     id: "vscode",
     name: "VS Code",
+    nameEn: "VS Code",
     shortName: "VS Code",
     description: "VS Code 经典键位（Ctrl+Shift+P 命令、Ctrl+P 快开、F12 跳定义、Ctrl+K Ctrl+S 快捷键）",
+    descriptionEn: "Classic VS Code bindings (Ctrl+Shift+P Commands, Ctrl+P Quick Open, F12 Go to Definition, Ctrl+K Ctrl+S Keybindings)",
   },
   {
     id: "riffwave",
     name: "RiffWave 经典",
+    nameEn: "RiffWave Classic",
     shortName: "RiffWave",
     description: "RiffWave 经典组合（Ctrl+K 命令、Alt+1..5 模块切换、Ctrl+B 侧栏、Ctrl+P 快开）",
+    descriptionEn: "Classic RiffWave bindings (Ctrl+K Command Palette, Alt+1..5 Switch Workspace, Ctrl+B Sidebar, Ctrl+P Quick Open)",
   },
   {
     id: "eclipse",
     name: "Eclipse",
+    nameEn: "Eclipse",
     shortName: "Eclipse",
     description: "Eclipse Default 键位（Ctrl+3 快访、Ctrl+Shift+R 快开、F3 跳定义、Ctrl+H 全局搜索）",
+    descriptionEn: "Eclipse Default bindings (Ctrl+3 Quick Access, Ctrl+Shift+R Open Resource, F3 Open Declaration, Ctrl+H Search)",
   },
 ];
 
@@ -111,96 +157,143 @@ export const KEYMAP_ACTIONS: KeymapActionDef[] = [
   {
     id: "workbench.commandPalette",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "命令面板 / 全局搜索",
+    titleEn: "Command Palette / Search Everywhere",
     description: "快速检索模块、操作、主题与全局命令",
+    descriptionEn: "Quickly search workspaces, actions, themes, and global commands",
+    scope: "global",
+    allowInInput: true,
+  },
+  {
+    id: "workbench.settings",
+    category: "工作台",
+    categoryEn: "Workbench",
+    title: "打开设置中心",
+    titleEn: "Open Settings Center",
+    description: "打开外观主题、模块开关、编辑器、终端、Git 与更新设置",
+    descriptionEn: "Open appearance, modules, editor, terminal, Git, and update settings",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.keymapSettings",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "打开快捷键设置",
+    titleEn: "Open Keyboard Shortcuts",
     description: "切换键位方案、自定义快捷键与导入导出",
+    descriptionEn: "Switch keymap presets, customize bindings, and import/export keymaps",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.modelHub",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "模型供应商与网关中心",
+    titleEn: "Model Providers & Gateway Hub",
     description: "管理模型配置、本地协议网关与 CLI 探测",
+    descriptionEn: "Manage model providers, local protocol gateway, and CLI detection",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.toggleSidebar",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "折叠 / 展开左侧栏",
+    titleEn: "Toggle Left Sidebar",
     description: "切换当前模块的左侧会话栏或资源管理器",
+    descriptionEn: "Toggle the left session list or file explorer in the active workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.toggleInspector",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "折叠 / 展开右侧检视抽屉",
+    titleEn: "Toggle Right Inspector",
     description: "切换右侧上下文与工具检视面板",
+    descriptionEn: "Toggle the right-hand context and tool inspector drawer",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.toggleTerminal",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "打开 / 折叠底部终端与控制台",
+    titleEn: "Toggle Bottom Terminal & Console",
     description: "在任意模块快速打开系统 Shell、Git 控制台与运行输出日志",
+    descriptionEn: "Quickly open system shells, Git console, and output logs from any workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navAi",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 AI Studio",
+    titleEn: "Go to AI Studio",
     description: "切换到对话与多协议编排工作区",
+    descriptionEn: "Switch to the AI chat and multi-protocol orchestration workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navCode",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 Code & Diff",
+    titleEn: "Go to Code & Diff",
     description: "切换到代码浏览、编辑与差异比对工作区",
+    descriptionEn: "Switch to the code explorer, editor, and diff workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navGit",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 Git Pro",
+    titleEn: "Go to Git Pro",
     description: "切换到提交图谱与 3-Way 合并工作区",
+    descriptionEn: "Switch to the commit graph and 3-way merge workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navApi",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 API Lab",
+    titleEn: "Go to API Lab",
     description: "切换到原生接口调试工作区",
+    descriptionEn: "Switch to the native API testing workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navOps",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 Deploy & Ops",
+    titleEn: "Go to Deploy & Ops",
     description: "切换到服务器运维与 SFTP 工作区",
+    descriptionEn: "Switch to the server ops, SSH, and SFTP workspace",
     scope: "global",
     allowInInput: true,
   },
   {
     id: "workbench.navDb",
     category: "工作台",
+    categoryEn: "Workbench",
     title: "前往 DB Studio",
+    titleEn: "Go to DB Studio",
     description: "切换到主流数据库管理、查询控制台与 MCP 工作区",
+    descriptionEn: "Switch to the database management, query console, and MCP workspace",
     scope: "global",
     allowInInput: true,
   },
@@ -209,72 +302,99 @@ export const KEYMAP_ACTIONS: KeymapActionDef[] = [
   {
     id: "code.findInFiles",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "全局文本搜索",
+    titleEn: "Find in Files",
     description: "打开全项目查找对话框（支持正则与目录过滤）",
+    descriptionEn: "Open workspace-wide search with regex and path filters",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.replaceInFiles",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "全局文本替换",
+    titleEn: "Replace in Files",
     description: "打开全项目查找与批量替换对话框",
+    descriptionEn: "Open workspace-wide find and batch replace dialog",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.quickOpen",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "快速打开文件",
+    titleEn: "Quick Open File",
     description: "按文件名、:行号 或 @符号 快速跳转",
+    descriptionEn: "Jump quickly by filename, :line, or @symbol",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.find",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "文件内查找",
+    titleEn: "Find in File",
     description: "在当前打开的文件中搜索文本",
+    descriptionEn: "Search text in the currently open file",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.replace",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "文件内替换",
+    titleEn: "Replace in File",
     description: "在当前打开的文件中查找并替换文本",
+    descriptionEn: "Find and replace text in the currently open file",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.goToLine",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "跳转到行",
+    titleEn: "Go to Line",
     description: "定位到当前文件的指定行号",
+    descriptionEn: "Jump to a specific line number in the current file",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.goToDefinition",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "跳转到定义",
+    titleEn: "Go to Definition",
     description: "查找并跳转至光标处符号的定义位置",
+    descriptionEn: "Find and jump to the definition of the symbol at cursor",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.findUsages",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "查找引用",
+    titleEn: "Find Usages",
     description: "在工作区中搜索光标处符号的全部引用",
+    descriptionEn: "Search all references to the symbol at cursor across the workspace",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.fileOutline",
     category: "导航与搜索",
+    categoryEn: "Navigation & Search",
     title: "文件结构 / 符号大纲",
+    titleEn: "File Structure / Symbol Outline",
     description: "列出并快速跳转到当前文件的函数、类型与符号",
+    descriptionEn: "List and jump to functions, types, and symbols in the current file",
     scope: "code",
     allowInInput: true,
   },
@@ -283,64 +403,88 @@ export const KEYMAP_ACTIONS: KeymapActionDef[] = [
   {
     id: "code.formatDocument",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "格式化文档",
+    titleEn: "Format Document",
     description: "调用本地格式化工具排版当前代码文件",
+    descriptionEn: "Format the current file using local formatters",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.save",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "保存当前文件",
+    titleEn: "Save File",
     description: "将当前编辑器中的修改写入磁盘",
+    descriptionEn: "Write changes in the active editor to disk",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.closeTab",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "关闭当前标签页",
+    titleEn: "Close Active Tab",
     description: "关闭当前激活的文件或差异标签页",
+    descriptionEn: "Close the currently active file or diff tab",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.reopenClosedTab",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "重新打开关闭的标签页",
+    titleEn: "Reopen Closed Tab",
     description: "恢复最近关闭的代码或差异标签页",
+    descriptionEn: "Reopen the most recently closed code or diff tab",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.splitEditor",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "向右拆分编辑器",
+    titleEn: "Split Editor Right",
     description: "开启或切换左右分栏编辑器视图",
+    descriptionEn: "Open or toggle a side-by-side split editor view",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.compareDiff",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "打开差异比对",
+    titleEn: "Compare Diff",
     description: "与 Git HEAD 或已保存内容进行词级比对",
+    descriptionEn: "Compare word-level diff against Git HEAD or saved file",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.nextDiff",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "下一处差异",
+    titleEn: "Next Diff",
     description: "在差异视图中跳转到下一个变更块",
+    descriptionEn: "Jump to the next change hunk in the diff view",
     scope: "code",
     allowInInput: true,
   },
   {
     id: "code.prevDiff",
     category: "编辑与差异",
+    categoryEn: "Editor & Diff",
     title: "上一处差异",
+    titleEn: "Previous Diff",
     description: "在差异视图中跳转到上一个变更块",
+    descriptionEn: "Jump to the previous change hunk in the diff view",
     scope: "code",
     allowInInput: true,
   },
@@ -359,8 +503,9 @@ export type PresetBindingsTable = Record<KeymapActionId, string[]>;
 export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
   idea: {
     "workbench.commandPalette": ["Ctrl+Shift+A", DOUBLE_SHIFT_CHORD],
+    "workbench.settings": ["Ctrl+,"],
     "workbench.keymapSettings": ["Ctrl+Alt+S"],
-    "workbench.modelHub": ["Ctrl+,"],
+    "workbench.modelHub": ["Ctrl+Shift+M"],
     "workbench.toggleSidebar": ["Alt+1"],
     "workbench.toggleInspector": ["Ctrl+I"],
     "workbench.toggleTerminal": ["Alt+F12", "Ctrl+`"],
@@ -391,8 +536,9 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
 
   vscode: {
     "workbench.commandPalette": ["Ctrl+Shift+P", "F1"],
+    "workbench.settings": ["Ctrl+,"],
     "workbench.keymapSettings": ["Ctrl+K Ctrl+S"],
-    "workbench.modelHub": ["Ctrl+,"],
+    "workbench.modelHub": ["Ctrl+Shift+M"],
     "workbench.toggleSidebar": ["Ctrl+B"],
     "workbench.toggleInspector": ["Ctrl+I"],
     "workbench.toggleTerminal": ["Ctrl+`"],
@@ -423,8 +569,9 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
 
   riffwave: {
     "workbench.commandPalette": ["Ctrl+K", DOUBLE_SHIFT_CHORD],
+    "workbench.settings": ["Ctrl+,"],
     "workbench.keymapSettings": ["Ctrl+Alt+S"],
-    "workbench.modelHub": ["Ctrl+,"],
+    "workbench.modelHub": ["Ctrl+Shift+M"],
     "workbench.toggleSidebar": ["Ctrl+B"],
     "workbench.toggleInspector": ["Ctrl+I"],
     "workbench.toggleTerminal": ["Ctrl+`", "Alt+F12"],
@@ -455,6 +602,7 @@ export const PRESET_BINDINGS: Record<KeymapPresetId, PresetBindingsTable> = {
 
   eclipse: {
     "workbench.commandPalette": ["Ctrl+3"],
+    "workbench.settings": ["Ctrl+Alt+P"],
     "workbench.keymapSettings": ["Ctrl+Shift+L"],
     "workbench.modelHub": ["Ctrl+Alt+,"],
     "workbench.toggleSidebar": ["Alt+1"],
@@ -890,7 +1038,7 @@ const IDEA_ACTION_ID_MAP: Record<string, KeymapActionId[]> = {
 const VSCODE_COMMAND_ID_MAP: Record<string, KeymapActionId[]> = {
   "workbench.action.showCommands": ["workbench.commandPalette"],
   "workbench.action.openGlobalKeybindings": ["workbench.keymapSettings"],
-  "workbench.action.openSettings": ["workbench.modelHub"],
+  "workbench.action.openSettings": ["workbench.settings"],
   "workbench.action.toggleSidebarVisibility": ["workbench.toggleSidebar"],
   "workbench.action.toggleAuxiliaryBar": ["workbench.toggleInspector"],
   "workbench.action.findInFiles": ["code.findInFiles"],
@@ -1005,7 +1153,7 @@ export function importIdeaXml(xmlText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "IDEA XML 解析失败，请检查 XML 格式是否完整。",
+      error: t("IDEA XML 解析失败，请检查 XML 格式是否完整。", "Failed to parse IDEA XML. Check that the XML is valid."),
     };
   }
 
@@ -1017,7 +1165,7 @@ export function importIdeaXml(xmlText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "未找到 <keymap> 根节点，这不是有效的 JetBrains 键位 XML。",
+      error: t("未找到 <keymap> 根节点，这不是有效的 JetBrains 键位 XML。", "Missing <keymap> root element; not a valid JetBrains keymap XML."),
     };
   }
 
@@ -1084,7 +1232,7 @@ export function importVscodeKeybindings(jsoncText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "VS Code keybindings.json 解析失败，请确认内容是合法 JSON / JSONC 数组。",
+      error: t("VS Code keybindings.json 解析失败，请确认内容是合法 JSON / JSONC 数组。", "Failed to parse VS Code keybindings.json. Ensure it is a valid JSON / JSONC array."),
     };
   }
 
@@ -1095,7 +1243,7 @@ export function importVscodeKeybindings(jsoncText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "VS Code keybindings.json 顶层必须是数组。",
+      error: t("VS Code keybindings.json 顶层必须是数组。", "Top-level value of VS Code keybindings.json must be an array."),
     };
   }
 
@@ -1169,7 +1317,7 @@ export function importRiffwaveJson(jsonText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "JSON 解析失败，请检查文件格式。",
+      error: t("JSON 解析失败，请检查文件格式。", "Failed to parse JSON. Check the file format."),
     };
   }
 
@@ -1180,7 +1328,7 @@ export function importRiffwaveJson(jsonText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "无效的 RiffWave 键位配置 JSON 对象。",
+      error: t("无效的 RiffWave 键位配置 JSON 对象。", "Invalid RiffWave keymap JSON object."),
     };
   }
 
@@ -1205,7 +1353,7 @@ export function importRiffwaveJson(jsonText: string): KeymapImportResult {
       continue;
     }
     if (!Array.isArray(val)) {
-      skippedItems.push(`${key} (非数组)`);
+      skippedItems.push(`${key} (${t("非数组", "not an array")})`);
       continue;
     }
     const normalized: string[] = [];
@@ -1242,7 +1390,7 @@ export function parseImportedKeymap(rawText: string): KeymapImportResult {
       overrides: {},
       appliedCount: 0,
       skippedItems: [],
-      error: "导入内容为空。",
+      error: t("导入内容为空。", "Import input is empty."),
     };
   }
   if (trimmed.startsWith("<")) {
@@ -1260,6 +1408,9 @@ export function parseImportedKeymap(rawText: string): KeymapImportResult {
     overrides: {},
     appliedCount: 0,
     skippedItems: [],
-    error: "无法识别格式。支持 RiffWave JSON、IntelliJ IDEA XML 与 VS Code keybindings.json。",
+    error: t(
+      "无法识别格式。支持 RiffWave JSON、IntelliJ IDEA XML 与 VS Code keybindings.json。",
+      "Unrecognized format. Supports RiffWave JSON, IntelliJ IDEA XML, and VS Code keybindings.json."
+    ),
   };
 }

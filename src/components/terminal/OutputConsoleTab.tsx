@@ -3,10 +3,12 @@ import { AlertTriangle, Check, CheckCircle2, Copy, Info, Sparkles, Trash2, XCirc
 import { SegmentedControl } from "@/components/ui";
 import { useToasts, type ToastHistoryEntry } from "@/context/ToastContext";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 
 export function OutputConsoleTab() {
   const { toastHistory, clearToastHistory } = useToasts();
   const { handoffToAi } = useWorkbench();
+  const { tr } = useI18n();
   const [filter, setFilter] = useState<"all" | "alerts">("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -34,12 +36,15 @@ export function OutputConsoleTab() {
       id: `diag-output-${Date.now()}`,
       source: "code_snippet",
       severity: item.tone === "error" ? "error" : "warning",
-      title: `运行日志排查：${item.title}`,
+      title: tr(`运行日志排查：${item.title}`, `Output log diagnostics: ${item.title}`),
       summary: item.timestamp,
       createdAt: item.timestamp,
       metadata: { tone: item.tone },
       rawExcerpt: `${item.title}\n${item.detail ?? ""}`.trim().slice(0, 8000),
-      suggestedPromptZh: `请分析这条工作台运行日志或错误信息，说明原因并给出解决方案。`,
+      suggestedPromptZh: tr(
+        `请分析这条工作台运行日志或错误信息，说明原因并给出解决方案。`,
+        `Please analyze this workbench output log or error message, explain the cause, and suggest a fix.`
+      ),
     });
   };
 
@@ -50,12 +55,18 @@ export function OutputConsoleTab() {
         style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
       >
         <SegmentedControl<"all" | "alerts">
-          ariaLabel="输出日志筛选"
+          ariaLabel={tr("输出日志筛选", "Filter output logs")}
           value={filter}
           onChange={setFilter}
           options={[
-            { id: "all", label: `全部 (${toastHistory.length})` },
-            { id: "alerts", label: alertCount > 0 ? `错误与警告 (${alertCount})` : "错误与警告" },
+            { id: "all", label: tr(`全部 (${toastHistory.length})`, `All (${toastHistory.length})`) },
+            {
+              id: "alerts",
+              label:
+                alertCount > 0
+                  ? tr(`错误与警告 (${alertCount})`, `Errors & Warnings (${alertCount})`)
+                  : tr("错误与警告", "Errors & Warnings"),
+            },
           ]}
         />
 
@@ -66,7 +77,7 @@ export function OutputConsoleTab() {
           className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
         >
           <Trash2 className="w-3 h-3" />
-          <span>清空</span>
+          <span>{tr("清空", "Clear")}</span>
         </button>
       </div>
 
@@ -77,9 +88,12 @@ export function OutputConsoleTab() {
         {visible.length === 0 ? (
           <div className="h-full min-h-[120px] flex flex-col items-center justify-center gap-1 font-sans text-[var(--text-muted)]">
             <Info className="w-5 h-5 opacity-60" />
-            <div className="text-footnote text-[var(--text-secondary)]">暂无输出日志</div>
+            <div className="text-footnote text-[var(--text-secondary)]">{tr("暂无输出日志", "No output logs yet")}</div>
             <div className="text-caption">
-              工作台的所有通知、警告与完整报错信息会自动保留在这里，方便随时复制和排查。
+              {tr(
+                "工作台的所有通知、警告与完整报错信息会自动保留在这里，方便随时复制和排查。",
+                "All workbench notifications, warnings, and full error details are kept here for easy copying and troubleshooting."
+              )}
             </div>
           </div>
         ) : (
@@ -119,7 +133,7 @@ export function OutputConsoleTab() {
                       type="button"
                       onClick={() => handleCopy(item)}
                       className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-micro"
-                      title="复制此条日志"
+                      title={tr("复制此条日志", "Copy log entry")}
                     >
                       {copiedId === item.id ? (
                         <Check className="w-3 h-3 text-[var(--status-ok)]" />
@@ -132,7 +146,7 @@ export function OutputConsoleTab() {
                         type="button"
                         onClick={() => handleAskAi(item)}
                         className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-micro text-[var(--accent-primary)]"
-                        title="发送给 AI 分析"
+                        title={tr("发送给 AI 分析", "Ask AI to analyze")}
                       >
                         <Sparkles className="w-3 h-3" />
                       </button>

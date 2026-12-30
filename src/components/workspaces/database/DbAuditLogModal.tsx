@@ -9,6 +9,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { DbAuditQueryResultDto, DbConnectionProfileDto } from "@/types/riffwave";
 import { downloadTextFile } from "./sqlUtils";
@@ -20,22 +21,23 @@ interface DbAuditLogModalProps {
 }
 
 const ACTION_OPTIONS = [
-  { id: "", label: "全部操作" },
-  { id: "test_connection", label: "连接测试" },
-  { id: "query", label: "SQL / 命令查询" },
-  { id: "row_insert", label: "新增行" },
-  { id: "row_update", label: "修改行" },
-  { id: "row_delete", label: "删除行" },
-  { id: "redis_set", label: "Redis 写入" },
-  { id: "redis_del", label: "Redis 删除" },
-  { id: "redis_cmd", label: "Redis 命令" },
-  { id: "mongo_mutate", label: "Mongo 文档写入" },
-  { id: "mcp:run_query", label: "MCP · 执行查询" },
-  { id: "mcp:redis_command", label: "MCP · Redis 命令" },
-  { id: "mcp:mongo_find", label: "MCP · Mongo 查询" },
+  { id: "", label: "全部操作", labelEn: "All Actions" },
+  { id: "test_connection", label: "连接测试", labelEn: "Connection Test" },
+  { id: "query", label: "SQL / 命令查询", labelEn: "SQL / Command Query" },
+  { id: "row_insert", label: "新增行", labelEn: "Insert Row" },
+  { id: "row_update", label: "修改行", labelEn: "Update Row" },
+  { id: "row_delete", label: "删除行", labelEn: "Delete Row" },
+  { id: "redis_set", label: "Redis 写入", labelEn: "Redis Write" },
+  { id: "redis_del", label: "Redis 删除", labelEn: "Redis Delete" },
+  { id: "redis_cmd", label: "Redis 命令", labelEn: "Redis Command" },
+  { id: "mongo_mutate", label: "Mongo 文档写入", labelEn: "Mongo Document Write" },
+  { id: "mcp:run_query", label: "MCP · 执行查询", labelEn: "MCP · Run Query" },
+  { id: "mcp:redis_command", label: "MCP · Redis 命令", labelEn: "MCP · Redis Command" },
+  { id: "mcp:mongo_find", label: "MCP · Mongo 查询", labelEn: "MCP · Mongo Find" },
 ] as const;
 
 export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const reqSeqRef = useRef(0);
   const [connFilter, setConnFilter] = useState("");
@@ -140,7 +142,7 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 id="db-audit-log-title" className="text-body font-semibold text-[var(--text-primary)] m-0">
-                数据库操作审计日志
+                {tr("数据库操作审计日志", "Database Audit Log")}
               </h1>
               {data && (
                 <span
@@ -154,19 +156,19 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
                   {data.chainValid ? (
                     <>
                       <CheckCircle2 className="w-3 h-3" />
-                      SHA-256 哈希链完整 ({data.totalRecords})
+                      {tr(`SHA-256 哈希链完整 (${data.totalRecords})`, `SHA-256 chain intact (${data.totalRecords})`)}
                     </>
                   ) : (
                     <>
                       <AlertTriangle className="w-3 h-3" />
-                      校验异常：第 #{data.brokenAtSeq} 条可能被篡改
+                      {tr(`校验异常：第 #${data.brokenAtSeq} 条可能被篡改`, `Chain mismatch: entry #${data.brokenAtSeq} may be tampered`)}
                     </>
                   )}
                 </span>
               )}
             </div>
             <p className="text-footnote text-[var(--text-muted)] m-0">
-              自动脱敏连接密码与令牌，记录保存在本地 db-audit.jsonl
+              {tr("自动脱敏连接密码与令牌，记录保存在本地 db-audit.jsonl", "Passwords & tokens automatically redacted; stored locally in db-audit.jsonl")}
             </p>
           </div>
         </div>
@@ -174,7 +176,7 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
           type="button"
           onClick={onClose}
           className="rw-btn rw-btn-ghost p-1.5"
-          aria-label="关闭数据库审计日志"
+          aria-label={tr("关闭数据库审计日志", "Close database audit log")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -193,9 +195,9 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
               void loadAudit(v, actionFilter);
             }}
             className="rw-input py-1 px-2.5 text-footnote"
-            aria-label="按数据库连接筛选"
+            aria-label={tr("按数据库连接筛选", "Filter by connection")}
           >
-            <option value="">全部连接</option>
+            <option value="">{tr("全部连接", "All Connections")}</option>
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name} ({c.engine})
@@ -211,11 +213,11 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
               void loadAudit(connFilter, v);
             }}
             className="rw-input py-1 px-2.5 text-footnote"
-            aria-label="按操作类型筛选"
+            aria-label={tr("按操作类型筛选", "Filter by action")}
           >
             {ACTION_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
-                {opt.label}
+                {tr(opt.label, opt.labelEn)}
               </option>
             ))}
           </select>
@@ -226,7 +228,7 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜索 SQL / 摘要..."
+              placeholder={tr("搜索 SQL / 摘要...", "Search SQL / summary...")}
               className="rw-input py-1 pl-6 pr-2 text-footnote w-[170px]"
             />
           </div>
@@ -258,7 +260,7 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
             className="rw-btn py-1 px-2.5 text-footnote"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            刷新校验
+            {tr("刷新校验", "Verify & Refresh")}
           </button>
         </div>
       </div>
@@ -274,27 +276,27 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
             }}
           >
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>读取审计日志失败：{errorMsg}</span>
+            <span>{tr(`读取审计日志失败：${errorMsg}`, `Failed to load audit log: ${errorMsg}`)}</span>
           </div>
         )}
         {!data || filteredEntries.length === 0 ? (
           <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-            {loading ? "正在校验审计哈希链..." : "暂无符合条件的数据库审计记录"}
+            {loading ? tr("正在校验审计哈希链...", "Verifying audit hash chain...") : tr("暂无符合条件的数据库审计记录", "No matching database audit entries")}
           </div>
         ) : (
           <table className="w-full border-collapse text-left min-w-[680px]">
-            <caption className="sr-only">数据库操作审计记录</caption>
+            <caption className="sr-only">{tr("数据库操作审计记录", "Database audit log records")}</caption>
             <thead>
               <tr
                 className="border-b text-caption text-[var(--text-muted)] sticky top-0"
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
-                <th scope="col" className="py-2 px-3 font-medium">序号 / 时间</th>
-                <th scope="col" className="py-2 px-3 font-medium">连接</th>
-                <th scope="col" className="py-2 px-3 font-medium">操作</th>
-                <th scope="col" className="py-2 px-3 font-medium">摘要（已脱敏）</th>
-                <th scope="col" className="py-2 px-3 font-medium text-right">耗时</th>
-                <th scope="col" className="py-2 px-3 font-medium text-right">结果</th>
+                <th scope="col" className="py-2 px-3 font-medium">{tr("序号 / 时间", "Seq / Time")}</th>
+                <th scope="col" className="py-2 px-3 font-medium">{tr("连接", "Connection")}</th>
+                <th scope="col" className="py-2 px-3 font-medium">{tr("操作", "Action")}</th>
+                <th scope="col" className="py-2 px-3 font-medium">{tr("摘要（已脱敏）", "Summary (Redacted)")}</th>
+                <th scope="col" className="py-2 px-3 font-medium text-right">{tr("耗时", "Duration")}</th>
+                <th scope="col" className="py-2 px-3 font-medium text-right">{tr("结果", "Result")}</th>
               </tr>
             </thead>
             <tbody>
@@ -337,12 +339,12 @@ export function DbAuditLogModal({ open, connections, onClose }: DbAuditLogModalP
                     {e.ok ? (
                       <span className="rw-badge text-micro" style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}>
                         <CheckCircle2 className="w-3 h-3" />
-                        成功
+                        {tr("成功", "OK")}
                       </span>
                     ) : (
                       <span className="rw-badge text-micro" style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}>
                         <XCircle className="w-3 h-3" />
-                        失败
+                        {tr("失败", "Failed")}
                       </span>
                     )}
                   </td>

@@ -14,6 +14,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { t } from "@/lib/i18n-core";
 import { buildXtermTheme, resolveComputedMonoFont } from "@/lib/theme-colors";
 import { riffwaveApi } from "@/lib/riffwave-api";
 
@@ -59,6 +61,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
     ref
   ) {
     const { theme, themePreset, preferences, isTauri, notify } = useWorkbench();
+    const { tr } = useI18n();
     const [pendingPaste, setPendingPaste] = useState("");
     const [scrolledUp, setScrolledUp] = useState(false);
     const paneState = useRef({ isActive, isVisible, onFind, onResults, onCommand });
@@ -139,12 +142,23 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
             addon?.clearDecorations();
             return;
           }
+          const isLightCode = themePreset === "paper";
           const config = {
-            ...options, incremental: direction === "start",
-            decorations: {
-              matchBackground: "#896005", matchOverviewRuler: "#e8b343",
-              activeMatchBorder: "#ff9740", activeMatchColorOverviewRuler: "#ff9740",
-            },
+            ...options,
+            incremental: direction === "start",
+            decorations: isLightCode
+              ? {
+                  matchBackground: "rgba(200, 90, 50, 0.22)",
+                  matchOverviewRuler: "#c85a32",
+                  activeMatchBorder: "#b44d28",
+                  activeMatchColorOverviewRuler: "#b44d28",
+                }
+              : {
+                  matchBackground: "#896005",
+                  matchOverviewRuler: "#e8b343",
+                  activeMatchBorder: "#ff9740",
+                  activeMatchColorOverviewRuler: "#ff9740",
+                },
           };
           if (direction === "prev") addon.findPrevious(query, config);
           else addon.findNext(query, config);
@@ -194,7 +208,16 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
 
       const fitAddon = new FitAddon();
       const searchAddon = new SearchAddon();
-      const webLinksAddon = new WebLinksAddon();
+      const webLinksAddon = new WebLinksAddon((_ev, uri) => {
+        try {
+          const parsed = new URL(uri);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            void riffwaveApi.updaterOpenExternal(parsed.toString()).catch(() => {});
+          }
+        } catch {
+          // ignore malformed URI
+        }
+      });
       term.loadAddon(fitAddon);
       term.loadAddon(searchAddon);
       term.loadAddon(webLinksAddon);
@@ -224,7 +247,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           await navigator.clipboard.writeText(text);
           if (termRef.current === term && term.getSelection() === text) term.clearSelection();
         } catch {
-          notify("warn", "复制失败，已保留选区");
+          notify("warn", t("复制失败，已保留选区", "Copy failed; selection kept"));
         }
       };
       const paste = (text: string) => {
@@ -241,7 +264,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           const text = await navigator.clipboard.readText();
           if (paneState.current.isActive) paste(text);
         } catch {
-          notify("warn", "无法读取剪贴板，请检查剪贴板权限");
+          notify("warn", t("无法读取剪贴板，请检查剪贴板权限", "Unable to read clipboard; check permissions"));
         }
       };
       const onPaste = (event: ClipboardEvent) => {
@@ -301,7 +324,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       const dataDisp = term.onData((data) => {
         if (isTauri && !exitedRef.current) {
           void riffwaveApi.terminalWrite(sessionId, data).catch(() => {
-            if (termRef.current === term && !exitedRef.current) notify("warn", "终端写入失败，请检查会话状态");
+            if (termRef.current === term && !exitedRef.current) notify("warn", t("终端写入失败，请检查会话状态", "Terminal write failed; check session status"));
           });
         }
       });
@@ -335,15 +358,20 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         if (exitedNotified || !mounted) return;
         exitedNotified = true;
         term.writeln(
-          `\r\n\x1b[90m[进程已退出${code !== null ? `，退出码 ${code}` : ""}]\x1b[0m`
+          `\r\n\x1b[90m[${t(
+            `进程已退出${code !== null ? `，退出码 ${code}` : ""}`,
+            `Process exited${code !== null ? ` (code ${code})` : ""}`
+          )}]\x1b[0m`
         );
         onExitedRef.current?.(code ?? null);
       };
 
       if (isTauri) {
         void (async () => {
-          const [fnOut, fnExit] = await Promise.all([
-            listen<{ id: string; data: string; seq?: number }>("riffwave:terminal-output", (ev) => {
+          let fnOut: (() => void) | null = null;
+          let fnExit: (() => void) | null = null;
+          try {
+            fnOut = await listen<{ id: string; data: string; seq?: number }>("riffwave:terminal-output", (ev) => {
               if (!mounted || ev.payload.id !== sessionId) return;
               lastOutputAtRef.current = Date.now();
               if (!attached) {
@@ -354,16 +382,20 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
                 return;
               }
               term.write(ev.payload.data);
-            }),
-            listen<{ id: string; exitCode: number | null }>("riffwave:terminal-exit", (ev) => {
+            });
+            fnExit = await listen<{ id: string; exitCode: number | null }>("riffwave:terminal-exit", (ev) => {
               if (!mounted || ev.payload.id !== sessionId) return;
               if (!attached) {
                 pendingExit = { exitCode: ev.payload.exitCode ?? null };
                 return;
               }
               emitExitOnce(ev.payload.exitCode ?? null);
-            }),
-          ]);
+            });
+          } catch {
+            fnOut?.();
+            fnExit?.();
+            return;
+          }
 
           if (!mounted) {
             fnOut();
@@ -408,8 +440,13 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
           }
         })();
       } else {
-        term.writeln("\x1b[33m当前为浏览器预览模式，无法启动真实本地 PTY。\x1b[0m");
-        term.writeln("请运行 \x1b[36mpnpm tauri dev\x1b[0m 启动桌面端以体验完整 ConPTY / Shell 终端。");
+        term.writeln(`\x1b[33m${t("当前为浏览器预览模式，无法启动真实本地 PTY。", "Browser preview mode cannot spawn a local PTY.")}\x1b[0m`);
+        term.writeln(
+          t(
+            "请运行 \x1b[36mpnpm tauri dev\x1b[0m 启动桌面端以体验完整 ConPTY / Shell 终端。",
+            "Run \x1b[36mpnpm tauri dev\x1b[0m to use the full desktop ConPTY / Shell terminal."
+          )
+        );
       }
 
       const ro = new ResizeObserver(() => {
@@ -461,6 +498,7 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
       if (!term) return;
       term.options.fontFamily = resolveComputedMonoFont();
       term.options.fontSize = preferences.codeFontSize;
+      term.options.lineHeight = Math.min(1.5, Math.max(1.15, preferences.codeLineHeight - 0.25));
       term.options.fontWeight = String(preferences.codeFontWeight) as "300" | "400" | "500";
       scheduleFit();
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -493,27 +531,27 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(
         {scrolledUp && !pendingPaste && (
           <button className="rw-btn absolute z-10 bottom-3 right-5 text-caption shadow-md"
             onClick={() => { termRef.current?.scrollToBottom(); termRef.current?.focus(); }}>
-            <ArrowDown className="w-3 h-3" />回到最新输出
+            <ArrowDown className="w-3 h-3" />{tr("回到最新输出", "Scroll to Bottom")}
           </button>
         )}
         {pendingPaste && (
           <div className="absolute inset-0 z-20 flex items-center justify-center p-2" style={{ backgroundColor: "var(--backdrop-color)" }}>
-            <div role="dialog" aria-label="确认终端粘贴" className="rw-paste w-[540px] max-w-full max-h-full overflow-auto rw-scroll bg-[var(--bg-elevated)] border border-[var(--border-default)] rounded-[var(--radius-md)] p-3 text-footnote"
+            <div role="dialog" aria-label={tr("确认终端粘贴", "Confirm Terminal Paste")} className="rw-paste w-[540px] max-w-full max-h-full overflow-auto rw-scroll bg-[var(--bg-elevated)] border border-[var(--border-default)] rounded-[var(--radius-md)] p-3 text-footnote"
               onKeyDown={(e) => {
                 if (e.key === "Escape") { setPendingPaste(""); termRef.current?.focus(); }
               }}>
-              <strong>剪贴板含换行或控制字符，粘贴后可能直接执行命令</strong>
+              <strong>{tr("剪贴板含换行或控制字符，粘贴后可能直接执行命令", "Clipboard contains newlines or control characters that may execute commands immediately")}</strong>
               <pre className="my-2 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono-code text-caption bg-[var(--bg-inset)] p-2">{pendingPaste}</pre>
               <div className="flex items-center justify-end gap-2 flex-wrap">
-                <button autoFocus className="rw-btn" onClick={() => { setPendingPaste(""); termRef.current?.focus(); }}>取消</button>
+                <button autoFocus className="rw-btn" onClick={() => { setPendingPaste(""); termRef.current?.focus(); }}>{tr("取消", "Cancel")}</button>
                 <button className="rw-btn" onClick={() => {
                   if (!exited && isActive) termRef.current?.paste(pendingPaste.replace(/[\r\n]+/g, " ").trimEnd());
                   setPendingPaste(""); termRef.current?.focus();
-                }}>合并为单行</button>
+                }}>{tr("合并为单行", "Paste as Single Line")}</button>
                 <button className="rw-btn rw-btn-primary" onClick={() => {
                   if (!exited && isActive) termRef.current?.paste(pendingPaste);
                   setPendingPaste(""); termRef.current?.focus();
-                }}>保留换行粘贴</button>
+                }}>{tr("保留换行粘贴", "Paste Multiline")}</button>
               </div>
             </div>
           </div>

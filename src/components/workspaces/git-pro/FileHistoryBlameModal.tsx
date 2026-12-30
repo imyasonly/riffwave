@@ -10,6 +10,7 @@ import {
   User,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { BlameLine, FileHistoryEntry, GitFileDiff } from "@/types/riffwave";
 import { DiffViewerCanvas } from "./DiffViewerCanvas";
@@ -32,6 +33,7 @@ export function FileHistoryBlameModal({
   onClose,
   onJumpToCommit,
 }: FileHistoryBlameModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<"history" | "blame">(initialTab);
 
@@ -162,7 +164,7 @@ export function FileHistoryBlameModal({
         borderColor: "var(--border-default)",
         color: "var(--text-primary)",
       }}
-      aria-label={`文件历史与 Blame：${filePath}`}
+      aria-label={tr(`文件历史与 Blame：${filePath}`, `File History & Blame: ${filePath}`)}
     >
       <div className="h-full flex flex-col min-h-0">
         {/* Top Modal Bar */}
@@ -196,7 +198,7 @@ export function FileHistoryBlameModal({
                 }
               >
                 <History className="w-3.5 h-3.5" />
-                <span>文件历史 ({history.length})</span>
+                <span>{tr(`文件历史 (${history.length})`, `History (${history.length})`)}</span>
               </button>
               <button
                 type="button"
@@ -209,7 +211,7 @@ export function FileHistoryBlameModal({
                 }
               >
                 <ListTree className="w-3.5 h-3.5" />
-                <span>逐行 Blame</span>
+                <span>{tr("逐行 Blame", "Blame")}</span>
               </button>
             </div>
 
@@ -217,7 +219,7 @@ export function FileHistoryBlameModal({
               type="button"
               onClick={onClose}
               className="rw-btn rw-btn-ghost p-1.5"
-              aria-label="关闭窗口"
+              aria-label={tr("关闭窗口", "Close dialog")}
             >
               <X className="w-4 h-4" />
             </button>
@@ -234,11 +236,11 @@ export function FileHistoryBlameModal({
             >
               {loadingHistory ? (
                 <div className="py-12 text-center text-footnote text-[var(--text-muted)]">
-                  正在追溯文件提交历史 (--follow)...
+                  {tr("正在追溯文件提交历史 (--follow)...", "Tracing file history (--follow)...")}
                 </div>
               ) : history.length === 0 ? (
                 <div className="py-12 px-4 text-center text-footnote text-[var(--text-muted)]">
-                  该文件尚无已提交历史（可能是新建未追踪文件）。
+                  {tr("该文件尚无已提交历史（可能是新建未追踪文件）。", "No commit history for this file (it may be newly created or untracked).")}
                 </div>
               ) : (
                 history.map((entry) => {
@@ -314,12 +316,12 @@ export function FileHistoryBlameModal({
                         {copiedOid === selectedEntry.oid ? (
                           <>
                             <Check className="w-3 h-3 text-[var(--status-ok)]" />
-                            <span>已复制</span>
+                            <span>{tr("已复制", "Copied")}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="w-3 h-3" />
-                            <span>复制 SHA</span>
+                            <span>{tr("复制 SHA", "Copy SHA")}</span>
                           </>
                         )}
                       </button>
@@ -332,7 +334,7 @@ export function FileHistoryBlameModal({
                           }}
                           className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                         >
-                          在图谱中定位
+                          {tr("在图谱中定位", "Locate in Graph")}
                         </button>
                       )}
                     </div>
@@ -342,13 +344,16 @@ export function FileHistoryBlameModal({
                     <DiffViewerCanvas
                       diff={revisionDiff}
                       loading={loadingDiff}
-                      emptyHint="该提交中此文件无文本行变化（可能是重命名或模式变更）。"
+                      emptyHint={tr(
+                        "该提交中此文件无文本行变化（可能是重命名或模式变更）。",
+                        "No text line changes in this commit (possibly a rename or mode change)."
+                      )}
                     />
                   </div>
                 </>
               ) : (
                 <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-                  选择左侧任意版本以查看该次提交对此文件的具体改动
+                  {tr("选择左侧任意版本以查看该次提交对此文件的具体改动", "Select a revision on the left to view changes in that commit")}
                 </div>
               )}
             </section>
@@ -361,15 +366,15 @@ export function FileHistoryBlameModal({
           >
             {loadingBlame ? (
               <div className="py-16 text-center text-footnote text-[var(--code-muted)]">
-                正在计算逐行 Git Blame 注解...
+                {tr("正在计算逐行 Git Blame 注解...", "Computing line-by-line Git blame...")}
               </div>
             ) : blameError ? (
               <div className="p-8 text-center text-footnote text-[var(--status-warn)]">
-                无法获取 Blame 信息：{blameError}
+                {tr(`无法获取 Blame 信息：${blameError}`, `Failed to load blame: ${blameError}`)}
               </div>
             ) : blameLines.length === 0 ? (
               <div className="py-16 text-center text-footnote text-[var(--code-muted)]">
-                暂无 Blame 数据（文件为空或尚未被 Git 追踪）。
+                {tr("暂无 Blame 数据（文件为空或尚未被 Git 追踪）。", "No blame data (file is empty or untracked).")}
               </div>
             ) : (
               <div

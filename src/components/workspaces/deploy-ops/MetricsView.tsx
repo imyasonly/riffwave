@@ -24,6 +24,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatBytes } from "@/lib/syntax";
+import { useI18n } from "@/lib/i18n";
 import type {
   HostMetricsDto,
   HostProfileDto,
@@ -153,6 +154,7 @@ export function MetricsView({
   onGoToDeploy,
   onEditHost,
 }: MetricsViewProps) {
+  const { tr } = useI18n();
   const [procSort, setProcSort] = useState<{ key: ProcSortKey; dir: "asc" | "desc" }>({
     key: "cpu",
     dir: "desc",
@@ -262,8 +264,11 @@ export function MetricsView({
       return (
         <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-6 flex items-center justify-center">
           <WebPreviewNoticeCard
-            featureTitle="纯 Rust 无侵入服务器探针"
-            featureDescription="实时 CPU / 内存 / Swap / 网络吞吐 / 多磁盘 / 进程与端口 / Docker 实时统计均通过纯 Rust russh 通道无侵入采集，需在 Tauri 桌面端运行。"
+            featureTitle={tr("纯 Rust 无侵入服务器探针", "Agentless Rust Server Telemetry")}
+            featureDescription={tr(
+              "实时 CPU / 内存 / Swap / 网络吞吐 / 多磁盘 / 进程与端口 / Docker 实时统计均通过纯 Rust russh 通道无侵入采集，需在 Tauri 桌面端运行。",
+              "Live CPU, memory, swap, network throughput, disk mounts, processes/ports, and Docker stats are collected agentlessly over native Rust russh. Run in the Tauri desktop app."
+            )}
             hostLabel={`${host.username}@${host.host}:${host.port}`}
             onGoToDeploy={onGoToDeploy}
             onEditHost={onEditHost}
@@ -286,18 +291,26 @@ export function MetricsView({
           </div>
           <div className="space-y-1">
             <h3 className="text-body font-semibold text-[var(--text-primary)] m-0">
-              {loadingMetrics ? "正在通过 russh 采集服务器指标..." : "暂未获取到服务器实时指标"}
+              {loadingMetrics
+                ? tr("正在通过 russh 采集服务器指标...", "Collecting server metrics via russh...")
+                : tr("暂未获取到服务器实时指标", "No live server metrics yet")}
             </h3>
             <p className="text-footnote text-[var(--text-muted)] m-0 leading-relaxed">
-              {metricsError || `目标节点 ${host.username}@${host.host}:${host.port} 当前无可用探针快照。`}
+              {metricsError ||
+                tr(
+                  `目标节点 ${host.username}@${host.host}:${host.port} 当前无可用探针快照。`,
+                  `No telemetry snapshot available yet for ${host.username}@${host.host}:${host.port}.`
+                )}
             </p>
           </div>
           <div className="flex items-center justify-center gap-2">
             <button type="button" disabled={loadingMetrics} onClick={onRefreshMetrics} className="rw-btn rw-btn-primary">
               <RefreshCw className={`w-3.5 h-3.5 ${loadingMetrics ? "animate-spin" : ""}`} />
-              {loadingMetrics ? "采集中..." : "采集实时指标"}
+              {loadingMetrics ? tr("采集中...", "Collecting...") : tr("采集实时指标", "Collect Metrics")}
             </button>
-            <button type="button" onClick={onEditHost} className="rw-btn">检查连接配置</button>
+            <button type="button" onClick={onEditHost} className="rw-btn">
+              {tr("检查连接配置", "Check Connection")}
+            </button>
           </div>
         </div>
       </div>
@@ -322,7 +335,7 @@ export function MetricsView({
     if (tabId === "containers") {
       return {
         id: "containers",
-        label: "Docker 容器",
+        label: tr("Docker 容器", "Docker Containers"),
         icon: Box,
         badge: metrics.containers.length,
         badgeTone: "neutral",
@@ -331,7 +344,7 @@ export function MetricsView({
     if (tabId === "disks") {
       return {
         id: "disks",
-        label: "磁盘挂载",
+        label: tr("磁盘挂载", "Disk Mounts"),
         icon: HardDrive,
         badge: disks.length,
         badgeTone: "neutral",
@@ -339,7 +352,7 @@ export function MetricsView({
     }
     return {
       id: "processes",
-      label: "进程与端口",
+      label: tr("进程与端口", "Processes & Ports"),
       icon: Activity,
       badge: processes.length,
       badgeTone: "neutral",
@@ -402,11 +415,13 @@ export function MetricsView({
                   )}
                 </>
               ) : (
-                <span>采样时间 {metrics.collectedAt}</span>
+                <span>{tr(`采样时间 ${metrics.collectedAt}`, `Sampled at ${metrics.collectedAt}`)}</span>
               )}
-              <span>· 运行 {metrics.uptimeHuman}</span>
+              <span>· {tr(`运行 ${metrics.uptimeHuman}`, `Up ${metrics.uptimeHuman}`)}</span>
               {rootDisk && (
-                <span className="tabular-nums">· 根磁盘 {Math.round(rootDisk.usedPercent)}%</span>
+                <span className="tabular-nums">
+                  · {tr(`根磁盘 ${Math.round(rootDisk.usedPercent)}%`, `Root disk ${Math.round(rootDisk.usedPercent)}%`)}
+                </span>
               )}
             </div>
           </div>
@@ -415,29 +430,29 @@ export function MetricsView({
             {onOpenTerminal && (
               <button type="button" onClick={onOpenTerminal} className="rw-btn py-1 px-2.5 text-caption">
                 <Terminal className="w-3.5 h-3.5" />
-                SSH 终端
+                {tr("SSH 终端", "SSH Terminal")}
               </button>
             )}
             {onOpenSftp && (
               <button type="button" onClick={onOpenSftp} className="rw-btn py-1 px-2.5 text-caption">
                 <Folder className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                SFTP 文件
+                {tr("SFTP 文件", "SFTP Files")}
               </button>
             )}
             {onOpenLogs && (
               <button type="button" onClick={onOpenLogs} className="rw-btn py-1 px-2.5 text-caption">
                 <ScrollText className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-                日志中心
+                {tr("日志中心", "Logs")}
               </button>
             )}
             <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] pl-1">
-              <span>自动采样</span>
+              <span>{tr("自动采样", "Auto-poll")}</span>
               <select
                 value={pollIntervalMs}
                 onChange={(e) => onChangePollInterval(Number(e.target.value))}
                 className="rw-input py-0.5 px-2 text-caption font-mono-code"
               >
-                <option value={0}>关闭</option>
+                <option value={0}>{tr("关闭", "Off")}</option>
                 <option value={3000}>3s</option>
                 <option value={5000}>5s</option>
                 <option value={10000}>10s</option>
@@ -453,10 +468,10 @@ export function MetricsView({
             <div className="flex items-center justify-between gap-2">
               <span className="text-footnote font-medium text-[var(--text-muted)] flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5" style={{ color: cpuColor }} />
-                CPU 负载
+                {tr("CPU 负载", "CPU Load")}
               </span>
               <span className="rw-badge text-micro font-mono-code" style={{ backgroundColor: cpuPct >= 90 ? "var(--status-err-soft)" : cpuPct >= 78 ? "var(--status-warn-soft)" : "var(--status-ok-soft)", color: cpuPct >= 90 ? "var(--status-err)" : cpuPct >= 78 ? "var(--status-warn)" : "var(--status-ok)" }}>
-                {cpuPct >= 90 ? "高负载" : cpuPct >= 78 ? "偏高" : "正常"}
+                {cpuPct >= 90 ? tr("高负载", "High") : cpuPct >= 78 ? tr("偏高", "Elevated") : tr("正常", "Normal")}
               </span>
             </div>
             <div className="flex items-end justify-between gap-2">
@@ -472,7 +487,7 @@ export function MetricsView({
             <div className="flex items-center justify-between gap-2">
               <span className="text-footnote font-medium text-[var(--text-muted)] flex items-center gap-1.5">
                 <MemoryStick className="w-3.5 h-3.5" style={{ color: memColor }} />
-                内存 / Swap
+                {tr("内存 / Swap", "Memory / Swap")}
               </span>
               <span className="text-caption font-mono-code tabular-nums font-medium" style={{ color: memColor }}>{memPct}%</span>
             </div>
@@ -502,7 +517,7 @@ export function MetricsView({
             <div className="flex items-center justify-between gap-2">
               <span className="text-footnote font-medium text-[var(--text-muted)] flex items-center gap-1.5">
                 <Network className="w-3.5 h-3.5 text-[var(--accent-teal)]" />
-                网络实时吞吐
+                {tr("网络实时吞吐", "Network Throughput")}
               </span>
             </div>
             <div className="flex items-end justify-between gap-2">
@@ -524,14 +539,14 @@ export function MetricsView({
           <div className="rounded-[var(--radius-md)] border p-3.5 flex flex-col justify-between gap-2" style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}>
             <span className="text-footnote font-medium text-[var(--text-muted)] flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-              系统负载与运行时间
+              {tr("系统负载与运行时间", "Load Avg & Uptime")}
             </span>
             <div className="space-y-1">
               <div className="text-title font-semibold font-mono-code tabular-nums text-[var(--text-primary)] truncate">
                 {metrics.loadAvg.map((n) => n.toFixed(2)).join(" / ")}
               </div>
               <div className="flex items-center justify-between gap-2 text-caption text-[var(--text-muted)]">
-                <span className="truncate">运行 {metrics.uptimeHuman}</span>
+                <span className="truncate">{tr(`运行 ${metrics.uptimeHuman}`, `Up ${metrics.uptimeHuman}`)}</span>
                 <span className="font-mono-code tabular-nums shrink-0">{metrics.collectedAt}</span>
               </div>
             </div>
@@ -545,19 +560,19 @@ export function MetricsView({
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-[var(--status-err)] shrink-0" />
                 <span className="text-body-sm font-semibold text-[var(--status-err)] truncate">
-                  检测到 {errorLogs.length} 条实时错误日志
+                  {tr(`检测到 ${errorLogs.length} 条实时错误日志`, `${errorLogs.length} live error log(s) detected`)}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {onOpenLogs && (
                   <button type="button" onClick={onOpenLogs} className="rw-btn text-footnote py-1 px-2.5 shrink-0">
                     <ScrollText className="w-3.5 h-3.5" />
-                    打开日志中心
+                    {tr("打开日志中心", "Open Logs")}
                   </button>
                 )}
                 <button type="button" onClick={onSendErrorsToAi} className="rw-btn rw-btn-primary text-footnote py-1 px-2.5 shrink-0">
                   <Sparkles className="w-3.5 h-3.5" />
-                  回传 AI 修复
+                  {tr("回传 AI 修复", "Fix with AI")}
                 </button>
               </div>
             </div>
@@ -574,7 +589,7 @@ export function MetricsView({
               items={detailTabItems}
               activeId={activeDetailTab}
               onChange={setDetailTab}
-              ariaLabel="服务器详情标签"
+              ariaLabel={tr("服务器详情标签", "Server detail tabs")}
             />
 
             {activeDetailTab === "processes" && (
@@ -583,12 +598,12 @@ export function MetricsView({
                   type="text"
                   value={procFilter}
                   onChange={(e) => setProcFilter(e.target.value)}
-                  placeholder="搜索进程名 / PID / 端口..."
+                  placeholder={tr("搜索进程名 / PID / 端口...", "Filter process / PID / port...")}
                   className="rw-input py-0.5 px-2 w-[180px] text-caption"
                 />
                 <button type="button" disabled={loadingProcesses} onClick={onRefreshProcesses} className="rw-btn py-0.5 px-2 text-caption">
                   <RefreshCw className={`w-3 h-3 ${loadingProcesses ? "animate-spin" : ""}`} />
-                  采集进程
+                  {tr("采集进程", "Refresh")}
                 </button>
               </div>
             )}
@@ -596,7 +611,10 @@ export function MetricsView({
             {activeDetailTab === "containers" && (
               <div className="flex items-center gap-2.5">
                 <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
-                  运行 {runningContainerCount} / 共 {metrics.containers.length}
+                  {tr(
+                    `运行 ${runningContainerCount} / 共 ${metrics.containers.length}`,
+                    `${runningContainerCount} running / ${metrics.containers.length} total`
+                  )}
                 </span>
                 <div className="relative">
                   <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -604,7 +622,7 @@ export function MetricsView({
                     type="text"
                     value={containerFilter}
                     onChange={(e) => setContainerFilter(e.target.value)}
-                    placeholder="筛选容器名、镜像或端口..."
+                    placeholder={tr("筛选容器名、镜像或端口...", "Filter name, image, or port...")}
                     className="rw-input pl-6 pr-2 py-0.5 w-[180px] text-caption"
                   />
                 </div>
@@ -613,7 +631,7 @@ export function MetricsView({
 
             {activeDetailTab === "disks" && (
               <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)]">
-                共 {disks.length} 个挂载点
+                {tr(`共 ${disks.length} 个挂载点`, `${disks.length} mount(s)`)}
               </span>
             )}
           </div>
@@ -621,14 +639,14 @@ export function MetricsView({
           {activeDetailTab === "containers" && metrics.containers.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
-                <caption className="sr-only">Docker 容器列表</caption>
+                <caption className="sr-only">{tr("Docker 容器列表", "Docker containers")}</caption>
                 <thead>
                   <tr className="border-b text-caption font-medium text-[var(--text-muted)]" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
-                    <th scope="col" className="py-2 px-4 font-medium">容器与镜像</th>
-                    <th scope="col" className="py-2 px-3 font-medium">状态</th>
-                    <th scope="col" className="py-2 px-3 font-medium">CPU / 内存</th>
-                    <th scope="col" className="py-2 px-3 font-medium hidden lg:table-cell">端口映射</th>
-                    <th scope="col" className="py-2 px-4 font-medium text-right">操作</th>
+                    <th scope="col" className="py-2 px-4 font-medium">{tr("容器与镜像", "Container & Image")}</th>
+                    <th scope="col" className="py-2 px-3 font-medium">{tr("状态", "Status")}</th>
+                    <th scope="col" className="py-2 px-3 font-medium">{tr("CPU / 内存", "CPU / Mem")}</th>
+                    <th scope="col" className="py-2 px-3 font-medium hidden lg:table-cell">{tr("端口映射", "Ports")}</th>
+                    <th scope="col" className="py-2 px-4 font-medium text-right">{tr("操作", "Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -662,8 +680,8 @@ export function MetricsView({
                               disabled={busyContainer !== null}
                               onClick={() => void handleContainer(c.name, isRunning ? "stop" : "start")}
                               className="rw-btn rw-btn-ghost p-1.5"
-                              title={isRunning ? "停止容器" : "启动容器"}
-                              aria-label={isRunning ? `停止 ${c.name}` : `启动 ${c.name}`}
+                              title={isRunning ? tr("停止容器", "Stop container") : tr("启动容器", "Start container")}
+                              aria-label={isRunning ? tr(`停止 ${c.name}`, `Stop ${c.name}`) : tr(`启动 ${c.name}`, `Start ${c.name}`)}
                             >
                               {isRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                             </button>
@@ -672,14 +690,14 @@ export function MetricsView({
                               disabled={busyContainer !== null}
                               onClick={() => void handleContainer(c.name, "restart")}
                               className="rw-btn rw-btn-ghost p-1.5"
-                              title="重启容器"
-                              aria-label={`重启 ${c.name}`}
+                              title={tr("重启容器", "Restart container")}
+                              aria-label={tr(`重启 ${c.name}`, `Restart ${c.name}`)}
                             >
                               <RotateCcw className={`w-3 h-3 ${busyContainer === `${c.name}:restart` ? "animate-spin" : ""}`} />
                             </button>
                             <button type="button" onClick={() => onInspectContainerLogs(c.name)} className="rw-btn py-1 px-2 text-caption">
                               <ScrollText className="w-3 h-3" />
-                              日志
+                              {tr("日志", "Logs")}
                             </button>
                           </div>
                         </td>
@@ -694,13 +712,13 @@ export function MetricsView({
           {activeDetailTab === "disks" && (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left">
-                <caption className="sr-only">磁盘挂载点列表</caption>
+                <caption className="sr-only">{tr("磁盘挂载点列表", "Disk mounts")}</caption>
                 <thead>
                   <tr className="border-b text-caption font-medium text-[var(--text-muted)]" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
-                    <th scope="col" className="py-2 px-4 font-medium">挂载点</th>
-                    <th scope="col" className="py-2 px-3 font-medium">文件系统</th>
-                    <th scope="col" className="py-2 px-3 font-medium text-right">已用 / 总容量</th>
-                    <th scope="col" className="py-2 px-4 font-medium w-[220px]">使用率</th>
+                    <th scope="col" className="py-2 px-4 font-medium">{tr("挂载点", "Mount Point")}</th>
+                    <th scope="col" className="py-2 px-3 font-medium">{tr("文件系统", "Filesystem")}</th>
+                    <th scope="col" className="py-2 px-3 font-medium text-right">{tr("已用 / 总容量", "Used / Total")}</th>
+                    <th scope="col" className="py-2 px-4 font-medium w-[220px]">{tr("使用率", "Usage")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -739,12 +757,14 @@ export function MetricsView({
           {activeDetailTab === "processes" && (
             sortedProcesses.length === 0 ? (
               <div className="px-4 py-8 text-center text-footnote text-[var(--text-muted)]">
-                {loadingProcesses ? "正在读取 ps 与监听端口..." : "点击右上角「采集进程」加载实时进程与端口占用表。"}
+                {loadingProcesses
+                  ? tr("正在读取 ps 与监听端口...", "Reading ps and listening ports...")
+                  : tr("点击右上角「采集进程」加载实时进程与端口占用表。", "Click \"Refresh\" to load live processes and listening ports.")}
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[420px] overflow-y-auto rw-scroll">
               <table className="w-full border-collapse text-left">
-                <caption className="sr-only">远端进程列表</caption>
+                <caption className="sr-only">{tr("远端进程列表", "Remote processes")}</caption>
                 <thead>
                   <tr className="border-b text-caption font-medium text-[var(--text-muted)] sticky top-0 z-10" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
                     <th scope="col" aria-sort={procSort.key === "pid" ? (procSort.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-3">
@@ -753,7 +773,7 @@ export function MetricsView({
                         {procSort.key === "pid" && (procSort.dir === "asc" ? <ArrowUp className="w-2.5 h-2.5" /> : <ArrowDown className="w-2.5 h-2.5" />)}
                       </button>
                     </th>
-                    <th scope="col" className="py-1.5 px-3 font-medium">用户</th>
+                    <th scope="col" className="py-1.5 px-3 font-medium">{tr("用户", "User")}</th>
                     <th scope="col" aria-sort={procSort.key === "cpu" ? (procSort.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-3 text-right">
                       <button type="button" onClick={() => toggleSort("cpu")} className="inline-flex items-center gap-1 cursor-pointer font-medium hover:text-[var(--text-primary)]">
                         CPU%
@@ -762,13 +782,13 @@ export function MetricsView({
                     </th>
                     <th scope="col" aria-sort={procSort.key === "rss" ? (procSort.dir === "asc" ? "ascending" : "descending") : undefined} className="py-1.5 px-3 text-right">
                       <button type="button" onClick={() => toggleSort("rss")} className="inline-flex items-center gap-1 cursor-pointer font-medium hover:text-[var(--text-primary)]">
-                        内存 RSS
+                        {tr("内存 RSS", "Memory RSS")}
                         {procSort.key === "rss" && (procSort.dir === "asc" ? <ArrowUp className="w-2.5 h-2.5" /> : <ArrowDown className="w-2.5 h-2.5" />)}
                       </button>
                     </th>
-                    <th scope="col" className="py-1.5 px-3 font-medium">监听端口</th>
-                    <th scope="col" className="py-1.5 px-3 font-medium">命令</th>
-                    <th scope="col" className="py-1.5 px-3 text-right font-medium">操作</th>
+                    <th scope="col" className="py-1.5 px-3 font-medium">{tr("监听端口", "Ports")}</th>
+                    <th scope="col" className="py-1.5 px-3 font-medium">{tr("命令", "Command")}</th>
+                    <th scope="col" className="py-1.5 px-3 text-right font-medium">{tr("操作", "Actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -820,7 +840,7 @@ export function MetricsView({
                                 window.setTimeout(() => setCopiedPid((cur) => (cur === p.pid ? null : cur)), 1400);
                               }}
                               className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-muted)] cursor-pointer shrink-0"
-                              title="复制完整命令"
+                              title={tr("复制完整命令", "Copy full command")}
                             >
                               {copiedPid === p.pid ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
                             </button>
@@ -828,20 +848,20 @@ export function MetricsView({
                         </td>
                         <td className="py-1.5 px-3 text-right whitespace-nowrap font-sans">
                           {p.pid <= 1 ? (
-                            <span className="text-micro text-[var(--text-muted)]">保护</span>
+                            <span className="text-micro text-[var(--text-muted)]">{tr("保护", "Protected")}</span>
                           ) : confirming ? (
                             <div className="inline-flex items-center gap-1">
                               <button type="button" onClick={() => { setConfirmKillPid(null); void onKillProcess(p.pid, false); }} className="rw-btn rw-btn-danger py-0.5 px-1.5 text-micro">TERM</button>
                               <button type="button" onClick={() => { setConfirmKillPid(null); void onKillProcess(p.pid, true); }} className="rw-btn rw-btn-danger py-0.5 px-1.5 text-micro">KILL</button>
-                              <button type="button" onClick={() => setConfirmKillPid(null)} className="rw-btn rw-btn-ghost py-0.5 px-1 text-micro">取消</button>
+                              <button type="button" onClick={() => setConfirmKillPid(null)} className="rw-btn rw-btn-ghost py-0.5 px-1 text-micro">{tr("取消", "Cancel")}</button>
                             </div>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setConfirmKillPid(p.pid)}
                               className="rw-btn rw-btn-ghost p-1 text-[var(--text-muted)] hover:text-[var(--status-err)]"
-                              title={`结束进程 PID ${p.pid}`}
-                              aria-label={`结束进程 ${p.pid}`}
+                              title={tr(`结束进程 PID ${p.pid}`, `Kill PID ${p.pid}`)}
+                              aria-label={tr(`结束进程 ${p.pid}`, `Kill process ${p.pid}`)}
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>

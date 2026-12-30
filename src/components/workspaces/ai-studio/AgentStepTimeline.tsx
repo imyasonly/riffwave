@@ -15,6 +15,8 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
+import { trLang, type AppLanguage } from "@/lib/i18n-core";
 import type { ToolCallRecord } from "@/types/riffwave";
 
 interface AgentStepTimelineProps {
@@ -37,32 +39,33 @@ interface AgentStepTimelineProps {
   onOpenCheckpoints?: () => void;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  read: "读文件",
-  write: "写文件",
-  edit: "编辑",
-  apply_patch: "补丁",
-  delete_file: "删除",
-  list_dir: "目录",
-  glob: "查找文件",
-  grep: "搜索",
-  run_command: "终端命令",
-  job_output: "任务输出",
-  job_stop: "停止任务",
-  job_list: "任务列表",
-  todo_write: "任务清单",
-  ask_user_question: "向你提问",
-  web_fetch: "网页抓取",
-  skill: "加载技能",
+const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
+  read: { zh: "读文件", en: "Read" },
+  write: { zh: "写文件", en: "Write" },
+  edit: { zh: "编辑", en: "Edit" },
+  apply_patch: { zh: "补丁", en: "Patch" },
+  delete_file: { zh: "删除", en: "Delete" },
+  list_dir: { zh: "目录", en: "List Dir" },
+  glob: { zh: "查找文件", en: "Find Files" },
+  grep: { zh: "搜索", en: "Search" },
+  run_command: { zh: "终端命令", en: "Command" },
+  job_output: { zh: "任务输出", en: "Job Output" },
+  job_stop: { zh: "停止任务", en: "Stop Job" },
+  job_list: { zh: "任务列表", en: "Job List" },
+  todo_write: { zh: "任务清单", en: "Todo List" },
+  ask_user_question: { zh: "向你提问", en: "Ask User" },
+  web_fetch: { zh: "网页抓取", en: "Web Fetch" },
+  skill: { zh: "加载技能", en: "Load Skill" },
 };
 
 const READ_SEARCH_NAMES = new Set(["read", "list_dir", "glob", "grep"]);
 const WRITE_NAMES = new Set(["write", "edit", "apply_patch", "delete_file"]);
 
-function toolLabel(name: string): string {
-  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+function toolLabel(name: string, lang: AppLanguage): string {
+  const entry = TOOL_LABELS[name];
+  if (entry) return trLang(lang, entry.zh, entry.en);
   if (name.startsWith("mcp__")) return `MCP · ${name.split("__").slice(2).join("_") || name}`;
-  if (name.startsWith("plugin__")) return `插件 · ${name.slice(8)}`;
+  if (name.startsWith("plugin__")) return `${trLang(lang, "插件", "Plugin")} · ${name.slice(8)}`;
   return name;
 }
 
@@ -124,16 +127,36 @@ function groupToolCalls(calls: ToolCallRecord[]): TimelineGroup[] {
   return groups;
 }
 
-function summarizeReadBatch(calls: ToolCallRecord[]): string {
+function summarizeReadBatch(calls: ToolCallRecord[], lang: AppLanguage): string {
   const readCount = calls.filter((c) => c.name === "read" || c.category === "read").length;
   const searchCount = calls.length - readCount;
   const parts: string[] = [];
-  if (readCount > 0) parts.push(`已读取 ${readCount} 个文件`);
-  if (searchCount > 0) parts.push(`搜索 ${searchCount} 次`);
-  return parts.join(" · ") || `已探索 ${calls.length} 次`;
+  if (readCount > 0) {
+    parts.push(
+      trLang(
+        lang,
+        `已读取 ${readCount} 个文件`,
+        `Read ${readCount} ${readCount === 1 ? "file" : "files"}`
+      )
+    );
+  }
+  if (searchCount > 0) {
+    parts.push(
+      trLang(
+        lang,
+        `搜索 ${searchCount} 次`,
+        `${searchCount} ${searchCount === 1 ? "search" : "searches"}`
+      )
+    );
+  }
+  return (
+    parts.join(" · ") ||
+    trLang(lang, `已探索 ${calls.length} 次`, `${calls.length} ${calls.length === 1 ? "lookup" : "lookups"}`)
+  );
 }
 
 function DiffLines({ text, maxLines }: { text: string; maxLines?: number }) {
+  const { tr } = useI18n();
   const all = text.split("\n");
   const lines = maxLines ? all.slice(0, maxLines) : all;
   return (
@@ -160,7 +183,10 @@ function DiffLines({ text, maxLines }: { text: string; maxLines?: number }) {
       ))}
       {maxLines && all.length > maxLines && (
         <div className="px-1.5 pt-1 text-micro text-[var(--text-muted)]">
-          … 另有 {all.length - maxLines} 行，点击展开查看完整改动
+          {tr(
+            `… 另有 ${all.length - maxLines} 行，点击展开查看完整改动`,
+            `… ${all.length - maxLines} more lines, expand to view full diff`
+          )}
         </div>
       )}
     </>
@@ -180,6 +206,7 @@ export function AgentStepTimeline({
   onOpenCode,
   onOpenCheckpoints,
 }: AgentStepTimelineProps) {
+  const { tr, lang } = useI18n();
   const hasAny =
     Boolean(thinking?.trim()) ||
     toolCalls.length > 0 ||
@@ -212,17 +239,20 @@ export function AgentStepTimeline({
               borderColor: "var(--border-subtle)",
               color: "var(--status-ok)",
             }}
-            title="打开时光机查看或一键还原改动前状态"
+            title={tr("打开时光机查看或一键还原改动前状态", "Open Time Machine to inspect or restore pre-edit snapshot")}
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>已自动创建修改前安全快照</span>
+            <span>{tr("已自动创建修改前安全快照", "Pre-edit safety snapshot created")}</span>
             <span className="font-mono-code opacity-80 truncate max-w-[140px]">
               {checkpointRef.split("/").pop()}
             </span>
           </button>
           {stepsUsed && stepsUsed > 1 && (
             <span className="text-caption font-mono-code text-[var(--text-muted)]">
-              执行 {stepsUsed} 步 · {toolCalls.length} 次工具调用
+              {tr(
+                `执行 ${stepsUsed} 步 · ${toolCalls.length} 次工具调用`,
+                `${stepsUsed} steps · ${toolCalls.length} tool calls`
+              )}
             </span>
           )}
         </div>
@@ -242,7 +272,7 @@ export function AgentStepTimeline({
             <Brain className={`w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 ${streaming && !hasReplyText ? "rw-pulse" : ""}`} />
             {streaming && !hasReplyText ? (
               <>
-                <span className="shrink-0 text-[var(--text-secondary)]">正在思考…</span>
+                <span className="shrink-0 text-[var(--text-secondary)]">{tr("正在思考…", "Thinking…")}</span>
                 <span className="truncate text-caption text-[var(--text-muted)] font-normal flex-1 min-w-0">
                   {latestThinkingLine}
                 </span>
@@ -250,10 +280,12 @@ export function AgentStepTimeline({
             ) : (
               <>
                 <span>
-                  {formattedThinkDur ? `思考了 ${formattedThinkDur}` : "思考过程"}
+                  {formattedThinkDur
+                    ? tr(`思考了 ${formattedThinkDur}`, `Thought for ${formattedThinkDur}`)
+                    : tr("思考过程", "Reasoning")}
                 </span>
                 <span className="text-caption font-mono-code text-[var(--text-muted)] ml-auto shrink-0">
-                  {thinking.length} 字
+                  {tr(`${thinking.length} 字`, `${thinking.length} chars`)}
                 </span>
               </>
             )}
@@ -287,7 +319,7 @@ export function AgentStepTimeline({
                       <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0 transition-transform duration-150 group-open/tool:rotate-90" />
                       <span className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] shrink-0">
                         <ToolIcon name={call.name} category={call.category} />
-                        <span>{toolLabel(call.name)}</span>
+                        <span>{toolLabel(call.name, lang)}</span>
                       </span>
                       <span className="font-mono-code text-caption text-[var(--text-muted)] truncate flex-1">
                         {call.summary}
@@ -328,7 +360,7 @@ export function AgentStepTimeline({
                     <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0 transition-transform duration-150 group-open/batch:rotate-90" />
                     <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                     <span className="font-medium text-[var(--text-secondary)]">
-                      {summarizeReadBatch(group.calls)}
+                      {summarizeReadBatch(group.calls, lang)}
                     </span>
                     {totalMs > 0 && (
                       <span className="ml-auto font-mono-code text-caption text-[var(--text-muted)] shrink-0">
@@ -347,7 +379,7 @@ export function AgentStepTimeline({
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
                         <ToolIcon name={c.name} category={c.category} />
-                        <span className="text-[var(--text-secondary)] shrink-0">{toolLabel(c.name)}</span>
+                        <span className="text-[var(--text-secondary)] shrink-0">{toolLabel(c.name, lang)}</span>
                         <span className="font-mono-code text-[var(--text-muted)] truncate flex-1">{c.summary}</span>
                         {c.durationMs > 0 && (
                           <span className="font-mono-code text-[var(--text-muted)] shrink-0">{c.durationMs} ms</span>
@@ -425,7 +457,7 @@ export function AgentStepTimeline({
                     )}
                     {call.spilledPath && (
                       <div className="text-caption font-mono-code text-[var(--text-muted)]">
-                        完整输出已落盘：{call.spilledPath}
+                        {tr("完整输出已落盘：", "Full output saved to: ")}{call.spilledPath}
                       </div>
                     )}
                   </div>
@@ -456,7 +488,7 @@ export function AgentStepTimeline({
                         color: call.isError ? "var(--status-err)" : "var(--status-ok)",
                       }}
                     >
-                      {call.isError ? "失败" : "成功"}
+                      {call.isError ? tr("失败", "Failed") : tr("成功", "OK")}
                     </span>
                     {call.durationMs > 0 && (
                       <span className="font-mono-code text-caption text-[var(--code-muted)] shrink-0">
@@ -470,7 +502,9 @@ export function AgentStepTimeline({
                       className="m-0 px-2.5 py-1.5 border-t text-caption font-mono-code overflow-x-auto whitespace-pre-wrap break-words leading-[1.5] selectable group-open/tool:hidden"
                       style={{ borderColor: "var(--code-border)", color: call.isError ? "var(--status-err)" : "var(--code-text)" }}
                     >
-                      {outputLines.length > 5 ? `… ${outputLines.length - 5} 行已折叠\n${cmdTail}` : cmdTail}
+                      {outputLines.length > 5
+                        ? `${tr(`… ${outputLines.length - 5} 行已折叠`, `… ${outputLines.length - 5} lines collapsed`)}\n${cmdTail}`
+                        : cmdTail}
                     </pre>
                   )}
 
@@ -504,7 +538,7 @@ export function AgentStepTimeline({
                   )}
                   <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] shrink-0">
                     <ToolIcon name={call.name} category={call.category} />
-                    <span>{toolLabel(call.name)}</span>
+                    <span>{toolLabel(call.name, lang)}</span>
                   </span>
                   <span className="font-mono-code text-caption text-[var(--text-muted)] truncate flex-1">
                     {call.summary}
@@ -530,7 +564,7 @@ export function AgentStepTimeline({
                     )}
                     {call.spilledPath && (
                       <div className="text-caption font-mono-code text-[var(--text-muted)]">
-                        完整输出已落盘：{call.spilledPath}
+                        {tr("完整输出已落盘：", "Full output saved to: ")}{call.spilledPath}
                       </div>
                     )}
                   </div>
@@ -555,10 +589,10 @@ export function AgentStepTimeline({
             <Loader2 className="w-3.5 h-3.5 text-[var(--accent-primary)] animate-spin shrink-0" />
             <span className="inline-flex items-center gap-1 font-medium text-[var(--text-primary)] shrink-0">
               <ToolIcon name={ac.name} category={ac.category} />
-              <span>{toolLabel(ac.name)}</span>
+              <span>{toolLabel(ac.name, lang)}</span>
             </span>
             <span className="font-mono-code text-caption text-[var(--text-muted)] truncate flex-1">
-              {ac.summary || "执行中..."}
+              {ac.summary || tr("执行中...", "Running...")}
             </span>
           </div>
           {ac.liveOutput && (

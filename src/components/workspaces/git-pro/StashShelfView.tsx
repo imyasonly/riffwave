@@ -10,6 +10,7 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { CommitFileChange, GitFileDiff, GitRepoStatus } from "@/types/riffwave";
 import { DiffViewerCanvas } from "./DiffViewerCanvas";
@@ -36,6 +37,7 @@ export function StashShelfView({
   onStashBranch,
   onClearStashes,
 }: StashShelfViewProps) {
+  const { tr } = useI18n();
   const [message, setMessage] = useState("");
   const [includeUntracked, setIncludeUntracked] = useState(true);
   const [pushing, setPushing] = useState(false);
@@ -158,13 +160,16 @@ export function StashShelfView({
         <div className="flex items-center gap-2">
           <Archive className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
           <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-            贮藏栈管理 (Stash / Shelf)
+            {tr("贮藏栈管理 (Stash / Shelf)", "Stash Shelf")}
           </span>
           <span
             className="rw-badge font-mono-code text-caption tabular-nums"
             style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }}
           >
-            {gitStatus.stashes.length} 条记录
+            {tr(
+              `${gitStatus.stashes.length} 条记录`,
+              `${gitStatus.stashes.length} ${gitStatus.stashes.length === 1 ? "stash" : "stashes"}`
+            )}
           </span>
           {gitStatus.stashes.length > 0 &&
             (confirmClearAll ? (
@@ -177,14 +182,14 @@ export function StashShelfView({
                   }}
                   className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                 >
-                  确认清空全部
+                  {tr("确认清空全部", "Confirm Clear All")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClearAll(false)}
                   className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
             ) : (
@@ -192,10 +197,10 @@ export function StashShelfView({
                 type="button"
                 onClick={() => setConfirmClearAll(true)}
                 className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption hover:text-[var(--status-err)]"
-                title="永久清空所有 Stash 贮藏记录"
+                title={tr("永久清空所有 Stash 贮藏记录", "Permanently drop all stashes")}
               >
                 <Trash2 className="w-3 h-3" />
-                <span>清空全部</span>
+                <span>{tr("清空全部", "Clear All")}</span>
               </button>
             ))}
         </div>
@@ -205,9 +210,9 @@ export function StashShelfView({
             type="text"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="贮藏备注（可选，如：切换分支前暂存草稿）..."
+            placeholder={tr("贮藏备注（可选，如：切换分支前暂存草稿）...", "Stash message (optional)...")}
             className="rw-input w-[260px] py-1 text-footnote"
-            aria-label="贮藏备注"
+            aria-label={tr("贮藏备注", "Stash message")}
           />
           <label className="flex items-center gap-1.5 text-footnote text-[var(--text-secondary)] cursor-pointer select-none">
             <input
@@ -216,16 +221,24 @@ export function StashShelfView({
               onChange={(e) => setIncludeUntracked(e.target.checked)}
               className="rounded cursor-pointer"
             />
-            <span>含未追踪文件 (-u)</span>
+            <span>{tr("含未追踪文件 (-u)", "Include untracked (-u)")}</span>
           </label>
           <button
             type="submit"
             disabled={pushing || gitStatus.files.length === 0}
             className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
-            title={gitStatus.files.length === 0 ? "当前工作区干净，无需贮藏" : "将工作区修改推入 Stash 栈"}
+            title={
+              gitStatus.files.length === 0
+                ? tr("当前工作区干净，无需贮藏", "Working tree is clean")
+                : tr("将工作区修改推入 Stash 栈", "Push working tree changes onto stash stack")
+            }
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{pushing ? "贮藏中..." : `贮藏工作区 (${gitStatus.files.length})`}</span>
+            <span>
+              {pushing
+                ? tr("贮藏中...", "Stashing...")
+                : tr(`贮藏工作区 (${gitStatus.files.length})`, `Stash Changes (${gitStatus.files.length})`)}
+            </span>
           </button>
         </form>
       </div>
@@ -242,10 +255,13 @@ export function StashShelfView({
           >
             <Archive className="w-6 h-6 mx-auto text-[var(--text-muted)]" />
             <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-              贮藏栈为空
+              {tr("贮藏栈为空", "No stashes")}
             </div>
             <div className="text-footnote text-[var(--text-muted)] leading-relaxed">
-              当需要临时切换分支或拉取远端更新时，可将未提交的改动一键贮藏，随时预览文件差异、应用、弹出或转为独立分支。
+              {tr(
+                "当需要临时切换分支或拉取远端更新时，可将未提交的改动一键贮藏，随时预览文件差异、应用、弹出或转为独立分支。",
+                "Stash uncommitted changes before switching branches or pulling updates. Preview file diffs, apply, pop, or branch from any stash."
+              )}
             </div>
           </div>
         </div>
@@ -294,7 +310,9 @@ export function StashShelfView({
                   {/* Action Buttons */}
                   {confirmingDrop ? (
                     <div className="flex items-center justify-end gap-1 pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-                      <span className="text-caption text-[var(--status-err)] mr-auto">永久删除此贮藏？</span>
+                      <span className="text-caption text-[var(--status-err)] mr-auto">
+                        {tr("永久删除此贮藏？", "Drop this stash?")}
+                      </span>
                       <button
                         type="button"
                         disabled={isBusy}
@@ -304,14 +322,14 @@ export function StashShelfView({
                         }}
                         className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                       >
-                        确认删除
+                        {tr("确认删除", "Drop")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDropIdx(null)}
                         className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                       >
-                        取消
+                        {tr("取消", "Cancel")}
                       </button>
                     </div>
                   ) : creatingBranch ? (
@@ -332,7 +350,7 @@ export function StashShelfView({
                         type="text"
                         value={newBranchName}
                         onChange={(e) => setNewBranchName(e.target.value)}
-                        placeholder="新分支名..."
+                        placeholder={tr("新分支名...", "New branch name...")}
                         className="rw-input flex-1 py-0.5 text-caption font-mono-code"
                       />
                       <button type="submit" disabled={!newBranchName.trim() || isBusy} className="rw-btn rw-btn-primary py-0.5 px-2 text-caption">
@@ -346,7 +364,7 @@ export function StashShelfView({
                         }}
                         className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                       >
-                        取消
+                        {tr("取消", "Cancel")}
                       </button>
                     </form>
                   ) : (
@@ -359,7 +377,7 @@ export function StashShelfView({
                         disabled={isBusy}
                         onClick={() => void runAction(s.index, () => onStashApply(s.index))}
                         className="rw-btn py-0.5 px-2 text-caption"
-                        title="应用到当前工作区（保留 Stash 记录）"
+                        title={tr("应用到当前工作区（保留 Stash 记录）", "Apply to working tree and keep stash")}
                       >
                         <Play className="w-2.5 h-2.5 text-[var(--status-ok)]" />
                         <span>Apply</span>
@@ -369,7 +387,7 @@ export function StashShelfView({
                         disabled={isBusy}
                         onClick={() => void runAction(s.index, () => onStashPop(s.index))}
                         className="rw-btn rw-btn-teal py-0.5 px-2 text-caption"
-                        title="应用并从贮藏栈弹出"
+                        title={tr("应用并从贮藏栈弹出", "Apply and remove from stash stack")}
                       >
                         <Undo2 className="w-2.5 h-2.5" />
                         <span>Pop</span>
@@ -382,17 +400,17 @@ export function StashShelfView({
                           setNewBranchName(`stash-${s.index}`);
                         }}
                         className="rw-btn py-0.5 px-2 text-caption"
-                        title="基于此 Stash 创建并检出新分支"
+                        title={tr("基于此 Stash 创建并检出新分支", "Create and checkout a new branch from this stash")}
                       >
                         <GitBranch className="w-2.5 h-2.5" />
-                        <span>建分支</span>
+                        <span>{tr("建分支", "Branch")}</span>
                       </button>
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => setConfirmDropIdx(s.index)}
                         className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption ml-auto hover:text-[var(--status-err)]"
-                        title="删除此 Stash"
+                        title={tr("删除此 Stash", "Drop stash")}
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -412,16 +430,20 @@ export function StashShelfView({
               className="h-9 px-3 border-b flex items-center justify-between text-footnote font-semibold shrink-0"
               style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}
             >
-              <span className="text-[var(--text-primary)]">包含文件</span>
+              <span className="text-[var(--text-primary)]">{tr("包含文件", "Files")}</span>
               <span className="font-mono-code text-caption text-[var(--text-muted)] tabular-nums">
                 {stashFiles.length}
               </span>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-1.5 space-y-0.5">
               {loadingFiles ? (
-                <div className="py-8 text-center text-footnote text-[var(--text-muted)]">加载中...</div>
+                <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+                  {tr("加载中...", "Loading...")}
+                </div>
               ) : stashFiles.length === 0 ? (
-                <div className="py-8 text-center text-footnote text-[var(--text-muted)]">无变更文件</div>
+                <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
+                  {tr("无变更文件", "No changed files")}
+                </div>
               ) : (
                 <GitFileList files={stashFiles} activePath={selectedFilePath}>
                   {(f, tree) => {
@@ -495,7 +517,7 @@ export function StashShelfView({
               <DiffViewerCanvas
                 diff={fileDiff}
                 loading={loadingDiff}
-                emptyHint="选择左侧 Stash 中的任意文件以预览具体代码差异。"
+                emptyHint={tr("选择左侧 Stash 中的任意文件以预览具体代码差异。", "Select a file from the stash to preview its diff.")}
               />
             </div>
           </section>

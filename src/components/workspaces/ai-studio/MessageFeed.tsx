@@ -20,6 +20,8 @@ import {
   WrapText,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { trLang, type AppLanguage } from "@/lib/i18n-core";
 import { highlightCodeTokens, type HighlightedToken } from "@/lib/highlight";
 import { tokenizeCodeLine } from "@/lib/syntax";
 import { AgentStepTimeline } from "./AgentStepTimeline";
@@ -41,6 +43,7 @@ const CodeNavigation = createContext<{
 } | null>(null);
 
 function CodeReference({ value, children, inline }: { value: string; children: ReactNode; inline?: boolean }) {
+  const { tr } = useI18n();
   const navigation = useContext(CodeNavigation);
   const location = navigation && parseCodeLink(value, navigation.workspacePath);
   // 普通成员访问如 user.id 不应变成文件链接。
@@ -50,7 +53,7 @@ function CodeReference({ value, children, inline }: { value: string; children: R
   }
   const label = location.path + (location.line ? `:${location.line}` : "");
   return (
-    <button type="button" title={`在 Code 中打开 ${label}`}
+    <button type="button" title={tr(`在 Code 中打开 ${label}`, `Open ${label} in Code`)}
       className="cursor-pointer text-[var(--accent-primary)] underline decoration-dotted underline-offset-4 break-all"
       onClick={() => navigation.openCodeLocation(location)}>
       <CodeNavigation.Provider value={null}>{children}</CodeNavigation.Provider>
@@ -93,6 +96,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
   onOpenCode: () => void;
   canOpenCode: boolean;
 }) {
+  const { tr } = useI18n();
   const navigation = useContext(CodeNavigation);
   const isPatch = navigation && !streaming && (/^(diff|patch)$/i.test(lang) || /^(?:diff --git |--- .+\r?\n\+\+\+ )/.test(code));
   const [copied, setCopied] = useState(false);
@@ -136,11 +140,11 @@ const CodeBlockCard = memo(function CodeBlockCard({
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-[var(--code-text)]">{lang || "text"}</span>
           {streaming && (
-            <span className="text-micro text-[var(--accent-primary)]">生成中…</span>
+            <span className="text-micro text-[var(--accent-primary)]">{tr("生成中…", "Streaming…")}</span>
           )}
           {!streaming && (
             <span className="text-micro text-[var(--code-muted)] tabular-nums">
-              {lines.length} 行
+              {tr(`${lines.length} 行`, `${lines.length} lines`)}
             </span>
           )}
         </div>
@@ -149,10 +153,10 @@ const CodeBlockCard = memo(function CodeBlockCard({
             type="button"
             onClick={() => setWrap((v) => !v)}
             className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
-            title={wrap ? "切换为横向滚动" : "切换为自动换行"}
+            title={wrap ? tr("切换为横向滚动", "Switch to horizontal scroll") : tr("切换为自动换行", "Toggle word wrap")}
           >
             <WrapText className="w-3 h-3" />
-            <span>{wrap ? "不换行" : "自动换行"}</span>
+            <span>{wrap ? tr("不换行", "No Wrap") : tr("自动换行", "Wrap")}</span>
           </button>
           {canOpenCode && (
             <button
@@ -161,7 +165,7 @@ const CodeBlockCard = memo(function CodeBlockCard({
               className="flex items-center gap-1 text-[var(--code-muted)] hover:text-[var(--code-text)] transition-colors cursor-pointer"
             >
               <Code2 className="w-3 h-3" />
-              <span>{isPatch ? "预览补丁" : "Code 审阅"}</span>
+              <span>{isPatch ? tr("预览补丁", "Preview Patch") : tr("Code 审阅", "Open in Code")}</span>
             </button>
           )}
           <button
@@ -172,12 +176,12 @@ const CodeBlockCard = memo(function CodeBlockCard({
             {copied ? (
               <>
                 <Check className="w-3 h-3 text-[var(--status-ok)]" />
-                <span className="text-[var(--status-ok)]">已复制</span>
+                <span className="text-[var(--status-ok)]">{tr("已复制", "Copied")}</span>
               </>
             ) : (
               <>
                 <Copy className="w-3 h-3" />
-                <span>复制</span>
+                <span>{tr("复制", "Copy")}</span>
               </>
             )}
           </button>
@@ -241,12 +245,12 @@ const CodeBlockCard = memo(function CodeBlockCard({
           {expanded ? (
             <>
               <ChevronUp className="w-3.5 h-3.5" />
-              <span>收起代码</span>
+              <span>{tr("收起代码", "Collapse")}</span>
             </>
           ) : (
             <>
               <ChevronDown className="w-3.5 h-3.5" />
-              <span>展开全部 {lines.length} 行</span>
+              <span>{tr(`展开全部 ${lines.length} 行`, `Expand all ${lines.length} lines`)}</span>
             </>
           )}
         </button>
@@ -441,7 +445,7 @@ function TurnSummaryCard({
   onOpenCheckpoints: () => void;
   onReview: (refName?: string) => void;
 }) {
-
+  const { tr } = useI18n();
 
   const summary = useMemo(() => {
     const fileSet = new Set<string>();
@@ -475,7 +479,10 @@ function TurnSummaryCard({
           <>
             <FileDiff className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
             <span className="font-medium text-[var(--text-primary)]">
-              修改 {summary.files.length} 个文件
+              {tr(
+                `修改 ${summary.files.length} 个文件`,
+                `${summary.files.length} ${summary.files.length === 1 ? "file" : "files"} modified`
+              )}
             </span>
             {(summary.additions > 0 || summary.deletions > 0) && (
               <span className="font-mono-code text-caption flex items-center gap-1">
@@ -497,10 +504,10 @@ function TurnSummaryCard({
             type="button"
             onClick={onOpenCheckpoints}
             className="inline-flex items-center gap-1 text-caption font-mono-code text-[var(--status-ok)] hover:underline cursor-pointer"
-            title="打开时光机查看安全快照"
+            title={tr("打开时光机查看安全快照", "Open Time Machine to inspect safety snapshot")}
           >
             <ShieldCheck className="w-3 h-3" />
-            <span>已存档</span>
+            <span>{tr("已存档", "Saved")}</span>
           </button>
         )}
       </div>
@@ -509,7 +516,7 @@ function TurnSummaryCard({
         {hasWorkspace && (
           <button type="button" onClick={() => onReview(msg.checkpointRef ?? undefined)} className="rw-btn text-footnote py-1 px-2.5">
             <Code2 className="w-3 h-3" />
-            <span>{msg.checkpointRef ? "审阅与撤回" : "审阅工作区"}</span>
+            <span>{msg.checkpointRef ? tr("审阅与撤回", "Review & Revert") : tr("审阅工作区", "Review Workspace")}</span>
           </button>
         )}
       </div>
@@ -517,7 +524,7 @@ function TurnSummaryCard({
   );
 }
 
-function diagnoseAiError(raw: string): {
+function diagnoseAiError(raw: string, lang: AppLanguage): {
   badge: string;
   tone: "err" | "warn";
   title: string;
@@ -534,10 +541,14 @@ function diagnoseAiError(raw: string): {
     raw.includes("密钥或认证凭据失效")
   ) {
     return {
-      badge: "认证失败 · 401",
+      badge: trLang(lang, "认证失败 · 401", "Auth Failed · 401"),
       tone: "err",
-      title: "API Key 无效、已过期或未正确配置",
-      hint: "智能护盾已暂停优先调用该失效密钥；请前往供应商设置更新密钥，或配置备用线路。",
+      title: trLang(lang, "API Key 无效、已过期或未正确配置", "Invalid, expired, or missing API key"),
+      hint: trLang(
+        lang,
+        "智能护盾已暂停优先调用该失效密钥；请前往供应商设置更新密钥，或配置备用线路。",
+        "Smart Shield paused this key. Update it in Provider Settings or configure a fallback route."
+      ),
       showRouting: true,
     };
   }
@@ -550,10 +561,14 @@ function diagnoseAiError(raw: string): {
     raw.includes("额度不足")
   ) {
     return {
-      badge: "额度不足 · 402",
+      badge: trLang(lang, "额度不足 · 402", "Insufficient Quota · 402"),
       tone: "warn",
-      title: "当前供应商账户余额或套餐额度已耗尽",
-      hint: "护盾已自动冷却该线路（5 分钟），建议充值或启用故障转移组切换备用供应商。",
+      title: trLang(lang, "当前供应商账户余额或套餐额度已耗尽", "Account balance or plan quota exhausted"),
+      hint: trLang(
+        lang,
+        "护盾已自动冷却该线路（5 分钟），建议充值或启用故障转移组切换备用供应商。",
+        "Smart Shield cooled down this route (5 min). Top up credits or enable a failover group."
+      ),
       showRouting: true,
     };
   }
@@ -565,10 +580,14 @@ function diagnoseAiError(raw: string): {
     raw.includes("限流")
   ) {
     return {
-      badge: "触发限流 · 429",
+      badge: trLang(lang, "触发限流 · 429", "Rate Limited · 429"),
       tone: "warn",
-      title: "请求频率超过上游限制",
-      hint: "已按 Retry-After 自动冷却当前密钥并切换备用线路，也可稍后重试或添加多个备用 Key 轮换。",
+      title: trLang(lang, "请求频率超过上游限制", "Request rate exceeded upstream limit"),
+      hint: trLang(
+        lang,
+        "已按 Retry-After 自动冷却当前密钥并切换备用线路，也可稍后重试或添加多个备用 Key 轮换。",
+        "Key cooled down per Retry-After and switched to fallback. Retry shortly or add backup keys."
+      ),
       showRouting: true,
     };
   }
@@ -578,10 +597,14 @@ function diagnoseAiError(raw: string): {
     lower.includes("does not exist")
   ) {
     return {
-      badge: "模型不可用 · 404",
+      badge: trLang(lang, "模型不可用 · 404", "Model Not Found · 404"),
       tone: "warn",
-      title: "请求的模型 ID 在当前线路不可用",
-      hint: "请前往供应商编辑页点击「拉取上游模型」核对并选择可用模型。",
+      title: trLang(lang, "请求的模型 ID 在当前线路不可用", "Requested model ID is unavailable on this provider"),
+      hint: trLang(
+        lang,
+        "请前往供应商编辑页点击「拉取上游模型」核对并选择可用模型。",
+        "Open Provider Settings and click Fetch Models to verify available model IDs."
+      ),
     };
   }
   if (
@@ -590,10 +613,14 @@ function diagnoseAiError(raw: string): {
     lower.includes("too many tokens")
   ) {
     return {
-      badge: "上下文超限 · 400",
+      badge: trLang(lang, "上下文超限 · 400", "Context Exceeded · 400"),
       tone: "warn",
-      title: "当前会话超出模型上下文窗口上限",
-      hint: "可在输入框输入 /compact 压缩历史上下文，或切换到长上下文模型后重试。",
+      title: trLang(lang, "当前会话超出模型上下文窗口上限", "Conversation exceeded the model context window"),
+      hint: trLang(
+        lang,
+        "可在输入框输入 /compact 压缩历史上下文，或切换到长上下文模型后重试。",
+        "Run /compact in the composer to summarize history, or switch to a larger-context model."
+      ),
     };
   }
   if (
@@ -605,10 +632,14 @@ function diagnoseAiError(raw: string): {
     lower.includes("overloaded")
   ) {
     return {
-      badge: "上游繁忙 · 5xx",
+      badge: trLang(lang, "上游繁忙 · 5xx", "Upstream Busy · 5xx"),
       tone: "warn",
-      title: "上游服务暂时抖动或过载",
-      hint: "护盾已短时熔断该线路，建议重试或配置多供应商故障转移组自动接力。",
+      title: trLang(lang, "上游服务暂时抖动或过载", "Upstream service temporarily overloaded or unstable"),
+      hint: trLang(
+        lang,
+        "护盾已短时熔断该线路，建议重试或配置多供应商故障转移组自动接力。",
+        "Route temporarily tripped. Retry or configure a multi-provider failover group."
+      ),
       showRouting: true,
     };
   }
@@ -620,18 +651,26 @@ function diagnoseAiError(raw: string): {
     lower.includes("failed to lookup")
   ) {
     return {
-      badge: "网络异常",
+      badge: trLang(lang, "网络异常", "Network Error"),
       tone: "warn",
-      title: "无法正常连接上游服务或请求超时",
-      hint: "请检查网络/代理设置；若使用本机 Ollama / Magpie，请确认对应端口已启动。",
+      title: trLang(lang, "无法正常连接上游服务或请求超时", "Failed to reach upstream service or request timed out"),
+      hint: trLang(
+        lang,
+        "请检查网络/代理设置；若使用本机 Ollama / Magpie，请确认对应端口已启动。",
+        "Check network/proxy settings, or verify local Ollama / Magpie is running on its port."
+      ),
       showRouting: true,
     };
   }
   return {
-    badge: "调用失败",
+    badge: trLang(lang, "调用失败", "Request Failed"),
     tone: "err",
-    title: "请求未能正常完成",
-    hint: "可展开下方原始详情查看原因，或前往供应商/路由中心检查配置。",
+    title: trLang(lang, "请求未能正常完成", "Request could not be completed"),
+    hint: trLang(
+      lang,
+      "可展开下方原始详情查看原因，或前往供应商/路由中心检查配置。",
+      "Expand raw error details below or inspect Provider & Routing settings."
+    ),
     showRouting: true,
   };
 }
@@ -671,6 +710,7 @@ const MessageItem = memo(function MessageItem({
   onOpenRouting,
   onReview,
 }: MessageItemProps) {
+  const { tr, lang } = useI18n();
   if (msg.role === "user") {
     return (
       <article className="group flex flex-col items-end rw-msg-enter">
@@ -715,8 +755,8 @@ const MessageItem = memo(function MessageItem({
             type="button"
             onClick={() => onCopyText(msg.content, msg.id)}
             className="p-1 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="复制提问"
-            aria-label="复制提问"
+            title={tr("复制提问", "Copy prompt")}
+            aria-label={tr("复制提问", "Copy prompt")}
           >
             {isCopied ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
           </button>
@@ -724,8 +764,8 @@ const MessageItem = memo(function MessageItem({
             type="button"
             onClick={() => onEditMessage(msg.id)}
             className="p-1 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="编辑并重发"
-            aria-label="编辑并重发"
+            title={tr("编辑并重发", "Edit & resend")}
+            aria-label={tr("编辑并重发", "Edit & resend")}
           >
             <Edit3 className="w-3 h-3" />
           </button>
@@ -733,8 +773,8 @@ const MessageItem = memo(function MessageItem({
             type="button"
             onClick={() => onDeleteMessage(msg.id)}
             className="p-1 rounded hover:bg-[var(--status-err-soft)] hover:text-[var(--status-err)] cursor-pointer"
-            title="删除消息"
-            aria-label="删除消息"
+            title={tr("删除消息", "Delete message")}
+            aria-label={tr("删除消息", "Delete message")}
           >
             <Trash2 className="w-3 h-3" />
           </button>
@@ -777,7 +817,7 @@ const MessageItem = memo(function MessageItem({
 
       {msg.error ? (
         (() => {
-          const diag = diagnoseAiError(msg.content);
+          const diag = diagnoseAiError(msg.content, lang);
           const colorVar = diag.tone === "warn" ? "var(--status-warn)" : "var(--status-err)";
           const bgVar = diag.tone === "warn" ? "var(--status-warn-soft)" : "var(--status-err-soft)";
           return (
@@ -808,12 +848,12 @@ const MessageItem = memo(function MessageItem({
               <div className="flex items-center gap-2 flex-wrap">
                 <button type="button" onClick={onOpenProviders} className="rw-btn text-footnote">
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>检查模型与密钥</span>
+                  <span>{tr("检查模型与密钥", "Check Models & Keys")}</span>
                 </button>
                 {diag.showRouting && (
                   <button type="button" onClick={onOpenRouting} className="rw-btn text-footnote">
                     <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                    <span>故障转移与护盾</span>
+                    <span>{tr("故障转移与护盾", "Failover & Shield")}</span>
                   </button>
                 )}
                 <button
@@ -822,13 +862,13 @@ const MessageItem = memo(function MessageItem({
                   className="rw-btn rw-btn-ghost text-footnote"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>重试发送</span>
+                  <span>{tr("重试发送", "Retry")}</span>
                 </button>
               </div>
 
               <details className="pt-1 border-t" style={{ borderColor: "var(--border-subtle)" }}>
                 <summary className="text-caption text-[var(--text-muted)] cursor-pointer select-none hover:text-[var(--text-primary)]">
-                  查看原始报错详情
+                  {tr("查看原始报错详情", "View raw error details")}
                 </summary>
                 <div className="mt-1.5 text-caption font-mono-code text-[var(--text-secondary)] break-words whitespace-pre-wrap selectable">
                   {msg.content}
@@ -870,26 +910,26 @@ const MessageItem = memo(function MessageItem({
           {isCopied ? (
             <>
               <Check className="w-3 h-3 text-[var(--status-ok)]" />
-              <span className="text-[var(--status-ok)]">已复制</span>
+              <span className="text-[var(--status-ok)]">{tr("已复制", "Copied")}</span>
             </>
           ) : (
             <>
               <Copy className="w-3 h-3" />
-              <span>复制</span>
+              <span>{tr("复制", "Copy")}</span>
             </>
           )}
         </button>
         {!msg.error && <button type="button" onClick={() => onFork(msg.id)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
-          title="复制截至此回复的对话，保留原会话">
-          <GitFork className="w-3 h-3" />从此分叉
+          title={tr("复制截至此回复的对话，保留原会话", "Fork conversation up to this reply")}>
+          <GitFork className="w-3 h-3" />{tr("从此分叉", "Fork")}
         </button>}
         <button type="button" disabled={sending} onClick={() => onRegenerate(msg.id)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote">
           <RotateCcw className="w-3 h-3" />
-          重新生成
+          {tr("重新生成", "Regenerate")}
         </button>
         <button type="button" onClick={() => onDeleteMessage(msg.id)} className="rw-btn rw-btn-ghost py-1 px-2 text-footnote hover:text-[var(--status-err)]">
           <Trash2 className="w-3 h-3" />
-          删除
+          {tr("删除", "Delete")}
         </button>
       </div>
     </article>
@@ -924,6 +964,7 @@ export function MessageFeed({
     setPendingPatch,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
 
   const hasWorkspace = workspaceOpen && workspaceMatches;
   const navigation = useMemo(() => hasWorkspace ? {
@@ -979,9 +1020,9 @@ export function MessageFeed({
         setCopiedMsgId(id);
         window.setTimeout(() => setCopiedMsgId((prev) => (prev === id ? null : prev)), 1600);
       }
-      notify("info", "已复制到剪贴板");
+      notify("info", tr("已复制到剪贴板", "Copied to clipboard"));
     },
-    [notify]
+    [notify, tr]
   );
 
   const handleCopyCode = useCallback((code: string) => handleCopyText(code), [handleCopyText]);
@@ -1065,7 +1106,7 @@ export function MessageFeed({
                 ) : (
                   <div className="flex items-center gap-2 text-footnote text-[var(--text-muted)]">
                     <span className="w-1.5 h-1.5 rounded-full rw-pulse" style={{ backgroundColor: "var(--accent-primary)" }} />
-                    <span>正在等待回复…</span>
+                    <span>{tr("正在等待回复…", "Waiting for response…")}</span>
                   </div>
                 )}
               </div>
@@ -1088,7 +1129,7 @@ export function MessageFeed({
           }}
         >
           <ArrowDown className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-          <span>回到最新</span>
+          <span>{tr("回到最新", "Jump to latest")}</span>
         </button>
       )}
     </div>

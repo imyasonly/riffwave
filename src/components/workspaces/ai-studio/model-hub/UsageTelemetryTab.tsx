@@ -1,20 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { UsageRecordDto } from "@/types/riffwave";
 
 type RangeKey = "today" | "7d" | "30d" | "all";
 
-const RANGE_OPTIONS: Array<{ id: RangeKey; label: string }> = [
-  { id: "today", label: "今天" },
-  { id: "7d", label: "7 天" },
-  { id: "30d", label: "30 天" },
-  { id: "all", label: "全部" },
+const RANGE_OPTIONS: Array<{ id: RangeKey; label: string; labelEn: string }> = [
+  { id: "today", label: "今天", labelEn: "Today" },
+  { id: "7d", label: "7 天", labelEn: "7d" },
+  { id: "30d", label: "30 天", labelEn: "30d" },
+  { id: "all", label: "全部", labelEn: "All" },
 ];
 
 export function UsageTelemetryTab() {
   const { notify } = useWorkbench();
+  const { tr, lang } = useI18n();
   const [records, setRecords] = useState<UsageRecordDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [range, setRange] = useState<RangeKey>("7d");
@@ -69,7 +71,7 @@ export function UsageTelemetryTab() {
     for (const r of filtered) {
       const key = r.providerId || r.providerLabel || "unknown";
       const cur = byProvider.get(key) ?? {
-        label: r.providerLabel || r.providerId || "未知",
+        label: r.providerLabel || r.providerId || tr("未知", "Unknown"),
         tokens: 0,
         count: 0,
         fails: 0,
@@ -84,16 +86,16 @@ export function UsageTelemetryTab() {
       .sort((a, b) => b.tokens - a.tokens || b.count - a.count);
 
     return { total, ok, totalTokens, inputTokens, outputTokens, avgLatency, failovers, successRate, breakdown };
-  }, [filtered]);
+  }, [filtered, tr]);
 
   const handleClear = async () => {
     try {
       await riffwaveApi.clearUsage();
       setRecords([]);
       setConfirmClear(false);
-      notify("info", "已清空调用用量记录");
+      notify("info", tr("已清空调用用量记录", "Cleared usage telemetry records"));
     } catch (err) {
-      notify("error", "清空失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("清空失败", "Failed to clear records"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -121,7 +123,7 @@ export function UsageTelemetryTab() {
                   : { color: "var(--text-muted)" }
               }
             >
-              {opt.label}
+              {tr(opt.label, opt.labelEn)}
             </button>
           ))}
         </div>
@@ -131,11 +133,11 @@ export function UsageTelemetryTab() {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as "all" | "ok" | "fail")}
             className="rw-input py-1 text-footnote"
-            aria-label="状态筛选"
+            aria-label={tr("状态筛选", "Filter by status")}
           >
-            <option value="all">全部状态</option>
-            <option value="ok">仅成功</option>
-            <option value="fail">仅失败</option>
+            <option value="all">{tr("全部状态", "All statuses")}</option>
+            <option value="ok">{tr("仅成功", "Succeeded only")}</option>
+            <option value="fail">{tr("仅失败", "Failed only")}</option>
           </select>
 
           <button
@@ -145,7 +147,7 @@ export function UsageTelemetryTab() {
             className="rw-btn py-1 px-2.5 text-footnote"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            刷新
+            {tr("刷新", "Refresh")}
           </button>
 
           {records.length > 0 &&
@@ -156,14 +158,14 @@ export function UsageTelemetryTab() {
                   onClick={() => void handleClear()}
                   className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
                 >
-                  确认清空
+                  {tr("确认清空", "Confirm clear")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClear(false)}
                   className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
             ) : (
@@ -173,7 +175,7 @@ export function UsageTelemetryTab() {
                 className="rw-btn rw-btn-ghost py-1 px-2 text-footnote text-[var(--status-err)]"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                清空
+                {tr("清空", "Clear")}
               </button>
             ))}
         </div>
@@ -183,24 +185,33 @@ export function UsageTelemetryTab() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           {
-            label: "调用次数",
+            label: tr("调用次数", "REQUESTS"),
             value: stats.total.toLocaleString(),
-            sub: stats.failovers > 0 ? `含 ${stats.failovers} 次自动切换` : "本地直连与网关合计",
+            sub:
+              stats.failovers > 0
+                ? tr(`含 ${stats.failovers} 次自动切换`, `Incl. ${stats.failovers} failovers`)
+                : tr("本地直连与网关合计", "Direct + local gateway"),
           },
           {
-            label: "成功率",
+            label: tr("成功率", "SUCCESS RATE"),
             value: stats.total > 0 ? `${stats.successRate}%` : "—",
-            sub: `${stats.ok} 成功 · ${stats.total - stats.ok} 失败`,
+            sub: tr(
+              `${stats.ok} 成功 · ${stats.total - stats.ok} 失败`,
+              `${stats.ok} ok · ${stats.total - stats.ok} failed`
+            ),
           },
           {
-            label: "累计 TOKEN",
+            label: tr("累计 TOKEN", "TOTAL TOKENS"),
             value: stats.totalTokens.toLocaleString(),
-            sub: `输入 ${stats.inputTokens.toLocaleString()} · 输出 ${stats.outputTokens.toLocaleString()}`,
+            sub: tr(
+              `输入 ${stats.inputTokens.toLocaleString()} · 输出 ${stats.outputTokens.toLocaleString()}`,
+              `In ${stats.inputTokens.toLocaleString()} · Out ${stats.outputTokens.toLocaleString()}`
+            ),
           },
           {
-            label: "平均延迟",
+            label: tr("平均延迟", "AVG LATENCY"),
             value: stats.total > 0 ? `${stats.avgLatency} ms` : "—",
-            sub: "端到端响应耗时",
+            sub: tr("端到端响应耗时", "End-to-end response time"),
           },
         ].map((card) => (
           <div
@@ -226,7 +237,7 @@ export function UsageTelemetryTab() {
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
           <div className="text-footnote font-semibold text-[var(--text-secondary)]">
-            各供应商消耗分布
+            {tr("各供应商消耗分布", "Usage by Provider")}
           </div>
           <div className="space-y-2">
             {stats.breakdown.slice(0, 8).map((row) => {
@@ -241,8 +252,10 @@ export function UsageTelemetryTab() {
                   <div className="flex items-center justify-between gap-2 text-footnote">
                     <span className="font-medium text-[var(--text-primary)] truncate">{row.label}</span>
                     <span className="font-mono-code text-caption text-[var(--text-muted)] tabular-nums shrink-0">
-                      {row.tokens.toLocaleString()} tok · {row.count} 次
-                      {row.fails > 0 ? ` · ${row.fails} 失败` : ""}
+                      {tr(
+                        `${row.tokens.toLocaleString()} tok · ${row.count} 次${row.fails > 0 ? ` · ${row.fails} 失败` : ""}`,
+                        `${row.tokens.toLocaleString()} tok · ${row.count} reqs${row.fails > 0 ? ` · ${row.fails} failed` : ""}`
+                      )}
                     </span>
                   </div>
                   <div
@@ -273,15 +286,18 @@ export function UsageTelemetryTab() {
           className="px-3.5 py-2 border-b text-footnote font-semibold text-[var(--text-secondary)] flex items-center justify-between"
           style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
         >
-          <span>最近请求明细</span>
+          <span>{tr("最近请求明细", "Recent Requests")}</span>
           <span className="font-mono-code text-caption text-[var(--text-muted)]">
-            {filtered.length} 条
+            {tr(`${filtered.length} 条`, `${filtered.length} entries`)}
           </span>
         </div>
 
         {filtered.length === 0 ? (
           <div className="py-10 px-4 text-center text-footnote text-[var(--text-muted)]">
-            当前时间范围内暂无调用记录。在 AI Studio 对话或通过本地网关发起请求后，用量会自动汇总在这里。
+            {tr(
+              "当前时间范围内暂无调用记录。在 AI Studio 对话或通过本地网关发起请求后，用量会自动汇总在这里。",
+              "No usage records in this time range. Requests sent via AI Studio or the local gateway will appear here."
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto rw-scroll">
@@ -291,13 +307,13 @@ export function UsageTelemetryTab() {
                   className="border-b text-micro text-[var(--text-muted)]"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <th className="py-2 px-3 font-medium">时间</th>
-                  <th className="py-2 px-3 font-medium">供应商</th>
-                  <th className="py-2 px-3 font-medium">模型</th>
-                  <th className="py-2 px-3 font-medium">协议</th>
+                  <th className="py-2 px-3 font-medium">{tr("时间", "Time")}</th>
+                  <th className="py-2 px-3 font-medium">{tr("供应商", "Provider")}</th>
+                  <th className="py-2 px-3 font-medium">{tr("模型", "Model")}</th>
+                  <th className="py-2 px-3 font-medium">{tr("协议", "Protocol")}</th>
                   <th className="py-2 px-3 font-medium text-right">Tokens</th>
-                  <th className="py-2 px-3 font-medium text-right">耗时</th>
-                  <th className="py-2 px-3 font-medium text-right">状态</th>
+                  <th className="py-2 px-3 font-medium text-right">{tr("耗时", "Latency")}</th>
+                  <th className="py-2 px-3 font-medium text-right">{tr("状态", "Status")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -305,7 +321,7 @@ export function UsageTelemetryTab() {
                   const timeStr = (() => {
                     const d = new Date(r.timestamp);
                     if (Number.isNaN(d.getTime())) return r.timestamp;
-                    return d.toLocaleString([], {
+                    return d.toLocaleString(lang === "en" ? "en-US" : "zh-CN", {
                       month: "2-digit",
                       day: "2-digit",
                       hour: "2-digit",
@@ -334,7 +350,7 @@ export function UsageTelemetryTab() {
                               color: "var(--status-warn)",
                             }}
                           >
-                            切换#{r.failoverAttempt}
+                            {tr(`切换#${r.failoverAttempt}`, `Failover #${r.failoverAttempt}`)}
                           </span>
                         )}
                       </td>

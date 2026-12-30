@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -71,20 +72,23 @@ interface UnifiedCliEntry {
   installHint?: string;
 }
 
-function healthBadgeMeta(h?: ProviderHealthDto): { label: string; color: string; bg: string } | null {
+function healthBadgeMeta(
+  h: ProviderHealthDto | undefined,
+  tr: (zh: string, en: string) => string
+): { label: string; color: string; bg: string } | null {
   if (!h || h.state === "healthy") return null;
   if (h.state === "auth_failed") {
-    return { label: "密钥失效", color: "var(--status-err)", bg: "var(--status-err-soft)" };
+    return { label: tr("密钥失效", "Auth Failed"), color: "var(--status-err)", bg: "var(--status-err-soft)" };
   }
   if (h.state === "quota_exhausted") {
     return {
-      label: h.cooldownRemainingSecs > 0 ? `额度不足 ${h.cooldownRemainingSecs}s` : "额度不足",
+      label: h.cooldownRemainingSecs > 0 ? tr(`额度不足 ${h.cooldownRemainingSecs}s`, `Quota ${h.cooldownRemainingSecs}s`) : tr("额度不足", "Quota Out"),
       color: "var(--status-warn)",
       bg: "var(--status-warn-soft)",
     };
   }
   return {
-    label: h.cooldownRemainingSecs > 0 ? `限流 ${h.cooldownRemainingSecs}s` : "冷却中",
+    label: h.cooldownRemainingSecs > 0 ? tr(`限流 ${h.cooldownRemainingSecs}s`, `Cooling ${h.cooldownRemainingSecs}s`) : tr("冷却中", "Cooling"),
     color: "var(--status-warn)",
     bg: "var(--status-warn-soft)",
   };
@@ -95,6 +99,7 @@ interface ProviderGalleryAndEditorProps {
 }
 
 export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEditorProps) {
+  const { tr } = useI18n();
   const {
     providers,
     refreshProviders,
@@ -191,9 +196,9 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
       const map: Record<string, ProviderHealthDto> = {};
       for (const p of snap.providers) map[p.providerId] = p;
       setHealthMap(map);
-      notify("success", "已重置熔断与冷却状态");
+      notify("success", tr("已重置熔断与冷却状态", "Circuit breaker and cooldown reset"));
     } catch (err) {
-      notify("error", "重置失败", String(err));
+      notify("error", tr("重置失败", "Reset failed"), String(err));
     }
   };
 
@@ -217,7 +222,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
   );
 
   // Provider editor state
-  const [editingId, setEditingId] = useState<string | null>(providers[0]?.id ?? null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [protocol, setProtocol] = useState<ProviderProtocol>("anthropic_messages");
   const [baseUrl, setBaseUrl] = useState("https://api.anthropic.com");
@@ -297,7 +302,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
   const applyPreset = (preset: ProviderPresetTemplate) => {
     setRightView("editor");
     setEditingId(null);
-    setName(preset.name);
+    setName(tr(preset.name, preset.nameEn ?? preset.name));
     setProtocol(preset.protocol);
     setBaseUrl(preset.baseUrl);
     setApiKey("");
@@ -359,7 +364,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
       }
       setImportSelected(defaultPicks);
     } catch (err) {
-      notify("error", "扫描本机配置失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("扫描本机配置失败", "Failed to scan local configs"), err instanceof Error ? err.message : String(err));
     } finally {
       setImportLoading(false);
     }
@@ -371,11 +376,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     try {
       const updated = await riffwaveApi.applyLocalImports(Array.from(importSelected));
       await Promise.all([refreshProviders(), refreshGatewayStatus()]);
-      notify("success", `已从本机导入 ${importSelected.size} 个供应商配置`);
+      notify("success", tr(`已从本机导入 ${importSelected.size} 个供应商配置`, `Imported ${importSelected.size} providers from local apps`));
       if (updated.length > 0) loadProviderIntoForm(updated[updated.length - 1]);
       else setRightView("gallery");
     } catch (err) {
-      notify("error", "导入配置失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("导入配置失败", "Import failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setImporting(false);
     }
@@ -385,7 +390,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     if (nextEnabled && !p.hasApiKey && !isLocalProviderUrl(p.baseUrl)) {
       loadProviderIntoForm(p);
       window.requestAnimationFrame(() => apiKeyInputRef.current?.focus());
-      notify("warn", "请先填写 API Key", `远程供应商「${p.name}」需配置有效密钥后才能启用`);
+      notify(
+        "warn",
+        tr("请先填写 API Key", "API key required"),
+        tr(`远程供应商「${p.name}」需配置有效密钥后才能启用`, `Remote provider "${p.name}" requires an API key before enabling`)
+      );
       return;
     }
     try {
@@ -402,15 +411,15 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
       });
       await refreshProviders();
       if (editingId === p.id) setEnabled(nextEnabled);
-      notify("info", nextEnabled ? `已启用「${p.name}」` : `已停用「${p.name}」`);
+      notify("info", nextEnabled ? tr(`已启用「${p.name}」`, `Enabled "${p.name}"`) : tr(`已停用「${p.name}」`, `Disabled "${p.name}"`));
     } catch (err) {
-      notify("error", "切换状态失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("切换状态失败", "Failed to toggle status"), err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleFetchModels = async () => {
     if (!baseUrl.trim()) {
-      notify("warn", "请先填写 Base URL");
+      notify("warn", tr("请先填写 Base URL", "Enter Base URL first"));
       return;
     }
     setFetchingModels(true);
@@ -429,11 +438,15 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
         setModelList(seed);
         if (!defaultModel.trim()) setDefaultModel(seed[0]);
       }
-      notify("success", `成功拉取 ${list.length} 个可用模型`, "点击下方模型标签即可启用或设为默认");
+      notify(
+        "success",
+        tr(`成功拉取 ${list.length} 个可用模型`, `Fetched ${list.length} available models`),
+        tr("点击下方模型标签即可启用或设为默认", "Click model chips below to enable or set default")
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFetchModelsError(msg);
-      notify("error", "拉取模型失败", msg);
+      notify("error", tr("拉取模型失败", "Failed to fetch models"), msg);
     } finally {
       setFetchingModels(false);
     }
@@ -464,7 +477,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     e.preventDefault();
     const finalDefault = defaultModel.trim() || modelList[0] || "";
     if (!name.trim() || !baseUrl.trim() || !finalDefault) {
-      notify("warn", "请补全必填字段", "名称、Base URL 和至少一个默认模型均不能为空。");
+      notify("warn", tr("请补全必填字段", "Missing required fields"), tr("名称、Base URL 和至少一个默认模型均不能为空。", "Name, Base URL, and at least one default model are required."));
       return;
     }
     const extraApiKeys = extraKeysText
@@ -480,8 +493,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
       apiKeyInputRef.current?.focus();
       notify(
         "warn",
-        "请先填写 API Key",
-        "远程接口未配置密钥无法启用；请填入密钥后再保存，或先关闭「启用」开关暂存。"
+        tr("请先填写 API Key", "API key required"),
+        tr(
+          "远程接口未配置密钥无法启用；请填入密钥后再保存，或先关闭「启用」开关暂存。",
+          "Remote endpoints require an API key to enable. Enter a key or turn off Enabled to save as draft."
+        )
       );
       return;
     }
@@ -505,9 +521,9 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
       const saved =
         (editingId && updated.find((p) => p.id === editingId)) || updated[updated.length - 1];
       if (saved) loadProviderIntoForm(saved);
-      notify("success", editingId ? "供应商配置已更新" : "已新增模型供应商", name.trim());
+      notify("success", editingId ? tr("供应商配置已更新", "Provider updated") : tr("已新增模型供应商", "Provider added"), name.trim());
     } catch (err) {
-      notify("error", "保存失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("保存失败", "Save failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setSavingProv(false);
     }
@@ -525,9 +541,9 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
           setRightView("gallery");
         }
       }
-      notify("info", "已删除模型供应商");
+      notify("info", tr("已删除模型供应商", "Provider deleted"));
     } catch (err) {
-      notify("error", "删除失败", String(err));
+      notify("error", tr("删除失败", "Delete failed"), String(err));
     }
   };
 
@@ -537,9 +553,9 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     try {
       const res = await riffwaveApi.testProvider(id);
       setTestResult(res);
-      notify(res.ok ? "success" : "error", res.ok ? "连通测试通过" : "连通测试失败", res.message);
+      notify(res.ok ? "success" : "error", res.ok ? tr("连通测试通过", "Connection test passed") : tr("连通测试失败", "Connection test failed"), res.message);
     } catch (err) {
-      notify("error", "测试异常", err instanceof Error ? err.message : String(err));
+      notify("error", tr("测试异常", "Connection test error"), err instanceof Error ? err.message : String(err));
     } finally {
       setTestingId(null);
     }
@@ -580,8 +596,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     return PROVIDER_CATALOG.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
+        (p.nameEn && p.nameEn.toLowerCase().includes(q)) ||
         p.domain.toLowerCase().includes(q) ||
         p.tagline.toLowerCase().includes(q) ||
+        (p.taglineEn && p.taglineEn.toLowerCase().includes(q)) ||
         p.defaultModel.toLowerCase().includes(q)
     );
   }, [galleryQuery]);
@@ -639,10 +657,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1.5">
             <span className="text-footnote font-semibold text-[var(--text-primary)] truncate">
-              {preset.name}
+              {tr(preset.name, preset.nameEn ?? preset.name)}
             </span>
             {already && (
-              <Check className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" aria-label="已添加" />
+              <Check className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" aria-label={tr("已添加", "Added")} />
             )}
           </div>
           <div className="text-micro font-mono-code text-[var(--text-muted)] truncate mt-0.5">
@@ -665,7 +683,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-caption font-medium text-[var(--text-muted)]">API 线路</span>
+            <span className="text-caption font-medium text-[var(--text-muted)]">{tr("API 线路", "API Providers")}</span>
             {providers.length > 0 && (
               <span className="text-micro font-mono-code text-[var(--text-muted)] tabular-nums">
                 {providers.length}
@@ -695,7 +713,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             }
           >
             <Plus className="w-3 h-3" />
-            <span>添加</span>
+            <span>{tr("添加", "Add")}</span>
           </button>
         </div>
 
@@ -707,7 +725,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 type="text"
                 value={listQuery}
                 onChange={(e) => setListQuery(e.target.value)}
-                placeholder="筛选已添加…"
+                placeholder={tr("筛选已添加…", "Filter providers…")}
                 className="rw-input w-full pl-7 py-1 text-caption"
               />
             </div>
@@ -718,12 +736,12 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
           {filteredProviders.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-1.5">
               <div className="text-footnote font-medium text-[var(--text-secondary)]">
-                {providers.length === 0 ? "暂无 API 线路" : "无匹配项"}
+                {providers.length === 0 ? tr("暂无 API 线路", "No API providers") : tr("无匹配项", "No matches")}
               </div>
               <div className="text-caption text-[var(--text-muted)] leading-relaxed">
                 {providers.length === 0
-                  ? "从右侧选择预设或自定义接口添加"
-                  : "尝试更换搜索关键词"}
+                  ? tr("从右侧选择预设或自定义接口添加", "Pick a preset or custom endpoint on the right")
+                  : tr("尝试更换搜索关键词", "Try a different search query")}
               </div>
             </div>
           ) : (
@@ -734,7 +752,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
               const missingKey = !isLocal && !p.hasApiKey;
               const ready = p.enabled && !missingKey;
               const health = healthMap[p.id];
-              const hBadge = healthBadgeMeta(health);
+              const hBadge = healthBadgeMeta(health, tr);
               const domain = extractDomainLabel(p.baseUrl);
               const dotColor = hBadge
                 ? hBadge.color
@@ -776,13 +794,13 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                             color: "var(--accent-primary)",
                           }}
                         >
-                          默认
+                          {tr("默认", "Default")}
                         </span>
                       )}
                     </div>
                     <div onClick={(e) => e.stopPropagation()} className="shrink-0">
                       <Switch
-                        ariaLabel={`启用 ${p.name}`}
+                        ariaLabel={tr(`启用 ${p.name}`, `Enable ${p.name}`)}
                         checked={p.enabled}
                         onChange={(v) => void handleToggleProviderEnabled(p, v)}
                       />
@@ -800,13 +818,13 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       </span>
                     ) : missingKey ? (
                       <span className="shrink-0 font-medium" style={{ color: "var(--status-warn)" }}>
-                        未填 Key
+                        {tr("未填 Key", "No Key")}
                       </span>
                     ) : isLocal && !p.hasApiKey ? (
-                      <span className="shrink-0">本地免密</span>
+                      <span className="shrink-0">{tr("本地免密", "Local")}</span>
                     ) : (
                       <span className="shrink-0 font-mono-code tabular-nums">
-                        {p.models.length} 模型
+                        {tr(`${p.models.length} 模型`, `${p.models.length} models`)}
                         {p.keyCount > 1 ? ` · ${p.keyCount} Key` : ""}
                       </span>
                     )}
@@ -828,7 +846,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             >
               <span className="flex items-center gap-1.5 min-w-0">
                 <Terminal className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate font-medium">本机 CLI 订阅</span>
+                <span className="truncate font-medium">{tr("本机 CLI 订阅", "Local CLI Subscriptions")}</span>
                 <span className="font-mono-code text-micro tabular-nums">
                   {installedCliEntries.length}
                 </span>
@@ -894,10 +912,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div className="min-w-0">
                 <h2 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                  添加供应商
+                  {tr("添加供应商", "Add Provider")}
                 </h2>
                 <p className="text-footnote text-[var(--text-muted)] mt-0.5 mb-0">
-                  选择预设自动填充地址与协议，或接入任意兼容接口
+                  {tr("选择预设自动填充地址与协议，或接入任意兼容接口", "Choose a preset or configure any compatible endpoint")}
                 </p>
               </div>
               <div className="relative shrink-0">
@@ -906,14 +924,14 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   type="text"
                   value={galleryQuery}
                   onChange={(e) => setGalleryQuery(e.target.value)}
-                  placeholder="搜索供应商、域名或模型…"
+                  placeholder={tr("搜索供应商、域名或模型…", "Search provider, domain, or model…")}
                   className="rw-input pl-8 pr-7 py-1.5 text-footnote w-[220px]"
                 />
                 {galleryQuery && (
                   <button
                     type="button"
                     onClick={() => setGalleryQuery("")}
-                    aria-label="清空搜索"
+                    aria-label={tr("清空搜索", "Clear search")}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -946,10 +964,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                        自定义接口
+                        {tr("自定义接口", "Custom Endpoint")}
                       </div>
                       <div className="text-micro text-[var(--text-muted)] truncate mt-0.5">
-                        接入任意 OpenAI / Anthropic / Gemini 兼容地址
+                        {tr("接入任意 OpenAI / Anthropic / Gemini 兼容地址", "Connect any OpenAI / Anthropic / Gemini compatible URL")}
                       </div>
                     </div>
                   </button>
@@ -974,10 +992,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                        从本机应用导入
+                        {tr("从本机应用导入", "Import from Local Apps")}
                       </div>
                       <div className="text-micro text-[var(--text-muted)] truncate mt-0.5">
-                        读取 Claude Code / Codex / OpenCode 或环境变量
+                        {tr("读取 Claude Code / Codex / OpenCode 或环境变量", "Read Claude Code / Codex / OpenCode or env vars")}
                       </div>
                     </div>
                   </button>
@@ -986,7 +1004,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 {/* Category Filter Tabs */}
                 <div
                   role="tablist"
-                  aria-label="供应商分类"
+                  aria-label={tr("供应商分类", "Provider categories")}
                   className="rw-scroll-x flex items-center gap-1 border-b pb-2"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
@@ -1014,7 +1032,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                               }
                         }
                       >
-                        <span>{tab.label}</span>
+                        <span>{tr(tab.label, tab.labelEn)}</span>
                         {tab.id !== "popular" && (
                           <span className="text-micro font-mono-code text-[var(--text-muted)] tabular-nums">
                             {categoryCounts[tab.id]}
@@ -1031,7 +1049,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             {galleryQuery.trim() ? (
               <div className="space-y-3">
                 <div className="text-caption text-[var(--text-muted)] font-medium">
-                  搜索结果（{searchResults.length}）
+                  {tr(`搜索结果（${searchResults.length}）`, `Search results (${searchResults.length})`)}
                 </div>
                 {searchResults.length === 0 ? (
                   <div
@@ -1042,7 +1060,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     }}
                   >
                     <div className="text-footnote text-[var(--text-muted)]">
-                      未找到匹配「{galleryQuery.trim()}」的预设供应商
+                      {tr(`未找到匹配「${galleryQuery.trim()}」的预设供应商`, `No preset matching "${galleryQuery.trim()}"`)}
                     </div>
                     <button
                       type="button"
@@ -1054,7 +1072,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       className="rw-btn"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>使用「自定义接口」添加</span>
+                      <span>{tr("使用「自定义接口」添加", "Add with Custom Endpoint")}</span>
                     </button>
                   </div>
                 ) : (
@@ -1068,7 +1086,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 {allByCategory.map(({ category, items }) => (
                   <section key={category} className="space-y-2">
                     <h3 className="text-caption font-semibold text-[var(--text-muted)] m-0">
-                      {CATEGORY_LABELS[category].title}
+                      {tr(CATEGORY_LABELS[category].title, CATEGORY_LABELS[category].titleEn)}
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {items.map(renderPresetCard)}
@@ -1089,10 +1107,13 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-body font-semibold text-[var(--text-primary)] m-0">
-                  从本机其他应用导入
+                  {tr("从本机其他应用导入", "Import from Local Apps")}
                 </h2>
                 <p className="text-footnote text-[var(--text-muted)] mt-0.5 mb-0">
-                  只读读取本地配置，不会修改原应用文件；密钥在 Rust 后端直接导入，界面全程脱敏。
+                  {tr(
+                    "只读读取本地配置，不会修改原应用文件；密钥在 Rust 后端直接导入，界面全程脱敏。",
+                    "Read-only scan that leaves source files untouched; API keys are imported directly in Rust and masked in the UI."
+                  )}
                 </p>
               </div>
               <button
@@ -1101,7 +1122,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 className="rw-btn text-footnote py-1 px-2.5"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${importLoading ? "animate-spin" : ""}`} />
-                重新扫描
+                {tr("重新扫描", "Rescan")}
               </button>
             </div>
 
@@ -1110,12 +1131,12 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 className="rounded-[var(--radius-md)] border p-6 text-center text-footnote text-[var(--text-muted)]"
                 style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
               >
-                浏览器预览模式无法读取本机配置文件，请在 Tauri 桌面端中使用一键导入。
+                {tr("浏览器预览模式无法读取本机配置文件，请在 Tauri 桌面端中使用一键导入。", "Local config scanning requires the Tauri desktop app.")}
               </div>
             ) : importLoading ? (
               <div className="py-10 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                正在扫描 Claude Code / Codex / OpenCode / 系统环境变量…
+                {tr("正在扫描 Claude Code / Codex / OpenCode / 系统环境变量…", "Scanning Claude Code / Codex / OpenCode / env vars…")}
               </div>
             ) : (
               <>
@@ -1161,14 +1182,17 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   >
                     <div className="flex items-center justify-between gap-2 text-caption text-[var(--text-muted)]">
                       <span className="font-mono-code truncate">{activeImportSource.path}</span>
-                      {!activeImportSource.found && <span className="shrink-0">本机未检测到</span>}
+                      {!activeImportSource.found && <span className="shrink-0">{tr("本机未检测到", "Not found")}</span>}
                     </div>
 
                     {activeImportSource.items.length === 0 ? (
                       <div className="py-6 text-center text-footnote text-[var(--text-muted)]">
                         {activeImportSource.found
-                          ? "该配置文件中未发现可导入的外部 API Key（已自动跳过 RiffWave 本地网关地址）。"
-                          : "未在默认路径找到该应用的配置。"}
+                          ? tr(
+                              "该配置文件中未发现可导入的外部 API Key（已自动跳过 RiffWave 本地网关地址）。",
+                              "No importable external API keys found (RiffWave local gateway URLs are automatically skipped)."
+                            )
+                          : tr("未在默认路径找到该应用的配置。", "Configuration not found at default path.")}
                       </div>
                     ) : (
                       <div className="space-y-2">
@@ -1209,7 +1233,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                                         color: "var(--status-warn)",
                                       }}
                                     >
-                                      已有 {it.existingName}
+                                      {tr(`已有 ${it.existingName}`, `Exists: ${it.existingName}`)}
                                     </span>
                                   )}
                                 </div>
@@ -1227,7 +1251,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
 
                 <div className="flex items-center justify-between pt-2">
                   <span className="text-footnote text-[var(--text-muted)]">
-                    已勾选 {importSelected.size} 项
+                    {tr(`已勾选 ${importSelected.size} 项`, `${importSelected.size} selected`)}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -1235,7 +1259,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       onClick={() => setRightView("gallery")}
                       className="rw-btn rw-btn-ghost"
                     >
-                      取消
+                      {tr("取消", "Cancel")}
                     </button>
                     <button
                       type="button"
@@ -1248,7 +1272,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       ) : (
                         <Download className="w-3.5 h-3.5" />
                       )}
-                      <span>{importing ? "导入中…" : `导入所选 (${importSelected.size})`}</span>
+                      <span>{importing ? tr("导入中…", "Importing…") : tr(`导入所选 (${importSelected.size})`, `Import (${importSelected.size})`)}</span>
                     </button>
                   </div>
                 </div>
@@ -1282,7 +1306,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                         color: "var(--status-ok)",
                       }}
                     >
-                      官方 CLI 驱动 · 合规免 Key
+                      {tr("官方 CLI 驱动 · 合规免 Key", "Official CLI · Keyless")}
                     </span>
                   </div>
                   <div className="text-caption font-mono-code text-[var(--text-muted)] truncate">
@@ -1298,7 +1322,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 className="rw-btn rw-btn-primary px-4"
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>在 AI Studio 中使用</span>
+                <span>{tr("在 AI Studio 中使用", "Use in AI Studio")}</span>
               </button>
             </div>
 
@@ -1308,14 +1332,17 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             >
               <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                 <ShieldCheck className="w-4 h-4 text-[var(--status-ok)]" />
-                <span>为什么这种方式更安全？</span>
+                <span>{tr("为什么这种方式更安全？", "Why is this safer?")}</span>
               </div>
               <p className="m-0 leading-relaxed text-[var(--text-muted)]">
-                RiffWave 直接通过官方 {selectedCliEntry.kind === "acp" ? "ACP (JSON-RPC stdio)" : "CLI 子进程"} 协议调用你本机已登录的客户端，不读取私有令牌、不伪造客户端请求头，完全保留官方登录态与风控合规性。
+                {tr(
+                  `RiffWave 直接通过官方 ${selectedCliEntry.kind === "acp" ? "ACP (JSON-RPC stdio)" : "CLI 子进程"} 协议调用你本机已登录的客户端，不读取私有令牌、不伪造客户端请求头，完全保留官方登录态与风控合规性。`,
+                  `RiffWave invokes your signed-in local client directly over the official ${selectedCliEntry.kind === "acp" ? "ACP (JSON-RPC stdio)" : "CLI subprocess"} protocol without reading private tokens or spoofing headers.`
+                )}
               </p>
               {selectedCliEntry.path && (
                 <div className="pt-1 text-caption font-mono-code text-[var(--text-muted)] truncate">
-                  可执行路径：{selectedCliEntry.path}
+                  {tr("可执行路径：", "Executable: ")}{selectedCliEntry.path}
                 </div>
               )}
             </div>
@@ -1327,12 +1354,12 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
               >
                 <div>
                   <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                    ACP 模型与模式探测
+                    {tr("ACP 模型与模式探测", "ACP Model & Mode Probe")}
                   </div>
                   <div className="text-caption text-[var(--text-muted)]">
                     {selectedCliEntry.modelCount
-                      ? `已探测到 ${selectedCliEntry.modelCount} 个可用模型`
-                      : "尚未探测可用模型列表，点击右侧探测"}
+                      ? tr(`已探测到 ${selectedCliEntry.modelCount} 个可用模型`, `Detected ${selectedCliEntry.modelCount} models`)
+                      : tr("尚未探测可用模型列表，点击右侧探测", "Model list not probed yet")}
                   </div>
                 </div>
                 <button
@@ -1342,7 +1369,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   className="rw-btn"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${selectedCliEntry.probing ? "animate-spin" : ""}`} />
-                  <span>{selectedCliEntry.probing ? "探测中…" : "探测模型"}</span>
+                  <span>{selectedCliEntry.probing ? tr("探测中…", "Probing…") : tr("探测模型", "Probe Models")}</span>
                 </button>
               </div>
             )}
@@ -1369,7 +1396,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-footnote font-semibold text-[var(--text-primary)]">
                     <ShieldAlert className="w-4 h-4 text-[var(--status-warn)] shrink-0" />
-                    <span>RiffWave 智能护盾 · 检测到异常密钥槽位</span>
+                    <span>{tr("RiffWave 智能护盾 · 检测到异常密钥槽位", "RiffWave Smart Shield · Unhealthy Key Slot")}</span>
                   </div>
                   <button
                     type="button"
@@ -1377,7 +1404,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     className="rw-btn py-0.5 px-2 text-caption"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>重置熔断状态</span>
+                    <span>{tr("重置熔断状态", "Reset Circuit")}</span>
                   </button>
                 </div>
                 <div className="space-y-1">
@@ -1391,12 +1418,12 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       </span>
                       <span>
                         {k.state === "healthy"
-                          ? "健康"
+                          ? tr("健康", "Healthy")
                           : k.state === "auth_failed"
-                            ? "密钥失效（已暂停优先调用）"
+                            ? tr("密钥失效（已暂停优先调用）", "Auth failed (deprioritized)")
                             : k.state === "quota_exhausted"
-                              ? `额度不足（${k.cooldownRemainingSecs}s）`
-                              : `限流冷却（${k.cooldownRemainingSecs}s）`}
+                              ? tr(`额度不足（${k.cooldownRemainingSecs}s）`, `Quota exhausted (${k.cooldownRemainingSecs}s)`)
+                              : tr(`限流冷却（${k.cooldownRemainingSecs}s）`, `Rate-limit cooldown (${k.cooldownRemainingSecs}s)`)}
                       </span>
                     </div>
                   ))}
@@ -1410,10 +1437,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     type="button"
                     onClick={() => setRightView("gallery")}
                     className="rw-btn rw-btn-ghost px-2 py-1 text-caption shrink-0"
-                    aria-label="返回添加供应商"
+                    aria-label={tr("返回添加供应商", "Back to Add Provider")}
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>返回</span>
+                    <span>{tr("返回", "Back")}</span>
                   </button>
                 )}
                 <span
@@ -1427,18 +1454,22 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 </span>
                 <div className="min-w-0">
                   <h2 className="text-body font-semibold text-[var(--text-primary)] m-0 truncate">
-                    {editingId ? name || "编辑供应商" : name ? `添加 ${name}` : "新建自定义供应商"}
+                    {editingId
+                      ? name || tr("编辑供应商", "Edit Provider")
+                      : name
+                        ? tr(`添加 ${name}`, `Add ${name}`)
+                        : tr("新建自定义供应商", "New Custom Provider")}
                   </h2>
                   <div className="text-micro font-mono-code text-[var(--text-muted)] truncate">
-                    {baseUrl ? extractDomainLabel(baseUrl) : "未填地址"}
+                    {baseUrl ? extractDomainLabel(baseUrl) : tr("未填地址", "No URL")}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2.5">
                 <label className="flex items-center gap-2 text-footnote text-[var(--text-secondary)] cursor-pointer select-none">
-                  <span>启用</span>
-                  <Switch ariaLabel="启用该供应商" checked={enabled} onChange={setEnabled} />
+                  <span>{tr("启用", "Enabled")}</span>
+                  <Switch ariaLabel={tr("启用该供应商", "Enable this provider")} checked={enabled} onChange={setEnabled} />
                 </label>
               </div>
             </div>
@@ -1446,18 +1477,18 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             {/* Primary Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
-                <span className="text-footnote font-medium text-[var(--text-secondary)]">显示名称 *</span>
+                <span className="text-footnote font-medium text-[var(--text-secondary)]">{tr("显示名称 *", "Display Name *")}</span>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="例如：DeepSeek 主线路"
+                  placeholder={tr("例如：DeepSeek 主线路", "e.g., DeepSeek Primary")}
                   className="rw-input w-full"
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-footnote font-medium text-[var(--text-secondary)]">上游协议 *</span>
+                <span className="text-footnote font-medium text-[var(--text-secondary)]">{tr("上游协议 *", "Protocol *")}</span>
                 <select
                   value={protocol}
                   onChange={(e) => setProtocol(e.target.value as ProviderProtocol)}
@@ -1475,11 +1506,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
             <div className="space-y-1">
               <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                主 API Key{" "}
+                {tr("主 API Key", "Primary API Key")}{" "}
                 {editingId
-                  ? "（留空保留已存密钥）"
+                  ? tr("（留空保留已存密钥）", "(leave blank to keep existing)")
                   : isLocalProviderUrl(baseUrl)
-                    ? "（本机服务可留空）"
+                    ? tr("（本机服务可留空）", "(optional for local)")
                     : "*"}
               </span>
               <div className="relative flex items-center">
@@ -1488,14 +1519,14 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   type={showKey ? "text" : "password"}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={editingId ? "已脱敏保存；输入新密钥即可覆盖" : "sk-..."}
+                  placeholder={editingId ? tr("已脱敏保存；输入新密钥即可覆盖", "Saved securely; enter new key to replace") : "sk-..."}
                   className="rw-input w-full pr-9 font-mono-code text-footnote"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
                   className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  aria-label={showKey ? "隐藏密钥" : "显示密钥"}
+                  aria-label={showKey ? tr("隐藏密钥", "Hide key") : tr("显示密钥", "Show key")}
                 >
                   {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -1522,10 +1553,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="space-y-0.5">
                   <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                    可用模型（已选 {modelList.length} 个）
+                    {tr(`可用模型（已选 ${modelList.length} 个）`, `Available Models (${modelList.length} selected)`)}
                   </div>
                   <div className="text-micro text-[var(--text-muted)]">
-                    点击标签启用/停用，点击星标设为该供应商默认模型
+                    {tr("点击标签启用/停用，点击星标设为该供应商默认模型", "Click chip to toggle, star to set as default model")}
                   </div>
                 </div>
                 <button
@@ -1539,7 +1570,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   ) : (
                     <RefreshCw className="w-3 h-3 text-[var(--accent-primary)]" />
                   )}
-                  <span>{fetchingModels ? "拉取中…" : "拉取上游模型"}</span>
+                  <span>{fetchingModels ? tr("拉取中…", "Fetching…") : tr("拉取上游模型", "Fetch Models")}</span>
                 </button>
               </div>
 
@@ -1560,7 +1591,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     type="button"
                     onClick={() => setFetchModelsError(null)}
                     className="shrink-0 p-0.5 rounded hover:opacity-80 cursor-pointer"
-                    aria-label="关闭拉取错误提示"
+                    aria-label={tr("关闭拉取错误提示", "Dismiss fetch error")}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1574,7 +1605,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     type="text"
                     value={modelFilter}
                     onChange={(e) => setModelFilter(e.target.value)}
-                    placeholder="过滤模型 ID…"
+                    placeholder={tr("过滤模型 ID…", "Filter model IDs…")}
                     className="rw-input w-full pl-7 py-1 text-caption font-mono-code"
                   />
                 </div>
@@ -1611,7 +1642,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                           type="button"
                           onClick={() => toggleModelChip(mid)}
                           className="px-2 py-0.5 cursor-pointer hover:bg-[var(--bg-hover)]"
-                          title={active ? "点击移出启用列表" : "点击加入启用列表"}
+                          title={active ? tr("点击移出启用列表", "Click to disable") : tr("点击加入启用列表", "Click to enable")}
                         >
                           {mid}
                         </button>
@@ -1621,7 +1652,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                             onClick={() => setDefaultModel(mid)}
                             className="px-1 py-0.5 border-l cursor-pointer hover:bg-[var(--bg-hover)]"
                             style={{ borderColor: "var(--border-subtle)" }}
-                            title={isDef ? "当前默认模型" : "设为默认模型"}
+                            title={isDef ? tr("当前默认模型", "Current default model") : tr("设为默认模型", "Set as default model")}
                           >
                             <Star
                               className={`w-2.5 h-2.5 ${
@@ -1638,7 +1669,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 </div>
               ) : (
                 <div className="text-caption text-[var(--text-muted)] py-1">
-                  可点击「拉取上游模型」自动获取，或在下方手动添加模型 ID。
+                  {tr(
+                    "可点击「拉取上游模型」自动获取，或在下方手动添加模型 ID。",
+                    "Click \"Fetch Models\" to load models automatically, or add a model ID below."
+                  )}
                 </div>
               )}
 
@@ -1653,7 +1687,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       addCustomModel();
                     }
                   }}
-                  placeholder="手动添加模型 ID（如：claude-sonnet-4-20250514）"
+                  placeholder={tr("手动添加模型 ID（如：claude-sonnet-4-20250514）", "Add model ID manually (e.g., claude-sonnet-4-20250514)")}
                   className="rw-input flex-1 text-caption font-mono-code py-1"
                 />
                 <button
@@ -1662,7 +1696,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                   className="rw-btn text-caption py-1 px-2.5 shrink-0"
                 >
                   <Plus className="w-3 h-3" />
-                  添加
+                  {tr("添加", "Add")}
                 </button>
               </div>
             </div>
@@ -1677,7 +1711,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 onClick={() => setAdvancedOpen((v) => !v)}
                 className="w-full px-3.5 py-2 flex items-center justify-between text-footnote font-medium text-[var(--text-secondary)] cursor-pointer hover:bg-[var(--bg-hover)]"
               >
-                <span>高级设置（备用 Key 轮换 / 优先级 / 超时）</span>
+                <span>{tr("高级设置（备用 Key 轮换 / 优先级 / 超时）", "Advanced (Backup Keys / Priority / Timeout)")}</span>
                 {advancedOpen ? (
                   <ChevronDown className="w-3.5 h-3.5" />
                 ) : (
@@ -1692,20 +1726,20 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 >
                   <label className="block space-y-1">
                     <span className="text-caption text-[var(--text-secondary)]">
-                      备用故障转移 API Keys（每行一个，429 / 5xx 自动轮换）
+                      {tr("备用故障转移 API Keys（每行一个，429 / 5xx 自动轮换）", "Backup Failover API Keys (one per line, auto-rotated on 429 / 5xx)")}
                     </span>
                     <textarea
                       rows={2}
                       value={extraKeysText}
                       onChange={(e) => setExtraKeysText(e.target.value)}
-                      placeholder="可选：填入备用 Key，限流时无缝切换"
+                      placeholder={tr("可选：填入备用 Key，限流时无缝切换", "Optional: backup keys for seamless rotation")}
                       className="rw-input w-full font-mono-code text-caption resize-y"
                     />
                   </label>
                   <div className="grid grid-cols-2 gap-3">
                     <label className="block space-y-1">
                       <span className="text-caption text-[var(--text-secondary)]">
-                        路由优先级（越小越优先）
+                        {tr("路由优先级（越小越优先）", "Priority (lower = higher priority)")}
                       </span>
                       <input
                         type="number"
@@ -1718,7 +1752,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                     </label>
                     <label className="block space-y-1">
                       <span className="text-caption text-[var(--text-secondary)]">
-                        请求超时（秒）
+                        {tr("请求超时（秒）", "Timeout (seconds)")}
                       </span>
                       <input
                         type="number"
@@ -1767,19 +1801,19 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       className="rw-btn"
                     >
                       <Wifi className="w-3.5 h-3.5" />
-                      {testingId === editingId ? "测试中..." : "测试连通性"}
+                      {testingId === editingId ? tr("测试中...", "Testing...") : tr("测试连通性", "Test Connection")}
                     </button>
                     <button
                       type="button"
                       onClick={async () => {
                         await riffwaveApi.setActiveProvider(editingId);
                         await refreshGatewayStatus();
-                        notify("success", "已设为默认主路由", name);
+                        notify("success", tr("已设为默认主路由", "Set as default primary route"), name);
                       }}
                       className="rw-btn"
                     >
                       <Zap className="w-3.5 h-3.5" />
-                      设为默认
+                      {tr("设为默认", "Set Default")}
                     </button>
                     {confirmDeleteId === editingId ? (
                       <div className="flex items-center gap-1">
@@ -1788,14 +1822,14 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                           onClick={() => void handleDeleteProvider(editingId)}
                           className="rw-btn rw-btn-danger"
                         >
-                          确认删除
+                          {tr("确认删除", "Confirm delete")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
                           className="rw-btn rw-btn-ghost"
                         >
-                          取消
+                          {tr("取消", "Cancel")}
                         </button>
                       </div>
                     ) : (
@@ -1805,7 +1839,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                         className="rw-btn rw-btn-ghost text-[var(--status-err)]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        删除
+                        {tr("删除", "Delete")}
                       </button>
                     )}
                   </>
@@ -1814,7 +1848,7 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
 
               <button type="submit" disabled={savingProv} className="rw-btn rw-btn-primary px-4">
                 <Check className="w-3.5 h-3.5" />
-                {savingProv ? "保存中..." : "保存配置"}
+                {savingProv ? tr("保存中...", "Saving...") : tr("保存配置", "Save")}
               </button>
             </div>
           </form>

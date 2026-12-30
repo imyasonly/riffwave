@@ -28,6 +28,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { FileStatusEntry, GitRepoStatus, GitRepoSummary } from "@/types/riffwave";
@@ -124,6 +125,7 @@ function OtherRepoSection({
   onSelectRepo?: (repoRoot: string) => void;
   onOpenFile: (filePath: string, staged: boolean, repoRoot: string) => void;
 }) {
+  const { tr } = useI18n();
   const [expanded, setExpanded] = useState(true);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
 
@@ -194,10 +196,10 @@ function OtherRepoSection({
           <button
             type="button"
             onClick={() => onSelectRepo(repo.repoRoot)}
-            title={`切换到 ${repo.name} 进行暂存和提交`}
+            title={tr(`切换到 ${repo.name} 进行暂存和提交`, `Switch to ${repo.name} to stage and commit`)}
             className="shrink-0 rounded px-1.5 py-0.5 text-micro text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] cursor-pointer"
           >
-            切换
+            {tr("切换", "Switch")}
           </button>
         )}
       </div>
@@ -248,7 +250,7 @@ function OtherRepoSection({
                   onClick={() => onOpenFile(file.path, staged, repo.repoRoot)}
                   className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden pl-2.5 pr-1.5"
                   style={{ paddingLeft: tree ? gitFileIndent(row.depth, -10) : 10 }}
-                  aria-label={`打开 ${repo.name}/${file.path} 差异`}
+                  aria-label={tr(`打开 ${repo.name}/${file.path} 差异`, `Open diff for ${repo.name}/${file.path}`)}
                 >
                   {tree && <GitIndentGuides depth={row.depth} offset={10} />}
                   <FileTypeIcon path={file.path} />
@@ -276,7 +278,7 @@ function OtherRepoSection({
                     data-git-row-tail=""
                     className="ml-auto w-[16px] text-center font-mono-code text-caption font-semibold shrink-0"
                     style={{ color: badge.fg }}
-                    title={`Git 状态：${badge.label}`}
+                    title={tr(`Git 状态：${badge.label}`, `Git status: ${badge.label}`)}
                   >
                     {badge.label}
                   </span>
@@ -324,6 +326,7 @@ export function GitChangesSidebar({
   onAfterGitMutation,
   onNotify,
 }: GitChangesSidebarProps) {
+  const { tr } = useI18n();
   const repoPath = activeRepoPath || gitStatus?.repoRoot || workspacePath;
   const multiRepoMode = gitRepositories.length >= 2;
   const [showAllRepos, setShowAllRepos] = useState<boolean>(readShowAllRepos);
@@ -456,7 +459,7 @@ export function GitChangesSidebar({
   const guardWorkingFile = (path: string) => {
     if (busy) return false;
     if (!dirtyPaths.has(path)) return true;
-    onNotify("warn", "请先保存或撤销此文件的编辑", path);
+    onNotify("warn", tr("请先保存或撤销此文件的编辑", "Save or discard edits to this file first"), path);
     return false;
   };
 
@@ -466,9 +469,9 @@ export function GitChangesSidebar({
     try {
       await riffwaveApi.gitInitRepo(workspacePath, "main");
       await onAfterGitMutation();
-      onNotify("success", "已初始化 Git 仓库", workspacePath);
+      onNotify("success", tr("已初始化 Git 仓库", "Initialized Git repository"), workspacePath);
     } catch (err) {
-      onNotify("error", "初始化 Git 失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("初始化 Git 失败", "Failed to initialize Git"), err instanceof Error ? err.message : String(err));
     } finally {
       setInitializing(false);
     }
@@ -485,7 +488,7 @@ export function GitChangesSidebar({
       }
       await onAfterGitMutation([path]);
     } catch (err) {
-      onNotify("error", "暂存操作失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("暂存操作失败", "Staging failed"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusyPath(null);
     }
@@ -498,9 +501,9 @@ export function GitChangesSidebar({
     try {
       await riffwaveApi.gitDiscardFile(repoPath, path);
       await onAfterGitMutation([path]);
-      onNotify("warn", "已还原文件改动", path);
+      onNotify("warn", tr("已还原文件改动", "Discarded file changes"), path);
     } catch (err) {
-      onNotify("error", "还原文件失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("还原文件失败", "Failed to discard changes"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusyPath(null);
     }
@@ -512,9 +515,9 @@ export function GitChangesSidebar({
     try {
       await riffwaveApi.gitStashPushPaths(repoPath, [path], `stash ${path}`, true);
       await onAfterGitMutation([path]);
-      onNotify("success", "已单独贮藏此文件", path);
+      onNotify("success", tr("已单独贮藏此文件", "Stashed file"), path);
     } catch (err) {
-      onNotify("error", "贮藏文件失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("贮藏文件失败", "Failed to stash file"), err instanceof Error ? err.message : String(err));
     } finally {
       setBusyPath(null);
     }
@@ -526,7 +529,7 @@ export function GitChangesSidebar({
       await onAfterGitMutation();
       onNotify("success", msg);
     } catch (err) {
-      onNotify("error", "添加忽略规则失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("添加忽略规则失败", "Failed to add ignore rule"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -536,7 +539,7 @@ export function GitChangesSidebar({
       await riffwaveApi.gitStageAll(repoPath);
       await onAfterGitMutation();
     } catch (err) {
-      onNotify("error", "全部暂存失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("全部暂存失败", "Failed to stage all"), err instanceof Error ? err.message : String(err));
     } finally {
       setBatchBusy(false);
     }
@@ -548,7 +551,7 @@ export function GitChangesSidebar({
       await riffwaveApi.gitUnstageAll(repoPath);
       await onAfterGitMutation();
     } catch (err) {
-      onNotify("error", "全部移出失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("全部移出失败", "Failed to unstage all"), err instanceof Error ? err.message : String(err));
     } finally {
       setBatchBusy(false);
     }
@@ -572,10 +575,10 @@ export function GitChangesSidebar({
       if (res) {
         setSubject(res.subject);
         setDescription(res.body);
-        onNotify("success", "已生成提交信息", res.model ? `模型：${res.model}` : "智能分析生成");
+        onNotify("success", tr("已生成提交信息", "Commit message generated"), res.model ? tr(`模型：${res.model}`, `Model: ${res.model}`) : tr("智能分析生成", "Generated by AI"));
       }
     } catch (err) {
-      onNotify("warn", "生成提交信息失败", err instanceof Error ? err.message : String(err));
+      onNotify("warn", tr("生成提交信息失败", "Failed to generate commit message"), err instanceof Error ? err.message : String(err));
     } finally {
       setGeneratingAi(false);
     }
@@ -603,7 +606,7 @@ export function GitChangesSidebar({
       if (!snapshot || !matchesRepo(snapshot) || !matchesIndex(snapshot.files, selection.staged) ||
           selection.selected.some((path) => !pending.has(path))) {
         await onAfterGitMutation();
-        onNotify("warn", "分支或文件状态已变化，请重新检查提交范围");
+        onNotify("warn", tr("分支或文件状态已变化，请重新检查提交范围", "Branch or file status changed; please re-check commit selection"));
         return;
       }
       if (selection.selected.length) {
@@ -613,7 +616,7 @@ export function GitChangesSidebar({
         const expected = new Set([...selection.staged, ...selection.selected]);
         if (!matchesRepo(updated) || !matchesIndex(updated.files, expected)) {
           await onAfterGitMutation();
-          onNotify("warn", "暂存结果与选择不一致，已停止提交，请检查已暂存文件");
+          onNotify("warn", tr("暂存结果与选择不一致，已停止提交，请检查已暂存文件", "Staged files do not match selection; commit aborted, please inspect staged files"));
           return;
         }
       }
@@ -628,11 +631,18 @@ export function GitChangesSidebar({
         await riffwaveApi.gitRemoteActionV2(repoPath, { action: "push" });
         await onAfterGitMutation();
       }
-      onNotify("success", andPush ? "已提交并推送到远端" : amendMode ? "已修订上次提交" : "提交成功", oid.slice(0, 8));
+      onNotify("success", andPush ? tr("已提交并推送到远端", "Committed and pushed") : amendMode ? tr("已修订上次提交", "Amended last commit") : tr("提交成功", "Committed"), oid.slice(0, 8));
     } catch (err) {
       if (!oid && selection.selected.length) await onAfterGitMutation().catch(() => undefined);
-      onNotify("error", oid ? `本地已提交 ${oid.slice(0, 8)}，后续操作失败，请勿重复提交` : stagedSelection ? "提交失败，所选文件已暂存" : "提交失败",
-        err instanceof Error ? err.message : String(err));
+      onNotify(
+        "error",
+        oid
+          ? tr(`本地已提交 ${oid.slice(0, 8)}，后续操作失败，请勿重复提交`, `Committed locally (${oid.slice(0, 8)}), but follow-up action failed; do not re-commit`)
+          : stagedSelection
+            ? tr("提交失败，所选文件已暂存", "Commit failed; selected files remain staged")
+            : tr("提交失败", "Commit failed"),
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       commitLock.current = false;
       setCommitting(false);
@@ -645,10 +655,10 @@ export function GitChangesSidebar({
         <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-2.5">
           <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
           <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-            正在扫描 Git 仓库...
+            {tr("正在扫描 Git 仓库...", "Scanning Git repositories...")}
           </div>
           <div className="text-caption text-[var(--text-muted)]">
-            正在自动识别当前目录及子目录中的全部仓库
+            {tr("正在自动识别当前目录及子目录中的全部仓库", "Detecting repositories in workspace and subdirectories")}
           </div>
         </div>
       );
@@ -659,7 +669,7 @@ export function GitChangesSidebar({
         <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-2.5">
           <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-primary)]" />
           <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-            正在加载仓库状态...
+            {tr("正在加载仓库状态...", "Loading repository status...")}
           </div>
         </div>
       );
@@ -669,10 +679,13 @@ export function GitChangesSidebar({
       <div className="flex-1 flex flex-col items-center justify-center p-5 text-center space-y-3">
         <FolderGit2 className="w-7 h-7 text-[var(--text-muted)]" />
         <div className="text-body-sm font-medium text-[var(--text-secondary)]">
-          当前目录及子目录未发现 Git 仓库
+          {tr("当前目录及子目录未发现 Git 仓库", "No Git repository found")}
         </div>
         <div className="text-caption text-[var(--text-muted)] leading-relaxed">
-          你可以初始化当前目录、手动添加外部或深层子目录中的 Git 仓库，或重新扫描。
+          {tr(
+            "你可以初始化当前目录、手动添加外部或深层子目录中的 Git 仓库，或重新扫描。",
+            "Initialize this folder, add an existing repository, or rescan."
+          )}
         </div>
         <div className="flex flex-col items-stretch gap-1.5 w-full max-w-[200px]">
           <button
@@ -682,7 +695,7 @@ export function GitChangesSidebar({
             className="rw-btn rw-btn-primary justify-center text-footnote"
           >
             <GitBranch className="w-3.5 h-3.5" />
-            <span>{initializing ? "初始化中..." : "初始化 Git 仓库"}</span>
+            <span>{initializing ? tr("初始化中...", "Initializing...") : tr("初始化 Git 仓库", "Initialize Repository")}</span>
           </button>
           {onAddRepo && (
             <button
@@ -691,7 +704,7 @@ export function GitChangesSidebar({
               className="rw-btn justify-center text-footnote"
             >
               <FolderPlus className="w-3.5 h-3.5" />
-              <span>添加已有仓库</span>
+              <span>{tr("添加已有仓库", "Add Repository")}</span>
             </button>
           )}
           {onRescanRepos && (
@@ -701,7 +714,7 @@ export function GitChangesSidebar({
               className="rw-btn rw-btn-ghost justify-center text-footnote"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>重新扫描</span>
+              <span>{tr("重新扫描", "Rescan")}</span>
             </button>
           )}
         </div>
@@ -722,8 +735,11 @@ export function GitChangesSidebar({
     const paths = entries.filter(f => !dirtyPaths.has(f.path)).map(f => f.path);
     const count = paths.reduce((sum, p) => sum + Number(checked.has(p)), 0);
     return (
-      <CommitCheckbox label={`选择目录 ${path}`}
-        title={`选择此目录中${q ? "匹配的" : ""} ${paths.length} 个可提交文件`}
+      <CommitCheckbox label={tr(`选择目录 ${path}`, `Select folder ${path}`)}
+        title={tr(
+          `选择此目录中${q ? "匹配的" : ""} ${paths.length} 个可提交文件`,
+          `Select ${paths.length}${q ? " matching" : ""} committable files in this folder`
+        )}
         checked={count > 0 && count === paths.length} mixed={count > 0 && count < paths.length}
         disabled={busy || !paths.length}
         onChange={(include) => setChecked(prev => toggleSelection(prev, paths, include))} />
@@ -761,14 +777,14 @@ export function GitChangesSidebar({
         }}
       >
         {isStagedRow ? (
-          <button type="button" data-git-action="" disabled={isBusy} title="取消暂存" aria-label={`移出待提交 ${file.path}`}
+          <button type="button" data-git-action="" disabled={isBusy} title={tr("取消暂存", "Unstage")} aria-label={tr(`移出待提交 ${file.path}`, `Unstage ${file.path}`)}
             className="w-[34px] h-[28px] grid place-items-center shrink-0 text-[var(--status-ok)] cursor-pointer hover:bg-[var(--bg-selected)]"
             onClick={() => void handleToggleStage(file.path, true)}>
             <Minus className="w-3.5 h-3.5" />
           </button>
         ) : (
-          <CommitCheckbox label={`纳入待提交 ${file.path}`}
-            title={file.stagedStatus ? "勾选将包含此文件剩余改动" : "仅选择文件，点击底部提交按钮后才暂存并提交"}
+          <CommitCheckbox label={tr(`纳入待提交 ${file.path}`, `Include ${file.path} in commit`)}
+            title={file.stagedStatus ? tr("勾选将包含此文件剩余改动", "Check to include remaining changes in this file") : tr("仅选择文件，点击底部提交按钮后才暂存并提交", "Select file to stage and commit when committing")}
             disabled={busy || (dirtyPaths.has(file.path) && !checked.has(file.path))}
             checked={checked.has(file.path)}
             onChange={(include) => setChecked(prev => toggleSelection(prev, [file.path], include))} />
@@ -789,13 +805,13 @@ export function GitChangesSidebar({
             row?.click();
           }}
           className="relative flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer overflow-hidden"
-          aria-label={`对比 ${file.path}`}
+          aria-label={tr(`对比 ${file.path}`, `Diff ${file.path}`)}
           style={{ paddingLeft: tree ? gitFileIndent(depth, 0) : 2 }}
         >
           {tree && <GitIndentGuides depth={depth} />}
           <FileTypeIcon path={file.path} />
           {dirtyPaths.has(file.path) && !isStagedRow && (
-            <span className="self-center text-[var(--status-warn)]" title="有未保存的编辑">●</span>
+            <span className="self-center text-[var(--status-warn)]" title={tr("有未保存的编辑", "Unsaved edits")}>●</span>
           )}
           <span
             data-git-label=""
@@ -826,7 +842,7 @@ export function GitChangesSidebar({
               className="px-1.5 py-0.5 rounded text-micro font-medium cursor-pointer"
               style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
             >
-              {file.isUntracked ? "确认删除" : "确认还原"}
+              {file.isUntracked ? tr("确认删除", "Delete") : tr("确认还原", "Discard")}
             </button>
             <button
               type="button"
@@ -846,7 +862,7 @@ export function GitChangesSidebar({
                   disabled={isBusy}
                   onClick={() => setConfirmDiscardPath(file.path)}
                   className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                  title={file.isUntracked ? "永久删除未跟踪的文件" : "还原此文件的本地修改"}
+                  title={file.isUntracked ? tr("永久删除未跟踪的文件", "Permanently delete untracked file") : tr("还原此文件的本地修改", "Discard local changes")}
                 >
                   <Undo2 className="w-3 h-3" />
                 </button>
@@ -856,7 +872,7 @@ export function GitChangesSidebar({
                 data-git-action=""
                 onClick={() => onOpenSourceFile(file.path, undefined, repoPath)}
                 className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                title="打开源文件编辑"
+                title={tr("打开源文件编辑", "Open source file")}
               >
                 <ExternalLink className="w-3 h-3" />
               </button>
@@ -864,7 +880,7 @@ export function GitChangesSidebar({
             <span
               className="group-hover:hidden w-[16px] text-center font-mono-code text-caption font-semibold"
               style={{ color: badge.fg }}
-              title={`Git 状态：${badge.label}`}
+              title={tr(`Git 状态：${badge.label}`, `Git status: ${badge.label}`)}
             >
               {badge.label}
             </span>
@@ -899,7 +915,7 @@ export function GitChangesSidebar({
               <button
                 type="button"
                 onClick={toggleShowAllRepos}
-                title={showAllRepos ? "当前：显示全部仓库变更（点击切换为仅当前仓库）" : "当前：仅显示当前仓库（点击切换为全部仓库）"}
+                title={showAllRepos ? tr("当前：显示全部仓库变更（点击切换为仅当前仓库）", "Showing all repositories (click to show active repo only)") : tr("当前：仅显示当前仓库（点击切换为全部仓库）", "Showing active repo only (click to show all repositories)")}
                 className={`rw-btn rw-btn-ghost p-1 shrink-0 ${
                   showAllRepos ? "text-[var(--accent-primary)] bg-[var(--accent-primary-soft)]" : ""
                 }`}
@@ -911,7 +927,7 @@ export function GitChangesSidebar({
               className="rw-btn shrink-0 text-caption px-2 py-1"
               disabled={!review.queue.length}
               onClick={onReview}
-              title="连续滚动审阅当前仓库筛选范围内的差异"
+              title={tr("连续滚动审阅当前仓库筛选范围内的差异", "Review filtered changes in continuous stream")}
             >
               <FileDiff className="w-3 h-3" />{review.queue.length}
             </button>
@@ -926,8 +942,8 @@ export function GitChangesSidebar({
               </span>
             )}
             <button className="rw-btn ml-auto shrink-0 text-caption px-2 py-1" disabled={!review.queue.length}
-              onClick={onReview} title="连续滚动审阅筛选范围内的差异">
-              <FileDiff className="w-3 h-3" />连续审阅 · {review.queue.length}
+              onClick={onReview} title={tr("连续滚动审阅筛选范围内的差异", "Review filtered changes in continuous stream")}>
+              <FileDiff className="w-3 h-3" />{tr(`连续审阅 · ${review.queue.length}`, `Review · ${review.queue.length}`)}
             </button>
           </>
         )}
@@ -953,7 +969,7 @@ export function GitChangesSidebar({
               }
             }}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="按文件名或路径筛选"
+            placeholder={tr("按文件名或路径筛选", "Filter by file or path")}
             className="rw-input w-full pl-6 pr-5 py-1 text-caption"
           />
           {filterText && (
@@ -976,7 +992,7 @@ export function GitChangesSidebar({
           disabled={busy || !!q || !!conflicts || dirtyWorking || totalUnstaged === 0}
           onClick={() => void handleStageAll()}
           className="rw-btn rw-btn-ghost p-1"
-          title={q ? "清除筛选后可全部暂存" : dirtyWorking ? "请先保存文件" : "全部暂存"}
+          title={q ? tr("清除筛选后可全部暂存", "Clear filter to stage all") : dirtyWorking ? tr("请先保存文件", "Save files first") : tr("全部暂存", "Stage All")}
         >
           <CheckCheck className="w-3.5 h-3.5 text-[var(--status-ok)]" />
         </button>
@@ -985,7 +1001,7 @@ export function GitChangesSidebar({
           disabled={busy || !!q || !!conflicts || totalStaged === 0}
           onClick={() => void handleUnstageAll()}
           className="rw-btn rw-btn-ghost p-1"
-          title={q ? "清除筛选后可全部取消暂存" : "全部取消暂存"}
+          title={q ? tr("清除筛选后可全部取消暂存", "Clear filter to unstage all") : tr("全部取消暂存", "Unstage All")}
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
@@ -993,7 +1009,7 @@ export function GitChangesSidebar({
           type="button"
           onClick={() => void onAfterGitMutation()}
           className="rw-btn rw-btn-ghost p-1"
-          title="刷新工作区变更状态"
+          title={tr("刷新工作区变更状态", "Refresh status")}
         >
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
@@ -1013,9 +1029,9 @@ export function GitChangesSidebar({
         >
           <span className="flex items-center gap-1.5 text-footnote font-semibold">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>{conflicts} 个合并冲突待解决</span>
+            <span>{tr(`${conflicts} 个合并冲突待解决`, `${conflicts} merge ${conflicts === 1 ? "conflict" : "conflicts"}`)}</span>
           </span>
-          <span className="text-caption underline shrink-0">去解决</span>
+          <span className="text-caption underline shrink-0">{tr("去解决", "Resolve")}</span>
         </button>
       )}
 
@@ -1039,7 +1055,7 @@ export function GitChangesSidebar({
                       setConfirmDiscardPath(file.path);
                     }}
                     className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--bg-elevated)] cursor-pointer disabled:opacity-40"
-                    title={file.isUntracked ? "永久删除未跟踪的文件" : "还原此文件的本地修改"}
+                    title={file.isUntracked ? tr("永久删除未跟踪的文件", "Permanently delete untracked file") : tr("还原此文件的本地修改", "Discard local changes")}
                   >
                     <Undo2 className="w-3 h-3" />
                   </button>
@@ -1052,7 +1068,7 @@ export function GitChangesSidebar({
                     onOpenSourceFile(file.path, undefined, repoPath);
                   }}
                   className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                  title="打开源文件编辑"
+                  title={tr("打开源文件编辑", "Open source file")}
                 >
                   <ExternalLink className="w-3 h-3" />
                 </button>
@@ -1100,13 +1116,13 @@ export function GitChangesSidebar({
                   <div className="px-1 pb-1">
                     {files.length === 0 ? (
                       <div className="py-4 px-2 text-center text-caption text-[var(--text-muted)]">
-                        当前仓库干净，暂无未提交改动
+                        {tr("当前仓库干净，暂无未提交改动", "Clean working tree")}
                       </div>
                     ) : (
                       <>
                         {q && !review.queue.length && (
                           <div className="text-center text-caption text-[var(--text-muted)] py-3">
-                            当前仓库无匹配变更
+                            {tr("当前仓库无匹配变更", "No matching changes in this repo")}
                           </div>
                         )}
                         {(["staged", "working"] as const).map((group) => {
@@ -1124,7 +1140,7 @@ export function GitChangesSidebar({
                             <div key={group} className="mb-[2px]">
                               <div className="sticky top-0 z-[1] flex items-center h-[28px] bg-[var(--bg-panel)] rounded-[var(--radius-sm)]">
                                 {!staged && (
-                                  <CommitCheckbox label={q ? "全选匹配项" : "全选"} text={q ? "全选匹配项" : "全选"}
+                                  <CommitCheckbox label={q ? tr("全选匹配项", "Select matching") : tr("全选", "Select all")} text={q ? tr("全选匹配项", "Matching") : tr("全选", "All")}
                                     checked={selection.all} mixed={selection.mixed} disabled={busy || !selection.available.length}
                                     onChange={(include) => setChecked(prev => toggleSelection(prev, selection.available, include))} />
                                 )}
@@ -1135,7 +1151,7 @@ export function GitChangesSidebar({
                                   onClick={() => setCollapsed((prev) => ({ ...prev, [group]: !prev[group] }))}
                                 >
                                   <Chevron className="w-3 h-3" />
-                                  <span className={staged ? "text-[var(--status-ok)]" : "text-[var(--text-secondary)]"}>{staged ? "已暂存" : "工作区"}</span>
+                                  <span className={staged ? "text-[var(--status-ok)]" : "text-[var(--text-secondary)]"}>{staged ? tr("已暂存", "Staged") : tr("工作区", "Changes")}</span>
                                   <span className="font-mono-code text-[var(--text-muted)] ml-auto pr-1">{count}{count !== total && ` / ${total}`}</span>
                                 </button>
                               </div>
@@ -1189,7 +1205,7 @@ export function GitChangesSidebar({
                     ) : (
                       <ChevronRight className="w-3 h-3 shrink-0" />
                     )}
-                    <span>无变更的仓库 ({quietRepos.length})</span>
+                    <span>{tr(`无变更的仓库 (${quietRepos.length})`, `Clean repositories (${quietRepos.length})`)}</span>
                   </button>
                   {quietReposExpanded && (
                     <div className="mt-0.5 space-y-0.5 pl-1">
@@ -1199,7 +1215,7 @@ export function GitChangesSidebar({
                           type="button"
                           onClick={() => onSelectRepo?.(repo.repoRoot)}
                           className="flex items-center w-full h-[26px] gap-1.5 px-2 rounded-[var(--radius-sm)] text-left hover:bg-[var(--bg-hover)] cursor-pointer"
-                          title={`${repo.repoRoot}\n点击切换到此仓库`}
+                          title={tr(`${repo.repoRoot}\n点击切换到此仓库`, `${repo.repoRoot}\nClick to switch to this repository`)}
                         >
                           <FolderGit2 className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
                           <span className="truncate text-caption text-[var(--text-secondary)]">{repo.name}</span>
@@ -1217,12 +1233,12 @@ export function GitChangesSidebar({
             <div className="py-10 px-3 text-center space-y-2">
               <GitCommitHorizontal className="w-5 h-5 mx-auto text-[var(--text-muted)]" />
               <div className="text-footnote font-medium text-[var(--text-secondary)]">
-                工作区干净，暂无未提交改动
+                {tr("工作区干净，暂无未提交改动", "Clean working tree")}
               </div>
               {multiRepoMode && !showAllRepos && otherChangedRepos.length > 0 ? (
                 <div className="space-y-2">
                   <div className="text-caption text-[var(--text-muted)]">
-                    其他 {otherChangedRepos.length} 个仓库有待提交变更
+                    {tr(`其他 ${otherChangedRepos.length} 个仓库有待提交变更`, `${otherChangedRepos.length} other ${otherChangedRepos.length === 1 ? "repository has" : "repositories have"} pending changes`)}
                   </div>
                   <button
                     type="button"
@@ -1230,12 +1246,15 @@ export function GitChangesSidebar({
                     className="rw-btn text-caption mx-auto"
                   >
                     <Layers className="w-3 h-3" />
-                    显示全部仓库
+                    {tr("显示全部仓库", "Show All Repositories")}
                   </button>
                 </div>
               ) : (
                 <div className="text-caption text-[var(--text-muted)]">
-                  编辑保存代码后，修改的文件会自动出现在这里；右键任意文件可查看历史、Blame、贮藏或复制路径。
+                  {tr(
+                    "编辑保存代码后，修改的文件会自动出现在这里；右键任意文件可查看历史、Blame、贮藏或复制路径。",
+                    "Saved changes appear here automatically. Right-click any file for history, Blame, stash, or path actions."
+                  )}
                 </div>
               )}
             </div>
@@ -1243,8 +1262,8 @@ export function GitChangesSidebar({
             <>
               {q && !review.queue.length && (
                 <div className="text-center text-footnote text-[var(--text-muted)] py-8">
-                  没有匹配的变更
-                  <button className="block mx-auto mt-2 text-[var(--accent-primary)] cursor-pointer" onClick={() => setFilterText("")}>清除筛选</button>
+                  {tr("没有匹配的变更", "No matching changes")}
+                  <button className="block mx-auto mt-2 text-[var(--accent-primary)] cursor-pointer" onClick={() => setFilterText("")}>{tr("清除筛选", "Clear Filter")}</button>
                 </div>
               )}
               {(["staged", "working"] as const).map((group) => {
@@ -1263,7 +1282,7 @@ export function GitChangesSidebar({
                   <section key={group} className="mb-[4px]">
                     <div className="sticky top-0 z-[1] flex items-center h-[28px] bg-[var(--bg-panel)]">
                       {!staged && (
-                        <CommitCheckbox label={q ? "全选匹配项" : "全选"} text={q ? "全选匹配项" : "全选"}
+                        <CommitCheckbox label={q ? tr("全选匹配项", "Select matching") : tr("全选", "Select all")} text={q ? tr("全选匹配项", "Matching") : tr("全选", "All")}
                           checked={selection.all} mixed={selection.mixed} disabled={busy || !selection.available.length}
                           onChange={(include) => setChecked(prev => toggleSelection(prev, selection.available, include))} />
                       )}
@@ -1274,7 +1293,7 @@ export function GitChangesSidebar({
                       onClick={() => setCollapsed((prev) => ({ ...prev, [group]: !prev[group] }))}
                     >
                       <Chevron className="w-3 h-3" />
-                      <span className={staged ? "text-[var(--status-ok)]" : "text-[var(--text-secondary)]"}>{staged ? "已暂存" : "工作区"}</span>
+                      <span className={staged ? "text-[var(--status-ok)]" : "text-[var(--text-secondary)]"}>{staged ? tr("已暂存", "Staged") : tr("工作区", "Changes")}</span>
                       <span className="font-mono-code text-[var(--text-muted)] ml-auto pr-1">{count}{count !== total && ` / ${total}`}</span>
                     </button>
                     </div>
@@ -1305,19 +1324,22 @@ export function GitChangesSidebar({
           <div className="flex items-center gap-1.5 text-micro text-[var(--text-muted)]">
             <FolderGit2 className="w-3 h-3 shrink-0 text-[var(--accent-primary)]" />
             <span className="truncate">
-              提交到：<span className="font-medium text-[var(--text-secondary)]">{activeRepoLabel}</span> · <span className="font-mono-code">{gitStatus.branch || "HEAD"}</span>
+              {tr("提交到：", "Commit to: ")}<span className="font-medium text-[var(--text-secondary)]">{activeRepoLabel}</span> · <span className="font-mono-code">{gitStatus.branch || "HEAD"}</span>
             </span>
           </div>
         )}
         {hiddenStaged || selection.hidden ? (
           <button type="button" className="text-caption text-[var(--status-warn)] cursor-pointer" onClick={() => setFilterText("")}>
-            筛选隐藏了 {hiddenStaged} 个已暂存、{selection.hidden} 个已勾选文件，清除筛选后提交
+            {tr(
+              `筛选隐藏了 ${hiddenStaged} 个已暂存、${selection.hidden} 个已勾选文件，清除筛选后提交`,
+              `Filter hides ${hiddenStaged} staged and ${selection.hidden} selected files; clear filter to commit`
+            )}
           </button>
         ) : (
           <div className="flex items-center gap-2 text-caption text-[var(--text-secondary)]">
-            <span>{selection.blocked ? "请保存已勾选文件或取消勾选" : `已暂存 ${totalStaged} · 已勾选 ${selection.selected.length}`}</span>
+            <span>{selection.blocked ? tr("请保存已勾选文件或取消勾选", "Save selected files or uncheck them") : tr(`已暂存 ${totalStaged} · 已勾选 ${selection.selected.length}`, `Staged ${totalStaged} · Selected ${selection.selected.length}`)}</span>
             {checked.size > 0 && <button type="button" disabled={busy} onClick={() => setChecked(new Set())}
-              className="ml-auto text-[var(--accent-primary)] cursor-pointer">清空勾选</button>}
+              className="ml-auto text-[var(--accent-primary)] cursor-pointer">{tr("清空勾选", "Clear")}</button>}
           </div>
         )}
         <div className="flex items-center justify-between gap-1.5">
@@ -1328,17 +1350,17 @@ export function GitChangesSidebar({
               checked={amendMode}
               onChange={(e) => handleToggleAmend(e.target.checked)}
             />
-            <span>修改上次提交 (Amend)</span>
+            <span>{tr("修改上次提交 (Amend)", "Amend last commit")}</span>
           </label>
           <button
             type="button"
             disabled={busy || files.length === 0}
             onClick={() => void handleGenerateAiMessage()}
             className="rw-btn py-0.5 px-2 text-caption"
-            title="根据当前代码改动用 AI 自动生成规范提交信息"
+            title={tr("根据当前代码改动用 AI 自动生成规范提交信息", "Generate commit message with AI")}
           >
             <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
-            <span>{generatingAi ? "生成中..." : "AI 写说明"}</span>
+            <span>{generatingAi ? tr("生成中...", "Generating...") : tr("AI 写说明", "AI Message")}</span>
           </button>
         </div>
 
@@ -1347,7 +1369,7 @@ export function GitChangesSidebar({
           disabled={committing || generatingAi}
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
-          placeholder="提交信息"
+          placeholder={tr("提交信息", "Commit message")}
           className="rw-input w-full py-1.5 px-2 text-footnote"
         />
 
@@ -1356,7 +1378,7 @@ export function GitChangesSidebar({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={2}
-          placeholder="可选：补充详细改动说明..."
+          placeholder={tr("可选：补充详细改动说明...", "Optional: extended description...")}
           className="rw-input w-full py-1 px-2 text-footnote resize-none leading-relaxed"
         />
 
@@ -1364,17 +1386,17 @@ export function GitChangesSidebar({
           <button
             type="button"
             disabled={!canCommit}
-            title="提交已有暂存内容和本次勾选的工作区文件"
+            title={tr("提交已有暂存内容和本次勾选的工作区文件", "Commit staged changes and selected files")}
             onClick={() => void handleCommit(false)}
             className="rw-btn rw-btn-primary flex-1 justify-center py-1.5 text-footnote"
           >
             <GitCommitHorizontal className="w-3.5 h-3.5" />
             <span>
               {committing
-                ? "提交中..."
+                ? tr("提交中...", "Committing...")
                 : amendMode
-                  ? "修改上次提交"
-                  : `提交已暂存 (${selection.count})`}
+                  ? tr("修改上次提交", "Amend Commit")
+                  : tr(`提交已暂存 (${selection.count})`, `Commit (${selection.count})`)}
             </span>
           </button>
 
@@ -1383,10 +1405,10 @@ export function GitChangesSidebar({
             disabled={!canCommit}
             onClick={() => void handleCommit(true)}
             className="rw-btn py-1.5 px-2.5 text-footnote"
-            title="提交后立即推送到远端分支"
+            title={tr("提交后立即推送到远端分支", "Commit and push to remote")}
           >
             <CloudUpload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>提交并推送</span>
+            <span>{tr("提交并推送", "Commit & Push")}</span>
           </button>
         </div>
       </div>
@@ -1424,7 +1446,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <FileDiff className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-            <span>查看差异 (Diff)</span>
+            <span>{tr("查看差异 (Diff)", "Open Changes (Diff)")}</span>
           </button>
 
           <button
@@ -1437,7 +1459,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-            <span>打开源文件</span>
+            <span>{tr("打开源文件", "Open File")}</span>
           </button>
 
           <button
@@ -1450,7 +1472,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <SplitSquareHorizontal className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>在右侧分栏打开源文件</span>
+            <span>{tr("在右侧分栏打开源文件", "Open File to the Side")}</span>
           </button>
 
           <button
@@ -1461,7 +1483,7 @@ export function GitChangesSidebar({
               void riffwaveApi.revealInExplorer(repoPath, p).catch((err) => {
                 onNotify(
                   "error",
-                  "无法打开资源管理器",
+                  tr("无法打开资源管理器", "Failed to reveal in explorer"),
                   err instanceof Error ? err.message : String(err)
                 );
               });
@@ -1469,7 +1491,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>在资源管理器中显示</span>
+            <span>{tr("在资源管理器中显示", "Reveal in Explorer")}</span>
           </button>
 
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
@@ -1488,7 +1510,7 @@ export function GitChangesSidebar({
             ) : (
               <Plus className="w-3.5 h-3.5 text-[var(--status-ok)]" />
             )}
-            <span>{ctxMenu.isStaged ? "移出待提交区 (Unstage)" : "加入待提交区 (Stage)"}</span>
+            <span>{ctxMenu.isStaged ? tr("移出待提交区 (Unstage)", "Unstage Changes") : tr("加入待提交区 (Stage)", "Stage Changes")}</span>
           </button>
 
           {!ctxMenu.isStaged && (
@@ -1502,7 +1524,7 @@ export function GitChangesSidebar({
               className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--status-err-soft)] text-[var(--status-err)] flex items-center gap-2 cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              <span>{ctxMenu.file.isUntracked ? "永久删除未跟踪文件" : "还原此文件修改"}</span>
+              <span>{ctxMenu.file.isUntracked ? tr("永久删除未跟踪文件", "Delete Untracked File") : tr("还原此文件修改", "Discard Changes")}</span>
             </button>
           )}
 
@@ -1516,7 +1538,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Archive className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <span>仅贮藏此文件 (Stash)</span>
+            <span>{tr("仅贮藏此文件 (Stash)", "Stash File")}</span>
           </button>
 
           {onOpenFileHistory && (
@@ -1532,7 +1554,7 @@ export function GitChangesSidebar({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <History className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>查看文件提交历史</span>
+                <span>{tr("查看文件提交历史", "File History")}</span>
               </button>
               <button
                 type="button"
@@ -1544,7 +1566,7 @@ export function GitChangesSidebar({
                 className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
               >
                 <ListTree className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-                <span>逐行追溯 (Blame)</span>
+                <span>{tr("逐行追溯 (Blame)", "Git Blame")}</span>
               </button>
             </>
           )}
@@ -1561,7 +1583,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            <span>添加到 .gitignore</span>
+            <span>{tr("添加到 .gitignore", "Add to .gitignore")}</span>
           </button>
 
           <button
@@ -1574,7 +1596,7 @@ export function GitChangesSidebar({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            <span>添加到本地排除 (exclude)</span>
+            <span>{tr("添加到本地排除 (exclude)", "Add to Local Exclude")}</span>
           </button>
         </div>
       )}

@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { t, useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -70,7 +71,7 @@ function saveActiveId(workspacePath: string, id: string | null) {
 function scriptDisplayName(item: LaunchScriptItem): string {
   const n = item.name.trim();
   if (n) return n;
-  return item.command.split(/\r?\n/)[0].trim() || "未命名服务";
+  return item.command.split(/\r?\n/)[0].trim() || t("未命名服务", "Untitled Service");
 }
 
 function existingKeyForScript(item: LaunchScriptItem): string {
@@ -90,6 +91,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
     focusLaunchScript,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
 
   const [scripts, setScripts] = useState<LaunchScriptItem[]>(() => loadScripts(workspacePath));
   const [selectedId, setSelectedId] = useState<string | null>(() => loadActiveId(workspacePath));
@@ -232,7 +234,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
   const handleStartAll = () => {
     const toStart = scripts.filter((s) => runningScripts[s.id]?.status !== "running");
     if (toStart.length === 0) {
-      notify("info", "所有已配置服务均已在运行中");
+      notify("info", tr("所有已配置服务均已在运行中", "All configured services are already running"));
       return;
     }
     toStart.forEach((item, idx) => {
@@ -242,7 +244,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
       }, idx * 140);
       startAllTimersRef.current.push(tid);
     });
-    notify("success", `正在终端中启动 ${toStart.length} 个服务`);
+    notify("success", tr(`正在终端中启动 ${toStart.length} 个服务`, `Starting ${toStart.length} service(s) in terminal`));
     onOpenChange(false);
   };
 
@@ -266,7 +268,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
       runLaunchScript(item, { focus: true });
       onOpenChange(false);
     } else {
-      notify("success", `已添加启动配置：${scriptDisplayName(item)}`);
+      notify("success", tr(`已添加启动配置：${scriptDisplayName(item)}`, `Added run config: ${scriptDisplayName(item)}`));
     }
   };
 
@@ -296,7 +298,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
     );
     persist(next);
     setEditingId(null);
-    notify("success", "已更新启动配置");
+    notify("success", tr("已更新启动配置", "Updated run configuration"));
   };
 
   const handleAiSuggest = async () => {
@@ -316,11 +318,11 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
       setSelectedIdx(new Set(res.scripts.map((_, i) => i)));
       setSuggestMeta({ source: res.source, model: res.model, note: res.note });
       if (res.scripts.length === 0) {
-        notify("info", "没有发现新的可添加启动脚本", res.note || undefined);
+        notify("info", tr("没有发现新的可添加启动脚本", "No new launch scripts detected"), res.note || undefined);
       }
     } catch (err) {
       if (seq !== suggestSeqRef.current) return;
-      notify("error", "识别启动脚本失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("识别启动脚本失败", "Failed to detect launch scripts"), err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === suggestSeqRef.current) {
         setSuggesting(false);
@@ -344,7 +346,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
     setSelectedIdx(new Set());
     setSuggestMeta(null);
     setAiHint("");
-    notify("success", `已添加 ${additions.length} 条启动配置`);
+    notify("success", tr(`已添加 ${additions.length} 条启动配置`, `Added ${additions.length} run config(s)`));
   };
 
   const toggleSuggestion = (idx: number) => {
@@ -375,9 +377,9 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
           onClick={() => onOpenChange(!open)}
           className="h-full px-2 flex items-center gap-1.5 text-footnote font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)] min-w-0"
           style={{ color: "var(--text-primary)" }}
-          title="运行与服务配置（在底部集成终端中运行前后端服务）"
+          title={tr("运行与服务配置（在底部集成终端中运行前后端服务）", "Run & Services (run frontend/backend services in the bottom terminal)")}
           aria-expanded={open}
-          aria-label="运行与服务配置"
+          aria-label={tr("运行与服务配置", "Run & Services configuration")}
         >
           {isSelectedRunning || runningCount > 0 ? (
             <span
@@ -388,7 +390,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
             <Terminal className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />
           )}
           <span className="max-w-[120px] lg:max-w-[165px] truncate">
-            {selectedScript ? scriptDisplayName(selectedScript) : "启动脚本"}
+            {selectedScript ? scriptDisplayName(selectedScript) : tr("启动脚本", "Run Configs")}
           </span>
           {runningCount > 1 && (
             <span
@@ -416,8 +418,8 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   type="button"
                   onClick={() => handleRunOne(selectedScript, { focus: true })}
                   className="h-full w-6 flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  title={`重启 ${scriptDisplayName(selectedScript)}`}
-                  aria-label={`重启 ${scriptDisplayName(selectedScript)}`}
+                  title={tr(`重启 ${scriptDisplayName(selectedScript)}`, `Restart ${scriptDisplayName(selectedScript)}`)}
+                  aria-label={tr(`重启 ${scriptDisplayName(selectedScript)}`, `Restart ${scriptDisplayName(selectedScript)}`)}
                 >
                   <RefreshCw className="w-3 h-3" />
                 </button>
@@ -425,8 +427,8 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   type="button"
                   onClick={() => stopLaunchScript(selectedScript.id)}
                   className="h-full w-6 flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--status-err-soft)] text-[var(--status-err)]"
-                  title={`停止 ${scriptDisplayName(selectedScript)} (Ctrl+C)`}
-                  aria-label={`停止 ${scriptDisplayName(selectedScript)}`}
+                  title={tr(`停止 ${scriptDisplayName(selectedScript)} (Ctrl+C)`, `Stop ${scriptDisplayName(selectedScript)} (Ctrl+C)`)}
+                  aria-label={tr(`停止 ${scriptDisplayName(selectedScript)}`, `Stop ${scriptDisplayName(selectedScript)}`)}
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
                 </button>
@@ -436,8 +438,8 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 type="button"
                 onClick={() => handleRunOne(selectedScript, { focus: true })}
                 className="h-full w-7 flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--status-ok-soft)] text-[var(--status-ok)]"
-                title={`运行 ${scriptDisplayName(selectedScript)}（在底部终端打开）`}
-                aria-label={`运行 ${scriptDisplayName(selectedScript)}`}
+                title={tr(`运行 ${scriptDisplayName(selectedScript)}（在底部终端打开）`, `Run ${scriptDisplayName(selectedScript)} in bottom terminal`)}
+                aria-label={tr(`运行 ${scriptDisplayName(selectedScript)}`, `Run ${scriptDisplayName(selectedScript)}`)}
               >
                 <Play className="w-3 h-3 fill-current" />
               </button>
@@ -450,7 +452,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
       {open && (
         <div
           role="dialog"
-          aria-label="运行与服务配置"
+          aria-label={tr("运行与服务配置", "Run & Services configuration")}
           className="absolute right-0 top-9 w-[440px] max-w-[92vw] rounded-[var(--radius-md)] border p-3 z-50 rw-popover space-y-2.5"
           style={{
             backgroundColor: "var(--bg-elevated)",
@@ -462,17 +464,19 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-footnote font-semibold text-[var(--text-primary)]">
-                运行与服务
+                {tr("运行与服务", "Run & Services")}
               </span>
               {runningCount > 0 ? (
                 <span
                   className="px-1.5 py-0.5 rounded-full text-micro font-mono-code font-medium tabular-nums"
                   style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
                 >
-                  {runningCount} 运行中
+                  {tr(`${runningCount} 运行中`, `${runningCount} running`)}
                 </span>
               ) : (
-                <span className="text-caption text-[var(--text-muted)]">联动底部终端</span>
+                <span className="text-caption text-[var(--text-muted)]">
+                  {tr("联动底部终端", "Integrated terminal")}
+                </span>
               )}
             </div>
 
@@ -482,10 +486,10 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   type="button"
                   onClick={handleStartAll}
                   className="rw-btn text-caption py-0.5 px-2"
-                  title="在底部终端独立标签中启动全部未运行服务"
+                  title={tr("在底部终端独立标签中启动全部未运行服务", "Start all stopped services in separate terminal tabs")}
                 >
                   <Play className="w-2.5 h-2.5 fill-current text-[var(--status-ok)]" />
-                  <span>全部启动</span>
+                  <span>{tr("全部启动", "Start All")}</span>
                 </button>
               )}
               {runningCount > 0 && (
@@ -493,13 +497,13 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   type="button"
                   onClick={() => {
                     stopAllLaunchScripts();
-                    notify("info", "已向所有运行中服务发送停止信号");
+                    notify("info", tr("已向所有运行中服务发送停止信号", "Sent stop signal to all running services"));
                   }}
                   className="rw-btn rw-btn-danger text-caption py-0.5 px-2"
-                  title="向所有运行中的服务发送 Ctrl+C 停止"
+                  title={tr("向所有运行中的服务发送 Ctrl+C 停止", "Send Ctrl+C to stop all running services")}
                 >
                   <Square className="w-2.5 h-2.5 fill-current" />
-                  <span>全部停止</span>
+                  <span>{tr("全部停止", "Stop All")}</span>
                 </button>
               )}
             </div>
@@ -512,10 +516,13 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
               style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
             >
               <div className="text-footnote text-[var(--text-secondary)]">
-                尚未配置启动服务
+                {tr("尚未配置启动服务", "No run configurations yet")}
               </div>
               <div className="text-caption text-[var(--text-muted)]">
-                自动识别 package.json / Maven pom.xml / Gradle / Cargo / IntelliJ .run 配置
+                {tr(
+                  "自动识别 package.json / Maven pom.xml / Gradle / Cargo / IntelliJ .run 配置",
+                  "Auto-detects package.json, Maven pom.xml, Gradle, Cargo, and IntelliJ .run configs"
+                )}
               </div>
               <button
                 type="button"
@@ -528,7 +535,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 ) : (
                   <Sparkles className="w-3.5 h-3.5" />
                 )}
-                <span>{suggesting ? "扫描中…" : "一键扫描项目启动脚本"}</span>
+                <span>{suggesting ? tr("扫描中…", "Scanning…") : tr("一键扫描项目启动脚本", "Scan Project Scripts")}</span>
               </button>
             </div>
           ) : (
@@ -556,14 +563,14 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                           type="text"
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
-                          placeholder="名称（如：baitong 前端）"
+                          placeholder={tr("名称（如：baitong 前端）", "Name (e.g. Web Dev)")}
                           className="rw-input text-caption py-1"
                         />
                         <input
                           type="text"
                           value={editCwd}
                           onChange={(e) => setEditCwd(e.target.value)}
-                          placeholder="子目录 cwd（可选）"
+                          placeholder={tr("子目录 cwd（可选）", "Subdirectory cwd (optional)")}
                           className="rw-input text-caption font-mono-code py-1"
                         />
                       </div>
@@ -579,7 +586,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                             setEditingId(null);
                           }
                         }}
-                        placeholder="启动命令"
+                        placeholder={tr("启动命令", "Launch command")}
                         className="rw-input w-full text-caption font-mono-code py-1"
                       />
                       <div className="flex items-center justify-between gap-1.5">
@@ -587,9 +594,9 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                           value={editProfileId}
                           onChange={(e) => setEditProfileId(e.target.value)}
                           className="rw-input text-caption py-1 max-w-[180px]"
-                          aria-label="Shell 环境"
+                          aria-label={tr("Shell 环境", "Shell profile")}
                         >
-                          <option value="">默认 Shell</option>
+                          <option value="">{tr("默认 Shell", "Default Shell")}</option>
                           {profiles.map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.label}
@@ -602,14 +609,14 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                             onClick={() => setEditingId(null)}
                             className="rw-btn rw-btn-ghost text-caption py-0.5 px-2"
                           >
-                            取消
+                            {tr("取消", "Cancel")}
                           </button>
                           <button
                             type="button"
                             onClick={saveEdit}
                             className="rw-btn rw-btn-primary text-caption py-0.5 px-2.5"
                           >
-                            保存
+                            {tr("保存", "Save")}
                           </button>
                         </div>
                       </div>
@@ -644,10 +651,10 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                           }}
                           title={
                             isRunning
-                              ? "运行中"
+                              ? tr("运行中", "Running")
                               : hasExitedTab
-                                ? `已退出（code ${state?.exitCode ?? "?"}）`
-                                : "未启动"
+                                ? tr(`已退出（code ${state?.exitCode ?? "?"}）`, `Exited (code ${state?.exitCode ?? "?"})`)
+                                : tr("未启动", "Idle")
                           }
                         />
                         <span className="text-footnote font-medium text-[var(--text-primary)] truncate">
@@ -667,10 +674,10 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                               onOpenChange(false);
                             }}
                             className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
-                            title="聚焦该服务的终端输出标签"
+                            title={tr("聚焦该服务的终端输出标签", "Focus terminal tab for this service")}
                           >
                             <Terminal className="w-3 h-3 text-[var(--accent-primary)]" />
-                            <span>终端</span>
+                            <span>{tr("终端", "Terminal")}</span>
                           </button>
                         )}
                         <button
@@ -681,21 +688,21 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                               ? "rw-btn py-0.5 px-1.5 text-caption"
                               : "rw-btn rw-btn-primary py-0.5 px-2 text-caption"
                           }
-                          title={isRunning ? "重启服务" : "在底部终端运行"}
+                          title={isRunning ? tr("重启服务", "Restart service") : tr("在底部终端运行", "Run in bottom terminal")}
                         >
                           {isRunning ? (
                             <RefreshCw className="w-2.5 h-2.5" />
                           ) : (
                             <Play className="w-2.5 h-2.5 fill-current" />
                           )}
-                          <span>{isRunning ? "重启" : "运行"}</span>
+                          <span>{isRunning ? tr("重启", "Restart") : tr("运行", "Run")}</span>
                         </button>
                         {isRunning && (
                           <button
                             type="button"
                             onClick={() => stopLaunchScript(item.id)}
                             className="rw-btn rw-btn-danger py-0.5 px-1.5 text-caption"
-                            title="停止服务 (Ctrl+C)"
+                            title={tr("停止服务 (Ctrl+C)", "Stop service (Ctrl+C)")}
                           >
                             <Square className="w-2.5 h-2.5 fill-current" />
                           </button>
@@ -704,7 +711,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                           type="button"
                           onClick={() => beginEdit(item)}
                           className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          title="编辑配置"
+                          title={tr("编辑配置", "Edit config")}
                         >
                           <Pencil className="w-3 h-3" />
                         </button>
@@ -717,14 +724,14 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                             }}
                             className="rw-btn rw-btn-danger py-0.5 px-1.5 text-caption"
                           >
-                            删
+                            {tr("删", "Del")}
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(item.id)}
                             className="p-1 text-[var(--text-muted)] hover:text-[var(--status-err)] cursor-pointer"
-                            title="删除配置"
+                            title={tr("删除配置", "Delete config")}
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -741,7 +748,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                             borderColor: "var(--border-subtle)",
                             color: "var(--text-secondary)",
                           }}
-                          title={`工作目录：${item.cwd}`}
+                          title={tr(`工作目录：${item.cwd}`, `Working directory: ${item.cwd}`)}
                         >
                           <Folder className="w-2.5 h-2.5 text-[var(--accent-primary)]" />
                           {item.cwd}
@@ -785,7 +792,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                     void handleAiSuggest();
                   }
                 }}
-                placeholder="补充需求（留空自动扫描前后端配置）"
+                placeholder={tr("补充需求（留空自动扫描前后端配置）", "Optional hint (leave blank to auto-scan project)")}
                 className="rw-input flex-1 text-caption py-1"
               />
               <button
@@ -795,8 +802,11 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 className="rw-btn py-1 px-2.5 text-caption shrink-0"
                 title={
                   bestProvider
-                    ? `使用 ${bestProvider.name} 智能识别`
-                    : "基于本地配置文件解析（配置 AI 模型后可智能推荐）"
+                    ? tr(`使用 ${bestProvider.name} 智能识别`, `Detect using ${bestProvider.name}`)
+                    : tr(
+                        "基于本地配置文件解析（配置 AI 模型后可智能推荐）",
+                        "Parsed from local config files (configure an AI model for smart suggestions)"
+                      )
                 }
               >
                 {suggesting ? (
@@ -804,7 +814,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 ) : (
                   <Sparkles className="w-3 h-3 text-[var(--accent-primary)]" />
                 )}
-                <span>{suggesting ? "识别中" : "智能识别"}</span>
+                <span>{suggesting ? tr("识别中", "Scanning") : tr("智能识别", "Auto-Detect")}</span>
               </button>
             </div>
 
@@ -819,8 +829,11 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 <div className="flex items-center justify-between text-caption text-[var(--text-muted)]">
                   <span>
                     {suggestMeta?.source === "ai"
-                      ? `AI 推荐${suggestMeta.model ? ` · ${suggestMeta.model}` : ""}`
-                      : "配置文件扫描结果"}
+                      ? tr(
+                          `AI 推荐${suggestMeta.model ? ` · ${suggestMeta.model}` : ""}`,
+                          `AI Suggestions${suggestMeta.model ? ` · ${suggestMeta.model}` : ""}`
+                        )
+                      : tr("配置文件扫描结果", "Detected from Project Configs")}
                   </span>
                   <button
                     type="button"
@@ -830,7 +843,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                     }}
                     className="hover:text-[var(--text-primary)] cursor-pointer"
                   >
-                    收起
+                    {tr("收起", "Collapse")}
                   </button>
                 </div>
 
@@ -897,7 +910,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   className="rw-btn rw-btn-primary w-full py-1 text-footnote"
                 >
                   <Plus className="w-3 h-3" />
-                  <span>一键添加所选 ({selectedIdx.size})</span>
+                  <span>{tr(`一键添加所选 (${selectedIdx.size})`, `Add Selected (${selectedIdx.size})`)}</span>
                 </button>
               </div>
             )}
@@ -912,7 +925,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                 className="rw-btn rw-btn-ghost w-full justify-center py-1 text-footnote"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>新建启动配置</span>
+                <span>{tr("新建启动配置", "New Run Configuration")}</span>
               </button>
             ) : (
               <form
@@ -924,13 +937,13 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
               >
                 <div className="flex items-center justify-between">
                   <span className="text-caption font-medium text-[var(--text-secondary)]">
-                    新建启动配置
+                    {tr("新建启动配置", "New Run Configuration")}
                   </span>
                   <button
                     type="button"
                     onClick={() => setAddExpanded(false)}
                     className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    aria-label="收起新建表单"
+                    aria-label={tr("收起新建表单", "Close new config form")}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -940,14 +953,14 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                     type="text"
                     value={draftName}
                     onChange={(e) => setDraftName(e.target.value)}
-                    placeholder="名称（如：前端 Dev）"
+                    placeholder={tr("名称（如：前端 Dev）", "Name (e.g. Web Dev)")}
                     className="rw-input text-caption py-1"
                   />
                   <input
                     type="text"
                     value={draftCwd}
                     onChange={(e) => setDraftCwd(e.target.value)}
-                    placeholder="子目录 cwd（如：baitong）"
+                    placeholder={tr("子目录 cwd（如：baitong）", "Subdirectory cwd (e.g. web)")}
                     className="rw-input text-caption font-mono-code py-1"
                   />
                 </div>
@@ -956,7 +969,10 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   required
                   value={draftCommand}
                   onChange={(e) => setDraftCommand(e.target.value)}
-                  placeholder="启动命令（如：pnpm dev 或 mvn -pl ruoyi-admin spring-boot:run）"
+                  placeholder={tr(
+                    "启动命令（如：pnpm dev 或 mvn -pl ruoyi-admin spring-boot:run）",
+                    "Command (e.g. pnpm dev or cargo run)"
+                  )}
                   className="rw-input w-full text-caption font-mono-code py-1"
                 />
                 <div className="flex items-center justify-between gap-1.5">
@@ -964,9 +980,9 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                     value={draftProfileId}
                     onChange={(e) => setDraftProfileId(e.target.value)}
                     className="rw-input text-caption py-1 max-w-[170px]"
-                    aria-label="Shell 环境"
+                    aria-label={tr("Shell 环境", "Shell profile")}
                   >
-                    <option value="">默认 Shell</option>
+                    <option value="">{tr("默认 Shell", "Default Shell")}</option>
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.label}
@@ -975,7 +991,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                   </select>
                   <div className="flex items-center gap-1">
                     <button type="submit" className="rw-btn py-1 px-2.5 text-caption">
-                      添加
+                      {tr("添加", "Add")}
                     </button>
                     <button
                       type="button"
@@ -984,7 +1000,7 @@ export function RunConfigsWidget({ open, onOpenChange }: RunConfigsWidgetProps) 
                       className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
                     >
                       <Play className="w-2.5 h-2.5 fill-current" />
-                      <span>添加并运行</span>
+                      <span>{tr("添加并运行", "Add & Run")}</span>
                     </button>
                   </div>
                 </div>

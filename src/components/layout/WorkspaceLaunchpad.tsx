@@ -93,7 +93,7 @@ export function WorkspaceLaunchpad() {
     e.preventDefault();
     const trimmed = pathDraft.trim();
     if (!trimmed) {
-      notify("warn", "请输入有效的本地项目路径");
+      notify("warn", tr("请输入有效的本地项目路径", "Enter a valid local project path"));
       return;
     }
     void requestOpenWorkspace(trimmed);
@@ -223,13 +223,16 @@ export function WorkspaceLaunchpad() {
                       htmlFor="launchpad-path-input"
                       className="text-footnote font-medium text-[var(--text-secondary)]"
                     >
-                      输入本机项目绝对路径（浏览器模式不支持原生目录弹窗，Tauri 桌面端会自动拉起系统选择器）
+                      {tr(
+                        "输入本机项目绝对路径（浏览器模式不支持原生目录弹窗，Tauri 桌面端会自动拉起系统选择器）",
+                        "Enter an absolute local project path (browser preview cannot open the native folder picker; Tauri desktop opens it automatically)"
+                      )}
                     </label>
                     <button
                       type="button"
                       onClick={() => setManualOpen(false)}
                       className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer p-0.5"
-                      aria-label="收起路径输入"
+                      aria-label={tr("收起路径输入", "Collapse path input")}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -241,11 +244,14 @@ export function WorkspaceLaunchpad() {
                       type="text"
                       value={pathDraft}
                       onChange={(e) => setPathDraft(e.target.value)}
-                      placeholder="例如：D:\Desktop\riffwave 或 /Users/you/projects/app"
+                      placeholder={tr(
+                        "例如：D:\\Desktop\\riffwave 或 /Users/you/projects/app",
+                        "e.g. D:\\Projects\\app or /Users/you/projects/app"
+                      )}
                       className="rw-input flex-1 font-mono-code text-footnote"
                     />
                     <button type="submit" className="rw-btn rw-btn-primary">
-                      打开
+                      {tr("打开", "Open")}
                     </button>
                   </div>
                 </form>
@@ -253,13 +259,18 @@ export function WorkspaceLaunchpad() {
 
               {!manualOpen && !isTauri && (
                 <div className="text-footnote text-[var(--text-muted)] flex items-center justify-between gap-2 pt-1">
-                  <span>当前运行于浏览器预览环境；点击「打开本地项目目录」可手动绑定路径，或运行 `pnpm tauri dev` 连接本机文件系统。</span>
+                  <span>
+                    {tr(
+                      "当前运行于浏览器预览环境；点击「打开本地项目目录」可手动绑定路径，或运行 `pnpm tauri dev` 连接本机文件系统。",
+                      "Running in browser preview; click Open Local Project to enter a path, or run `pnpm tauri dev` for native filesystem access."
+                    )}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setManualOpen(true)}
                     className="text-[var(--accent-primary)] font-medium hover:underline shrink-0 cursor-pointer"
                   >
-                    手动输入路径
+                    {tr("手动输入路径", "Enter Path")}
                   </button>
                 </div>
               )}
@@ -292,7 +303,7 @@ export function WorkspaceLaunchpad() {
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="筛选最近项目..."
+                      placeholder={tr("筛选最近项目...", "Filter recent projects...")}
                       className="rw-input w-full pl-7 py-1 text-footnote"
                     />
                   </div>
@@ -308,12 +319,17 @@ export function WorkspaceLaunchpad() {
                     <FolderPlus className="w-5 h-5 text-[var(--text-muted)]" />
                   </div>
                   <div className="text-body-sm font-medium text-[var(--text-primary)]">
-                    {recentWorkspaces.length === 0 ? "还没有最近项目记录" : "未找到匹配的最近项目"}
+                    {recentWorkspaces.length === 0
+                      ? tr("还没有最近项目记录", "No recent projects yet")
+                      : tr("未找到匹配的最近项目", "No matching recent projects")}
                   </div>
                   <p className="text-footnote text-[var(--text-muted)] m-0 max-w-[38ch] mx-auto">
                     {recentWorkspaces.length === 0
-                      ? "点击上方「打开本地项目目录」选择你的代码仓库；或者直接进入「无项目快速对话」随时与模型协作。"
-                      : "请清空搜索关键词，或打开新的本地目录。"}
+                      ? tr(
+                          "点击上方「打开本地项目目录」选择你的代码仓库；或者直接进入「无项目快速对话」随时与模型协作。",
+                          "Click Open Local Project above to choose a repository, or start a Quick Chat without opening a folder."
+                        )
+                      : tr("请清空搜索关键词，或打开新的本地目录。", "Clear your search filter or open a new local folder.")}
                   </p>
                 </div>
               ) : (
@@ -373,8 +389,8 @@ export function WorkspaceLaunchpad() {
                               ? "text-[var(--accent-primary)] bg-[var(--accent-primary-soft)]"
                               : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)]"
                           }`}
-                          title={ws.pinned ? "取消置顶" : "置顶项目"}
-                          aria-label={ws.pinned ? "取消置顶" : "置顶项目"}
+                          title={ws.pinned ? tr("取消置顶", "Unpin project") : tr("置顶项目", "Pin project")}
+                          aria-label={ws.pinned ? tr("取消置顶", "Unpin project") : tr("置顶项目", "Pin project")}
                         >
                           <Pin className="w-3.5 h-3.5" />
                         </button>
@@ -382,8 +398,8 @@ export function WorkspaceLaunchpad() {
                           type="button"
                           onClick={() => removeRecentWorkspace(ws.path)}
                           className="p-1.5 rounded-[6px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] transition-colors cursor-pointer"
-                          title="从最近记录移除"
-                          aria-label="从最近记录移除"
+                          title={tr("从最近记录移除", "Remove from recent")}
+                          aria-label={tr("从最近记录移除", "Remove from recent")}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -407,14 +423,14 @@ export function WorkspaceLaunchpad() {
             >
               <div className="flex items-center justify-between">
                 <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  模型与引擎就绪状态
+                  {tr("模型与引擎就绪状态", "Models & Engine Readiness")}
                 </span>
                 <button
                   type="button"
                   onClick={() => openModelHub("providers")}
                   className="text-footnote font-medium text-[var(--accent-primary)] hover:underline cursor-pointer"
                 >
-                  管理配置
+                  {tr("管理配置", "Configure")}
                 </button>
               </div>
 
@@ -428,11 +444,16 @@ export function WorkspaceLaunchpad() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Cpu className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-body-sm font-medium text-[var(--text-primary)]">模型供应商</div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("模型供应商", "Model Providers")}
+                      </div>
                       <div className="text-footnote text-[var(--text-muted)] truncate">
                         {readyProviders.length > 0
-                          ? `已就绪 ${readyProviders.length} 个（主模型 ${readyProviders[0].defaultModel}）`
-                          : "尚未配置 API Key 或本地模型端点"}
+                          ? tr(
+                              `已就绪 ${readyProviders.length} 个（主模型 ${readyProviders[0].defaultModel}）`,
+                              `${readyProviders.length} ready (${readyProviders[0].defaultModel})`
+                            )
+                          : tr("尚未配置 API Key 或本地模型端点", "No API key or local endpoint configured")}
                       </div>
                     </div>
                   </div>
@@ -444,7 +465,7 @@ export function WorkspaceLaunchpad() {
                         : { backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }
                     }
                   >
-                    {readyProviders.length > 0 ? "就绪" : "待配置"}
+                    {readyProviders.length > 0 ? tr("就绪", "Ready") : tr("待配置", "Setup")}
                   </span>
                 </button>
 
@@ -457,7 +478,9 @@ export function WorkspaceLaunchpad() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Server className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-body-sm font-medium text-[var(--text-primary)]">本地多协议网关</div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("本地多协议网关", "Local Protocol Gateway")}
+                      </div>
                       <div className="text-footnote font-mono-code text-[var(--text-muted)] truncate">
                         {gatewayStatus?.endpointUrl ?? "http://127.0.0.1:17425"}
                       </div>
@@ -471,7 +494,11 @@ export function WorkspaceLaunchpad() {
                         : { backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }
                     }
                   >
-                    {gatewayStatus?.running ? "运行中" : isTauri ? "已停止" : "需桌面端"}
+                    {gatewayStatus?.running
+                      ? tr("运行中", "Running")
+                      : isTauri
+                        ? tr("已停止", "Stopped")
+                        : tr("需桌面端", "Desktop")}
                   </span>
                 </button>
 
@@ -484,13 +511,21 @@ export function WorkspaceLaunchpad() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Terminal className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-body-sm font-medium text-[var(--text-primary)]">本机编码 CLI</div>
+                      <div className="text-body-sm font-medium text-[var(--text-primary)]">
+                        {tr("本机编码 CLI", "Local Coding CLIs")}
+                      </div>
                       <div className="text-footnote text-[var(--text-muted)] truncate">
                         {installedClis.length > 0
                           ? installedClis.map((c) => c.name).join(" · ")
                           : isTauri
-                            ? "未检测到 claude / codex / codebuddy，可直连 API 使用"
-                            : "在 Tauri 桌面端自动探测本机 Claude Code / Codex"}
+                            ? tr(
+                                "未检测到 claude / codex / codebuddy，可直连 API 使用",
+                                "No claude / codex / codebuddy detected — direct APIs still work"
+                              )
+                            : tr(
+                                "在 Tauri 桌面端自动探测本机 Claude Code / Codex",
+                                "Auto-detects local Claude Code / Codex in Tauri Desktop"
+                              )}
                       </div>
                     </div>
                   </div>

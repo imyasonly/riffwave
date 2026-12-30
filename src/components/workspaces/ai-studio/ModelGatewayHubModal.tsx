@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useWorkbench, type ModelHubTab } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { ProviderGalleryAndEditor } from "./model-hub/ProviderGalleryAndEditor";
 import { isLocalProviderUrl } from "./model-hub/providerCatalog";
@@ -34,15 +35,16 @@ const BUILTIN_CLI_IDS = new Set([
   "aider",
 ]);
 
-const TABS: Array<{ id: ModelHubTab; label: string; icon: typeof Cpu }> = [
-  { id: "providers", label: "供应商", icon: Cpu },
-  { id: "routing", label: "路由", icon: GitBranch },
-  { id: "gateway", label: "网关", icon: Server },
-  { id: "clis", label: "Agent", icon: Terminal },
-  { id: "usage", label: "用量", icon: BarChart3 },
+const TABS: Array<{ id: ModelHubTab; label: string; labelEn: string; icon: typeof Cpu }> = [
+  { id: "providers", label: "供应商", labelEn: "Providers", icon: Cpu },
+  { id: "routing", label: "路由", labelEn: "Routing", icon: GitBranch },
+  { id: "gateway", label: "网关", labelEn: "Gateway", icon: Server },
+  { id: "clis", label: "Agent", labelEn: "Agents", icon: Terminal },
+  { id: "usage", label: "用量", labelEn: "Usage", icon: BarChart3 },
 ];
 
 export function ModelGatewayHubModal() {
+  const { tr } = useI18n();
   const {
     modelHubOpen,
     modelHubTab,
@@ -109,9 +111,13 @@ export function ModelGatewayHubModal() {
       const next = !(gatewayStatus?.running ?? false);
       await riffwaveApi.toggleGateway(next, gwPort);
       await refreshGatewayStatus();
-      notify("success", next ? "本地多协议网关已启动" : "本地网关已停止", `http://${gwHost}:${gwPort}`);
+      notify(
+        "success",
+        next ? tr("本地多协议网关已启动", "Local multi-protocol gateway started") : tr("本地网关已停止", "Local gateway stopped"),
+        `http://${gwHost}:${gwPort}`
+      );
     } catch (err) {
-      notify("warn", "网关切换未完成", err instanceof Error ? err.message : String(err));
+      notify("warn", tr("网关切换未完成", "Gateway toggle incomplete"), err instanceof Error ? err.message : String(err));
     } finally {
       setTogglingGw(false);
     }
@@ -128,23 +134,23 @@ export function ModelGatewayHubModal() {
       });
       await refreshGatewayStatus();
       setGwKey("");
-      notify("success", "本地网关配置已保存");
+      notify("success", tr("本地网关配置已保存", "Local gateway settings saved"));
     } catch (err) {
-      notify("error", "保存网关设置失败", String(err));
+      notify("error", tr("保存网关设置失败", "Failed to save gateway settings"), String(err));
     }
   };
 
   const copySnippet = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text);
     setCopiedId(id);
-    notify("info", "已复制到剪贴板");
+    notify("info", tr("已复制到剪贴板", "Copied to clipboard"));
     window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
   };
 
   const handleSaveCustomCli = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customCliName.trim() || !customCliExe.trim()) {
-      notify("warn", "请填写显示名称与可执行命令");
+      notify("warn", tr("请填写显示名称与可执行命令", "Enter display name and executable command"));
       return;
     }
     setSavingCustomCli(true);
@@ -172,9 +178,9 @@ export function ModelGatewayHubModal() {
       setCustomCliArgs("");
       setCustomCliVersionArgs("--version");
       setCustomFormOpen(false);
-      notify("success", "已添加自定义 Agent CLI / ACP", customCliName.trim());
+      notify("success", tr("已添加自定义 Agent CLI / ACP", "Added custom Agent CLI / ACP"), customCliName.trim());
     } catch (err) {
-      notify("error", "添加自定义 CLI 失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("添加自定义 CLI 失败", "Failed to add custom CLI"), err instanceof Error ? err.message : String(err));
     } finally {
       setSavingCustomCli(false);
     }
@@ -185,9 +191,9 @@ export function ModelGatewayHubModal() {
       await riffwaveApi.deleteCustomCli(id);
       await Promise.all([refreshClis(), refreshAcpAgents()]);
       setConfirmDeleteCliId(null);
-      notify("info", "已移除自定义 Agent CLI / ACP");
+      notify("info", tr("已移除自定义 Agent CLI / ACP", "Removed custom Agent CLI / ACP"));
     } catch (err) {
-      notify("error", "删除自定义 CLI 失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("删除自定义 CLI 失败", "Failed to delete custom CLI"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -239,7 +245,7 @@ export function ModelGatewayHubModal() {
       >
         <div className="min-w-0">
           <h1 id="model-hub-title" className="text-body-sm font-semibold m-0 text-[var(--text-primary)] truncate">
-            模型与本地路由
+            {tr("模型与本地路由", "Models & Local Routing")}
           </h1>
           <p className="text-micro text-[var(--text-muted)] mt-0.5 mb-0 truncate flex items-center gap-1.5">
             <span
@@ -249,13 +255,15 @@ export function ModelGatewayHubModal() {
               }}
             />
             <span className="font-mono-code tabular-nums">
-              {gatewayStatus?.running ? `网关 :${gatewayStatus.port}` : "网关未启动"}
+              {gatewayStatus?.running
+                ? tr(`网关 :${gatewayStatus.port}`, `Gateway :${gatewayStatus.port}`)
+                : tr("网关未启动", "Gateway stopped")}
             </span>
             <span>·</span>
             <span>
               {readyProvidersCount > 0
-                ? `${readyProvidersCount} 线路已就绪`
-                : "未配置 API 线路"}
+                ? tr(`${readyProvidersCount} 线路已就绪`, `${readyProvidersCount} ready`)
+                : tr("未配置 API 线路", "No API providers")}
             </span>
           </p>
         </div>
@@ -265,7 +273,7 @@ export function ModelGatewayHubModal() {
           className="inline-flex items-center p-0.5 rounded-[var(--radius-sm)] border gap-0.5"
           style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
           role="tablist"
-          aria-label="模型与本地路由分区"
+          aria-label={tr("模型与本地路由分区", "Model and routing sections")}
         >
           {TABS.map((t) => {
             const Icon = t.icon;
@@ -295,7 +303,7 @@ export function ModelGatewayHubModal() {
                 }
               >
                 <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
+                <span>{tr(t.label, t.labelEn)}</span>
                 {badge > 0 && (
                   <span className="text-micro font-mono-code text-[var(--text-muted)] tabular-nums">
                     {badge}
@@ -310,7 +318,7 @@ export function ModelGatewayHubModal() {
           type="button"
           onClick={closeModelHub}
           className="rw-btn rw-btn-ghost p-1.5 shrink-0"
-          aria-label="关闭模型与路由中心"
+          aria-label={tr("关闭模型与路由中心", "Close model hub")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -338,12 +346,14 @@ export function ModelGatewayHubModal() {
                   }}
                 />
                 <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  本地多协议转换网关（Anthropic ↔ OpenAI ↔ Gemini）
+                  {tr("本地多协议转换网关（Anthropic ↔ OpenAI ↔ Gemini）", "Local Multi-Protocol Gateway (Anthropic ↔ OpenAI ↔ Gemini)")}
                 </span>
               </div>
               <div className="text-footnote font-mono-code text-[var(--text-muted)]">
-                监听地址：{endpointUrl} ·{" "}
-                {!isTauri ? "浏览器预览模式（需桌面端启动真实监听）" : "Rust axum 本地回环服务"}
+                {tr("监听地址：", "Listening: ")}{endpointUrl} ·{" "}
+                {!isTauri
+                  ? tr("浏览器预览模式（需桌面端启动真实监听）", "Browser preview mode (desktop required for live listener)")
+                  : tr("Rust axum 本地回环服务", "Rust axum loopback service")}
               </div>
             </div>
 
@@ -358,7 +368,7 @@ export function ModelGatewayHubModal() {
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                复制地址
+                {tr("复制地址", "Copy URL")}
               </button>
               <button
                 type="button"
@@ -368,11 +378,11 @@ export function ModelGatewayHubModal() {
               >
                 {gatewayStatus?.running ? (
                   <>
-                    <Square className="w-3 h-3 fill-current" /> 停止网关
+                    <Square className="w-3 h-3 fill-current" /> {tr("停止网关", "Stop Gateway")}
                   </>
                 ) : (
                   <>
-                    <Play className="w-3 h-3 fill-current" /> 启动网关
+                    <Play className="w-3 h-3 fill-current" /> {tr("启动网关", "Start Gateway")}
                   </>
                 )}
               </button>
@@ -381,10 +391,13 @@ export function ModelGatewayHubModal() {
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: "累计请求", val: String(gatewayStatus?.requestsServed ?? 0) },
-              { label: "平均延迟", val: `${gatewayStatus?.avgLatencyMs ?? 0} ms` },
-              { label: "故障切换", val: `${gatewayStatus?.failoverEvents ?? 0} 次` },
-              { label: "累计 Tokens", val: (gatewayStatus?.totalTokens ?? 0).toLocaleString() },
+              { label: tr("累计请求", "Requests"), val: String(gatewayStatus?.requestsServed ?? 0) },
+              { label: tr("平均延迟", "Avg Latency"), val: `${gatewayStatus?.avgLatencyMs ?? 0} ms` },
+              {
+                label: tr("故障切换", "Failovers"),
+                val: tr(`${gatewayStatus?.failoverEvents ?? 0} 次`, String(gatewayStatus?.failoverEvents ?? 0)),
+              },
+              { label: tr("累计 Tokens", "Total Tokens"), val: (gatewayStatus?.totalTokens ?? 0).toLocaleString() },
             ].map((stat) => (
               <div
                 key={stat.label}
@@ -404,10 +417,12 @@ export function ModelGatewayHubModal() {
             className="rounded-[var(--radius-md)] border p-4 space-y-3"
             style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
           >
-            <div className="text-body-sm font-semibold text-[var(--text-primary)]">监听与鉴权参数</div>
+            <div className="text-body-sm font-semibold text-[var(--text-primary)]">
+              {tr("监听与鉴权参数", "Listener & Auth Settings")}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <label className="block space-y-1">
-                <span className="text-footnote text-[var(--text-secondary)]">绑定地址</span>
+                <span className="text-footnote text-[var(--text-secondary)]">{tr("绑定地址", "Bind Host")}</span>
                 <input
                   type="text"
                   value={gwHost}
@@ -416,7 +431,7 @@ export function ModelGatewayHubModal() {
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-footnote text-[var(--text-secondary)]">监听端口</span>
+                <span className="text-footnote text-[var(--text-secondary)]">{tr("监听端口", "Port")}</span>
                 <input
                   type="number"
                   min={1024}
@@ -427,7 +442,7 @@ export function ModelGatewayHubModal() {
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-footnote text-[var(--text-secondary)]">本地访问令牌（留空不变）</span>
+                <span className="text-footnote text-[var(--text-secondary)]">{tr("本地访问令牌（留空不变）", "Local Token (blank to keep)")}</span>
                 <input
                   type="password"
                   value={gwKey}
@@ -444,20 +459,20 @@ export function ModelGatewayHubModal() {
                   checked={gwRequireAuth}
                   onChange={(e) => setGwRequireAuth(e.target.checked)}
                 />
-                强制校验本地访问令牌（Require Local Auth）
+                {tr("强制校验本地访问令牌（Require Local Auth）", "Require local auth token")}
               </label>
               <button type="submit" className="rw-btn rw-btn-primary">
-                保存网关配置
+                {tr("保存网关配置", "Save Gateway")}
               </button>
             </div>
           </form>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[
-              { id: "ps", title: "PowerShell 环境变量（Windows）", code: psSnippet },
-              { id: "bash", title: "Bash / Zsh 环境变量（macOS / Linux）", code: bashSnippet },
-              { id: "claude", title: "Claude Code settings.json 片段", code: claudeSnippet },
-              { id: "gemini", title: "Gemini CLI 环境变量", code: geminiSnippet },
+              { id: "ps", title: tr("PowerShell 环境变量（Windows）", "PowerShell Env (Windows)"), code: psSnippet },
+              { id: "bash", title: tr("Bash / Zsh 环境变量（macOS / Linux）", "Bash / Zsh Env (macOS / Linux)"), code: bashSnippet },
+              { id: "claude", title: tr("Claude Code settings.json 片段", "Claude Code settings.json"), code: claudeSnippet },
+              { id: "gemini", title: tr("Gemini CLI 环境变量", "Gemini CLI Env"), code: geminiSnippet },
             ].map((item) => (
               <div
                 key={item.id}
@@ -476,11 +491,11 @@ export function ModelGatewayHubModal() {
                   >
                     {copiedId === item.id ? (
                       <>
-                        <Check className="w-3 h-3 text-[var(--status-ok)]" /> 已复制
+                        <Check className="w-3 h-3 text-[var(--status-ok)]" /> {tr("已复制", "Copied")}
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3 h-3" /> 复制
+                        <Copy className="w-3 h-3" /> {tr("复制", "Copy")}
                       </>
                     )}
                   </button>
@@ -502,9 +517,12 @@ export function ModelGatewayHubModal() {
         <div className="flex-1 overflow-y-auto rw-scroll p-5 space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div>
-              <h2 className="text-body-sm font-semibold m-0">本机 Agent CLI / ACP</h2>
+              <h2 className="text-body-sm font-semibold m-0">{tr("本机 Agent CLI / ACP", "Local Agent CLI / ACP")}</h2>
               <p className="text-footnote text-[var(--text-muted)] mt-0.5 mb-0">
-                优先展示已安装的 Agent，支持 ACP 持久会话探测可用模型与推理强度。
+                {tr(
+                  "优先展示已安装的 Agent，支持 ACP 持久会话探测可用模型与推理强度。",
+                  "Shows installed agents first, with ACP session probing for models and reasoning effort."
+                )}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -514,18 +532,18 @@ export function ModelGatewayHubModal() {
                 className="rw-btn"
               >
                 <Plus className="w-3.5 h-3.5" />
-                添加自定义 Agent
+                {tr("添加自定义 Agent", "Add Custom Agent")}
               </button>
               <button
                 type="button"
                 onClick={async () => {
                   await Promise.all([refreshAcpAgents(), refreshClis()]);
-                  notify("info", "已重新探测本机 Agent CLI / ACP");
+                  notify("info", tr("已重新探测本机 Agent CLI / ACP", "Re-probed local Agent CLI / ACP"));
                 }}
                 className="rw-btn"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                重新探测
+                {tr("重新探测", "Rescan")}
               </button>
             </div>
           </div>
@@ -539,7 +557,7 @@ export function ModelGatewayHubModal() {
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                  添加自定义 Agent CLI / ACP
+                  {tr("添加自定义 Agent CLI / ACP", "Add Custom Agent CLI / ACP")}
                 </div>
                 <button
                   type="button"
@@ -553,7 +571,7 @@ export function ModelGatewayHubModal() {
                   className="rw-btn rw-btn-ghost text-caption py-1 px-2"
                 >
                   <Zap className="w-3 h-3 text-[var(--accent-primary)]" />
-                  填入 DeepSeek Harness ACP
+                  {tr("填入 DeepSeek Harness ACP", "Fill DeepSeek Harness ACP")}
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -562,7 +580,7 @@ export function ModelGatewayHubModal() {
                   required
                   value={customCliName}
                   onChange={(e) => setCustomCliName(e.target.value)}
-                  placeholder="显示名称 *"
+                  placeholder={tr("显示名称 *", "Display name *")}
                   className="rw-input text-footnote"
                 />
                 <input
@@ -570,7 +588,7 @@ export function ModelGatewayHubModal() {
                   required
                   value={customCliExe}
                   onChange={(e) => setCustomCliExe(e.target.value)}
-                  placeholder="可执行命令 *"
+                  placeholder={tr("可执行命令 *", "Executable *")}
                   className="rw-input font-mono-code text-footnote"
                 />
                 <select
@@ -578,7 +596,7 @@ export function ModelGatewayHubModal() {
                   onChange={(e) => setCustomCliTransport(e.target.value as "cli" | "acp")}
                   className="rw-input text-footnote"
                 >
-                  <option value="cli">CLI 子进程</option>
+                  <option value="cli">{tr("CLI 子进程", "CLI Subprocess")}</option>
                   <option value="acp">ACP（JSON-RPC stdio）</option>
                 </select>
               </div>
@@ -587,14 +605,14 @@ export function ModelGatewayHubModal() {
                   type="text"
                   value={customCliArgs}
                   onChange={(e) => setCustomCliArgs(e.target.value)}
-                  placeholder="默认启动参数（空格分隔）"
+                  placeholder={tr("默认启动参数（空格分隔）", "Default args (space-separated)")}
                   className="rw-input font-mono-code text-footnote sm:col-span-2"
                 />
                 <input
                   type="text"
                   value={customCliVersionArgs}
                   onChange={(e) => setCustomCliVersionArgs(e.target.value)}
-                  placeholder="版本参数（如 --version）"
+                  placeholder={tr("版本参数（如 --version）", "Version flag (e.g., --version)")}
                   className="rw-input font-mono-code text-footnote"
                 />
               </div>
@@ -604,11 +622,11 @@ export function ModelGatewayHubModal() {
                   onClick={() => setCustomFormOpen(false)}
                   className="rw-btn rw-btn-ghost"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
                 <button type="submit" disabled={savingCustomCli} className="rw-btn rw-btn-primary">
                   <Check className="w-3.5 h-3.5" />
-                  {savingCustomCli ? "保存中..." : "保存 Agent"}
+                  {savingCustomCli ? tr("保存中...", "Saving...") : tr("保存 Agent", "Save Agent")}
                 </button>
               </div>
             </form>
@@ -622,8 +640,8 @@ export function ModelGatewayHubModal() {
                 style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
               >
                 {isTauri
-                  ? "当前未检测到已安装的本机 Coding CLI / ACP Agent，可展开下方查看安装命令。"
-                  : "需在 Tauri 桌面端探测本机 Agent。"}
+                  ? tr("当前未检测到已安装的本机 Coding CLI / ACP Agent，可展开下方查看安装命令。", "No local Coding CLI / ACP agents detected. Expand below to view install commands.")
+                  : tr("需在 Tauri 桌面端探测本机 Agent。", "Desktop app required to detect local agents.")}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -666,12 +684,16 @@ export function ModelGatewayHubModal() {
                           className="rw-btn text-caption py-0.5 px-2 shrink-0"
                         >
                           <RefreshCw className={`w-3 h-3 ${isProbing ? "animate-spin" : ""}`} />
-                          {isProbing ? "探测中" : opts ? `${modelCount} 模型` : "探测"}
+                          {isProbing
+                            ? tr("探测中", "Probing")
+                            : opts
+                              ? tr(`${modelCount} 模型`, `${modelCount} models`)
+                              : tr("探测", "Probe")}
                         </button>
                       </div>
                       {opts && (
                         <div className="text-micro font-mono-code text-[var(--text-muted)]">
-                          已探测 {modelCount} 个模型 · {modeCount} 种模式
+                          {tr(`已探测 ${modelCount} 个模型 · ${modeCount} 种模式`, `Detected ${modelCount} models · ${modeCount} modes`)}
                         </div>
                       )}
                     </div>
@@ -699,7 +721,7 @@ export function ModelGatewayHubModal() {
                             className="px-1.5 rounded-[var(--radius-xs)] text-micro font-mono-code"
                             style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
                           >
-                            v{cli.version || "就绪"}
+                            v{cli.version || tr("就绪", "ready")}
                           </span>
                         </div>
                         <div className="text-caption font-mono-code text-[var(--text-muted)] truncate">
@@ -714,14 +736,14 @@ export function ModelGatewayHubModal() {
                               onClick={() => void handleDeleteCustomCli(cli.id)}
                               className="rw-btn rw-btn-danger py-0.5 px-2 text-caption"
                             >
-                              删
+                              {tr("删", "Del")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteCliId(null)}
                               className="rw-btn rw-btn-ghost py-0.5 px-1.5 text-caption"
                             >
-                              取消
+                              {tr("取消", "Cancel")}
                             </button>
                           </div>
                         ) : (
@@ -729,7 +751,7 @@ export function ModelGatewayHubModal() {
                             type="button"
                             onClick={() => setConfirmDeleteCliId(cli.id)}
                             className="rw-btn rw-btn-ghost p-1 text-[var(--status-err)] shrink-0"
-                            title="删除自定义 Agent"
+                            title={tr("删除自定义 Agent", "Delete custom agent")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -755,7 +777,12 @@ export function ModelGatewayHubModal() {
                   <ChevronDown className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {showMissingAgents ? "收起未安装 Agent" : `显示其余 ${missingAcp.length + missingClis.length} 个未安装 Agent`}
+                  {showMissingAgents
+                    ? tr("收起未安装 Agent", "Hide not-installed agents")
+                    : tr(
+                        `显示其余 ${missingAcp.length + missingClis.length} 个未安装 Agent`,
+                        `Show ${missingAcp.length + missingClis.length} not-installed agents`
+                      )}
                 </span>
               </button>
 
@@ -805,7 +832,7 @@ export function ModelGatewayHubModal() {
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
-                            复制命令
+                            {tr("复制命令", "Copy command")}
                           </button>
                         )}
                         {item.isCustom && (
@@ -813,7 +840,7 @@ export function ModelGatewayHubModal() {
                             type="button"
                             onClick={() => void handleDeleteCustomCli(item.rawId)}
                             className="rw-btn rw-btn-ghost p-1 text-[var(--status-err)]"
-                            title="删除自定义 Agent"
+                            title={tr("删除自定义 Agent", "Delete custom agent")}
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   FailoverGroupDto,
@@ -26,10 +27,13 @@ import type {
 } from "@/types/riffwave";
 import { badgeForProvider, isLocalProviderUrl } from "./providerCatalog";
 
-const DEFAULT_REDACT_SAMPLE =
+const DEFAULT_REDACT_SAMPLE_ZH =
   "OPENAI_API_KEY=sk-proj-1234567890abcdefghij1234567890\nDATABASE_URL=postgres://admin:supersecret@db.prod.local:5432/app\n# 请帮我检查这个连接配置是否安全";
+const DEFAULT_REDACT_SAMPLE_EN =
+  "OPENAI_API_KEY=sk-proj-1234567890abcdefghij1234567890\nDATABASE_URL=postgres://admin:supersecret@db.prod.local:5432/app\n# Please check if this connection config is safe";
 
 export function RoutingTopologyTab() {
+  const { tr } = useI18n();
   const {
     providers,
     gatewayStatus,
@@ -55,7 +59,9 @@ export function RoutingTopologyTab() {
 
   // Interactive redaction dry-run playground
   const [testerOpen, setTesterOpen] = useState(false);
-  const [sampleText, setSampleText] = useState(DEFAULT_REDACT_SAMPLE);
+  const [sampleText, setSampleText] = useState(() =>
+    tr(DEFAULT_REDACT_SAMPLE_ZH, DEFAULT_REDACT_SAMPLE_EN)
+  );
   const [previewResult, setPreviewResult] = useState<RedactionPreviewDto | null>(null);
   const [testingRedact, setTestingRedact] = useState(false);
 
@@ -120,7 +126,9 @@ export function RoutingTopologyTab() {
         setSmartCooldown(patch.enableSmartCooldown);
         notify(
           "success",
-          patch.enableSmartCooldown ? "已开启智能熔断与限流冷却" : "已关闭智能熔断冷却"
+          patch.enableSmartCooldown
+            ? tr("已开启智能熔断与限流冷却", "Enabled smart circuit breaker & rate-limit cooldown")
+            : tr("已关闭智能熔断冷却", "Disabled smart cooldown")
         );
       }
       if (patch.enableSecretRedaction !== undefined) {
@@ -128,12 +136,12 @@ export function RoutingTopologyTab() {
         notify(
           "success",
           patch.enableSecretRedaction
-            ? "已开启本地隐私脱敏护盾（密钥不出本机）"
-            : "已关闭本地隐私脱敏护盾"
+            ? tr("已开启本地隐私脱敏护盾（密钥不出本机）", "Enabled local privacy redaction shield (secrets never leave device)")
+            : tr("已关闭本地隐私脱敏护盾", "Disabled local privacy redaction shield")
         );
       }
     } catch (err) {
-      notify("error", "更新护盾配置失败", String(err));
+      notify("error", tr("更新护盾配置失败", "Failed to update shield settings"), String(err));
     }
   };
 
@@ -143,9 +151,14 @@ export function RoutingTopologyTab() {
       const map: Record<string, ProviderHealthDto> = {};
       for (const p of snap.providers) map[p.providerId] = p;
       setHealthMap(map);
-      notify("success", providerId ? "已重置该线路健康状态" : "已重置全部线路熔断与冷却状态");
+      notify(
+        "success",
+        providerId
+          ? tr("已重置该线路健康状态", "Reset route health state")
+          : tr("已重置全部线路熔断与冷却状态", "Reset all route circuit breakers and cooldowns")
+      );
     } catch (err) {
-      notify("error", "重置失败", String(err));
+      notify("error", tr("重置失败", "Reset failed"), String(err));
     }
   };
 
@@ -155,7 +168,7 @@ export function RoutingTopologyTab() {
       const res = await riffwaveApi.previewRedaction(sampleText);
       setPreviewResult(res);
     } catch (err) {
-      notify("error", "脱敏测试失败", String(err));
+      notify("error", tr("脱敏测试失败", "Redaction test failed"), String(err));
     } finally {
       setTestingRedact(false);
     }
@@ -167,9 +180,9 @@ export function RoutingTopologyTab() {
       const next = !(gatewayStatus?.running ?? false);
       await riffwaveApi.toggleGateway(next, gatewayStatus?.port ?? 17425);
       await refreshGatewayStatus();
-      notify("success", next ? "本地网关已启动" : "本地网关已停止");
+      notify("success", next ? tr("本地网关已启动", "Local gateway started") : tr("本地网关已停止", "Local gateway stopped"));
     } catch (err) {
-      notify("warn", "切换网关失败", err instanceof Error ? err.message : String(err));
+      notify("warn", tr("切换网关失败", "Failed to toggle gateway"), err instanceof Error ? err.message : String(err));
     } finally {
       setTogglingGw(false);
     }
@@ -183,50 +196,60 @@ export function RoutingTopologyTab() {
       await refreshGatewayStatus();
       notify(
         "success",
-        groupId ? "已启用为默认故障转移路由组" : "已切回单供应商默认路由"
+        groupId
+          ? tr("已启用为默认故障转移路由组", "Set as default failover group")
+          : tr("已切回单供应商默认路由", "Switched back to single-provider default route")
       );
     } catch (err) {
-      notify("error", "切换默认路由组失败", String(err));
+      notify("error", tr("切换默认路由组失败", "Failed to switch default routing group"), String(err));
     }
   };
 
   const handleAddGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!groupName.trim() || groupSelectedIds.length === 0) {
-      notify("warn", "请输入组名并至少勾选 1 个供应商");
+      notify("warn", tr("请输入组名并至少勾选 1 个供应商", "Enter a group name and select at least 1 provider"));
       return;
     }
     const codes = groupRetryCodes
       .split(/[,\s]+/)
       .map((s) => Number(s.trim()))
       .filter((n) => Number.isFinite(n) && n >= 400 && n <= 599);
-    const next = await riffwaveApi.upsertFailoverGroup({
-      id: "",
-      name: groupName.trim(),
-      targets: groupSelectedIds.map((pid, idx) => ({
-        providerId: pid,
-        priority: idx + 1,
-      })),
-      retryOnStatus: codes.length > 0 ? codes : [408, 429, 500, 502, 503, 504],
-    });
-    setFailoverGroups(next);
-    setGroupName("");
-    setGroupSelectedIds([]);
-    notify("success", "已创建故障转移组");
+    try {
+      const next = await riffwaveApi.upsertFailoverGroup({
+        id: "",
+        name: groupName.trim(),
+        targets: groupSelectedIds.map((pid, idx) => ({
+          providerId: pid,
+          priority: idx + 1,
+        })),
+        retryOnStatus: codes.length > 0 ? codes : [408, 429, 500, 502, 503, 504],
+      });
+      setFailoverGroups(next);
+      setGroupName("");
+      setGroupSelectedIds([]);
+      notify("success", tr("已创建故障转移组", "Created failover group"));
+    } catch (err) {
+      notify("error", tr("创建故障转移组失败", "Failed to create failover group"), err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleAddAlias = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!aliasName.trim() || !aliasTargetModel.trim()) return;
-    const next = await riffwaveApi.upsertAlias({
-      alias: aliasName.trim(),
-      providerId: aliasProviderId || null,
-      targetModel: aliasTargetModel.trim(),
-    });
-    setAliases(next);
-    setAliasName("");
-    setAliasTargetModel("");
-    notify("success", "已添加模型别名映射");
+    try {
+      const next = await riffwaveApi.upsertAlias({
+        alias: aliasName.trim(),
+        providerId: aliasProviderId || null,
+        targetModel: aliasTargetModel.trim(),
+      });
+      setAliases(next);
+      setAliasName("");
+      setAliasTargetModel("");
+      notify("success", tr("已添加模型别名映射", "Added model alias mapping"));
+    } catch (err) {
+      notify("error", tr("添加模型别名失败", "Failed to add model alias"), err instanceof Error ? err.message : String(err));
+    }
   };
 
   return (
@@ -240,7 +263,7 @@ export function RoutingTopologyTab() {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-[var(--accent-primary)]" />
             <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-              RiffWave 智能护盾（错误防护与隐私脱敏）
+              {tr("RiffWave 智能护盾（错误防护与隐私脱敏）", "RiffWave Smart Shield (Resilience & Redaction)")}
             </span>
             {redactionsTotal > 0 && (
               <span
@@ -250,7 +273,7 @@ export function RoutingTopologyTab() {
                   color: "var(--status-ok)",
                 }}
               >
-                已拦截 {redactionsTotal} 处敏感值
+                {tr(`已拦截 ${redactionsTotal} 处敏感值`, `Redacted ${redactionsTotal} secrets`)}
               </span>
             )}
           </div>
@@ -262,7 +285,7 @@ export function RoutingTopologyTab() {
                 className="rw-btn py-0.5 px-2 text-caption"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>重置全部冷却 ({trippedCount})</span>
+                <span>{tr(`重置全部冷却 (${trippedCount})`, `Reset All (${trippedCount})`)}</span>
               </button>
             )}
             <button
@@ -271,7 +294,7 @@ export function RoutingTopologyTab() {
               className="rw-btn py-0.5 px-2 text-caption"
             >
               <FlaskConical className="w-3 h-3 text-[var(--accent-primary)]" />
-              <span>{testerOpen ? "收起脱敏测试" : "脱敏试一试"}</span>
+              <span>{testerOpen ? tr("收起脱敏测试", "Hide Redaction Test") : tr("脱敏试一试", "Test Redaction")}</span>
             </button>
           </div>
         </div>
@@ -283,14 +306,17 @@ export function RoutingTopologyTab() {
           >
             <div className="min-w-0 space-y-0.5">
               <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                智能熔断与限流冷却
+                {tr("智能熔断与限流冷却", "Smart Circuit Breaker & Cooldown")}
               </div>
               <div className="text-caption text-[var(--text-muted)]">
-                401 密钥失效自动挂起，429 遵循 Retry-After 倒计时冷却并自动切换健康线路。
+                {tr(
+                  "401 密钥失效自动挂起，429 遵循 Retry-After 倒计时冷却并自动切换健康线路。",
+                  "Auto-suspends 401 auth failures and honors 429 Retry-After cooldowns while failing over to healthy routes."
+                )}
               </div>
             </div>
             <Switch
-              ariaLabel="智能熔断与限流冷却"
+              ariaLabel={tr("智能熔断与限流冷却", "Smart circuit breaker and cooldown")}
               checked={smartCooldown}
               onChange={(v) => void handleToggleShieldOption({ enableSmartCooldown: v })}
             />
@@ -302,14 +328,17 @@ export function RoutingTopologyTab() {
           >
             <div className="min-w-0 space-y-0.5">
               <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                本地隐私脱敏护盾（可逆占位符）
+                {tr("本地隐私脱敏护盾（可逆占位符）", "Local Privacy Redaction Shield")}
               </div>
               <div className="text-caption text-[var(--text-muted)]">
-                请求发出前在 Rust 本地将 API Key / PEM / DB 密码替换为占位符，流式回复自动还原。
+                {tr(
+                  "请求发出前在 Rust 本地将 API Key / PEM / DB 密码替换为占位符，流式回复自动还原。",
+                  "Replaces API keys, PEMs, and DB passwords with reversible placeholders locally in Rust before sending."
+                )}
               </div>
             </div>
             <Switch
-              ariaLabel="本地隐私脱敏护盾"
+              ariaLabel={tr("本地隐私脱敏护盾", "Local privacy redaction shield")}
               checked={secretRedaction}
               onChange={(v) => void handleToggleShieldOption({ enableSecretRedaction: v })}
             />
@@ -323,7 +352,10 @@ export function RoutingTopologyTab() {
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-[var(--text-secondary)]">
-                输入示例文本（含 API Key / 数据库密码 / .env 秘钥），验证脱敏与还原效果：
+                {tr(
+                  "输入示例文本（含 API Key / 数据库密码 / .env 秘钥），验证脱敏与还原效果：",
+                  "Enter sample text (API keys, DB passwords, .env secrets) to preview redaction:"
+                )}
               </span>
               <button
                 type="button"
@@ -331,7 +363,7 @@ export function RoutingTopologyTab() {
                 onClick={() => void handleRunRedactPreview()}
                 className="rw-btn rw-btn-primary py-0.5 px-2.5 text-caption shrink-0"
               >
-                {testingRedact ? "检测中…" : "立即检测"}
+                {testingRedact ? tr("检测中…", "Scanning…") : tr("立即检测", "Run Test")}
               </button>
             </div>
             <textarea
@@ -347,7 +379,10 @@ export function RoutingTopologyTab() {
                   style={{ backgroundColor: "var(--code-bg)", borderColor: "var(--code-border)" }}
                 >
                   <div className="text-micro font-semibold text-[var(--code-muted)]">
-                    发往外部厂商的脱敏结果（命中 {previewResult.matches.length} 处）
+                    {tr(
+                      `发往外部厂商的脱敏结果（命中 ${previewResult.matches.length} 处）`,
+                      `Outbound Redacted Payload (${previewResult.matches.length} matched)`
+                    )}
                   </div>
                   <pre className="text-caption font-mono-code whitespace-pre-wrap break-all m-0" style={{ color: "var(--code-text)" }}>
                     {previewResult.redactedText}
@@ -358,10 +393,12 @@ export function RoutingTopologyTab() {
                   style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                 >
                   <div className="text-micro font-semibold text-[var(--text-muted)]">
-                    识别清单（不落盘原值）
+                    {tr("识别清单（不落盘原值）", "Detected Matches (raw values never persisted)")}
                   </div>
                   {previewResult.matches.length === 0 ? (
-                    <div className="text-caption text-[var(--text-muted)]">未检测到高置信度敏感凭据。</div>
+                    <div className="text-caption text-[var(--text-muted)]">
+                      {tr("未检测到高置信度敏感凭据。", "No high-confidence credentials detected.")}
+                    </div>
                   ) : (
                     <div className="space-y-1">
                       {previewResult.matches.map((m, idx) => (
@@ -393,12 +430,12 @@ export function RoutingTopologyTab() {
               }}
             />
             <span className="text-body-sm font-semibold text-[var(--text-primary)]">
-              实时路由拓扑
+              {tr("实时路由拓扑", "Live Routing Topology")}
             </span>
             <span className="text-caption text-[var(--text-muted)]">
               {activeGroup
-                ? `当前策略：故障转移组「${activeGroup.name}」`
-                : "当前策略：按默认供应商与优先级直连"}
+                ? tr(`当前策略：故障转移组「${activeGroup.name}」`, `Policy: Failover group "${activeGroup.name}"`)
+                : tr("当前策略：按默认供应商与优先级直连", "Policy: Default provider & priority order")}
             </span>
           </div>
           <button
@@ -407,7 +444,7 @@ export function RoutingTopologyTab() {
             className="rw-btn rw-btn-ghost py-0.5 px-2 text-caption"
           >
             <RefreshCw className="w-3 h-3" />
-            刷新状态
+            {tr("刷新状态", "Refresh")}
           </button>
         </div>
 
@@ -419,7 +456,7 @@ export function RoutingTopologyTab() {
               style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
             >
               <div className="font-semibold text-[var(--text-primary)]">AI Studio</div>
-              <div className="text-micro text-[var(--text-muted)]">内置多协议工作台</div>
+              <div className="text-micro text-[var(--text-muted)]">{tr("内置多协议工作台", "Built-in multi-protocol workbench")}</div>
             </div>
             {installedAgents.slice(0, 3).map((agent) => (
               <div
@@ -428,7 +465,7 @@ export function RoutingTopologyTab() {
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
                 <div className="font-medium text-[var(--text-primary)] truncate">{agent.name}</div>
-                <div className="text-micro text-[var(--text-muted)]">官方 CLI 订阅</div>
+                <div className="text-micro text-[var(--text-muted)]">{tr("官方 CLI 订阅", "Official CLI subscription")}</div>
               </div>
             ))}
           </div>
@@ -450,7 +487,9 @@ export function RoutingTopologyTab() {
               <Cpu className="w-4 h-4 text-[var(--accent-primary)]" />
             </div>
             <div className="space-y-0.5">
-              <div className="text-footnote font-semibold text-[var(--text-primary)]">RiffWave 网关</div>
+              <div className="text-footnote font-semibold text-[var(--text-primary)]">
+                {tr("RiffWave 网关", "RiffWave Gateway")}
+              </div>
               <div className="text-micro font-mono-code text-[var(--text-muted)]">
                 {gatewayStatus?.host ?? "127.0.0.1"}:{gatewayStatus?.port ?? 17425}
               </div>
@@ -465,11 +504,11 @@ export function RoutingTopologyTab() {
             >
               {gatewayStatus?.running ? (
                 <>
-                  <Square className="w-2.5 h-2.5 fill-current" /> 停止
+                  <Square className="w-2.5 h-2.5 fill-current" /> {tr("停止", "Stop")}
                 </>
               ) : (
                 <>
-                  <Play className="w-2.5 h-2.5 fill-current" /> 启动
+                  <Play className="w-2.5 h-2.5 fill-current" /> {tr("启动", "Start")}
                 </>
               )}
             </button>
@@ -484,7 +523,7 @@ export function RoutingTopologyTab() {
                 className="rounded-[var(--radius-sm)] border border-dashed p-3 text-center text-caption text-[var(--text-muted)]"
                 style={{ borderColor: "var(--border-default)" }}
               >
-                暂无已启用供应商，请前往「供应商」页签添加
+                {tr("暂无已启用供应商，请前往「供应商」页签添加", "No enabled providers yet. Add one in the Providers tab.")}
               </div>
             ) : (
               enabledProviders.slice(0, 6).map((p) => {
@@ -496,15 +535,15 @@ export function RoutingTopologyTab() {
                     ? p.avgLatencyMs > 0
                       ? `${p.avgLatencyMs}ms`
                       : isLocalProviderUrl(p.baseUrl) && !p.hasApiKey
-                        ? "本地免密"
+                        ? tr("本地免密", "Local")
                         : p.hasApiKey
                           ? `${p.keyCount} Key`
-                          : "未填 Key"
+                          : tr("未填 Key", "No Key")
                     : h.state === "auth_failed"
-                      ? "密钥失效"
+                      ? tr("密钥失效", "Auth Failed")
                       : h.state === "quota_exhausted"
-                        ? `额度不足 ${h.cooldownRemainingSecs}s`
-                        : `冷却 ${h.cooldownRemainingSecs}s`;
+                        ? tr(`额度不足 ${h.cooldownRemainingSecs}s`, `Quota ${h.cooldownRemainingSecs}s`)
+                        : tr(`冷却 ${h.cooldownRemainingSecs}s`, `Cooling ${h.cooldownRemainingSecs}s`);
                 const stateColor =
                   !h || h.state === "healthy"
                     ? "var(--text-muted)"
@@ -548,7 +587,7 @@ export function RoutingTopologyTab() {
                           type="button"
                           onClick={() => void handleResetHealth(p.id)}
                           className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          title="重置该线路冷却/熔断状态"
+                          title={tr("重置该线路冷却/熔断状态", "Reset route cooldown/circuit state")}
                         >
                           <RotateCcw className="w-3 h-3" />
                         </button>
@@ -564,11 +603,13 @@ export function RoutingTopologyTab() {
         {/* Recent Decision Trace Strip */}
         {traces.length > 0 && (
           <div className="pt-2.5 border-t space-y-1" style={{ borderColor: "var(--border-subtle)" }}>
-            <div className="text-micro font-semibold text-[var(--text-muted)]">最近路由决策</div>
+            <div className="text-micro font-semibold text-[var(--text-muted)]">
+              {tr("最近路由决策", "Recent Routing Decisions")}
+            </div>
             <div className="space-y-1">
-              {traces.slice(0, 4).map((tr) => (
+              {traces.slice(0, 4).map((trace) => (
                 <div
-                  key={tr.id}
+                  key={trace.id}
                   className="text-caption flex items-center justify-between gap-2 px-2 py-1 rounded-[var(--radius-xs)]"
                   style={{ backgroundColor: "var(--bg-elevated)" }}
                 >
@@ -576,17 +617,17 @@ export function RoutingTopologyTab() {
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                       style={{
-                        backgroundColor: tr.succeeded ? "var(--status-ok)" : "var(--status-err)",
+                        backgroundColor: trace.succeeded ? "var(--status-ok)" : "var(--status-err)",
                       }}
                     />
                     <span className="font-mono-code text-[var(--text-secondary)] truncate">
-                      {tr.requestedModel}
+                      {trace.requestedModel}
                     </span>
                     <span className="text-[var(--text-muted)]">→</span>
                     <span className="font-medium text-[var(--text-primary)] truncate">
-                      {tr.providerLabel}
+                      {trace.providerLabel}
                     </span>
-                    {tr.failoverAttempt > 0 && (
+                    {trace.failoverAttempt > 0 && (
                       <span
                         className="px-1 rounded-[var(--radius-xs)] text-micro shrink-0"
                         style={{
@@ -594,12 +635,12 @@ export function RoutingTopologyTab() {
                           color: "var(--status-warn)",
                         }}
                       >
-                        故障切换 #{tr.failoverAttempt}
+                        {tr(`故障切换 #${trace.failoverAttempt}`, `Failover #${trace.failoverAttempt}`)}
                       </span>
                     )}
                   </div>
                   <span className="font-mono-code text-micro text-[var(--text-muted)] shrink-0 tabular-nums">
-                    {tr.latencyMs} ms
+                    {trace.latencyMs} ms
                   </span>
                 </div>
               ))}
@@ -615,10 +656,13 @@ export function RoutingTopologyTab() {
           <div>
             <h2 className="text-body-sm font-semibold m-0 flex items-center gap-1.5">
               <Activity className="w-4 h-4 text-[var(--accent-primary)]" />
-              故障转移组（自动接力）
+              {tr("故障转移组（自动接力）", "Failover Groups (Auto-Fallback)")}
             </h2>
             <p className="text-footnote text-[var(--text-muted)] mt-0.5 mb-0">
-              上游返回 401 / 402 / 429 限流或 5xx 时，按顺序自动切到下一可用供应商。
+              {tr(
+                "上游返回 401 / 402 / 429 限流或 5xx 时，按顺序自动切到下一可用供应商。",
+                "Automatically falls back in priority order on upstream 401, 402, 429, or 5xx responses."
+              )}
             </p>
           </div>
 
@@ -631,16 +675,16 @@ export function RoutingTopologyTab() {
               type="text"
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
-              placeholder="转移组名称（如：主力编码高可用链）"
+              placeholder={tr("转移组名称（如：主力编码高可用链）", "Group name (e.g., Primary Coding HA)")}
               className="rw-input w-full"
             />
             <div className="space-y-1">
               <div className="text-caption text-[var(--text-muted)]">
-                勾选参与接力的供应商（按勾选顺序）：
+                {tr("勾选参与接力的供应商（按勾选顺序）：", "Select providers in fallback order:")}
               </div>
               {providers.length === 0 ? (
                 <div className="text-footnote text-[var(--text-muted)]">
-                  请先在「供应商」页签添加供应商。
+                  {tr("请先在「供应商」页签添加供应商。", "Add providers in the Providers tab first.")}
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
@@ -678,12 +722,12 @@ export function RoutingTopologyTab() {
               type="text"
               value={groupRetryCodes}
               onChange={(e) => setGroupRetryCodes(e.target.value)}
-              placeholder="触发状态码：408, 429, 500, 502, 503, 504"
+              placeholder={tr("触发状态码：408, 429, 500, 502, 503, 504", "Retry status codes: 408, 429, 500, 502, 503, 504")}
               className="rw-input w-full font-mono-code text-footnote"
             />
             <button type="submit" className="rw-btn rw-btn-primary w-full">
               <Plus className="w-3.5 h-3.5" />
-              创建故障转移组
+              {tr("创建故障转移组", "Create Failover Group")}
             </button>
           </form>
 
@@ -712,7 +756,7 @@ export function RoutingTopologyTab() {
                             color: "var(--accent-primary)",
                           }}
                         >
-                          生效中
+                          {tr("生效中", "Active")}
                         </span>
                       )}
                     </div>
@@ -729,7 +773,7 @@ export function RoutingTopologyTab() {
                       className="rw-btn py-0.5 px-2 text-caption"
                     >
                       <Zap className="w-3 h-3" />
-                      {isActive ? "取消默认" : "设为默认"}
+                      {isActive ? tr("取消默认", "Unset Default") : tr("设为默认", "Set Default")}
                     </button>
                     <button
                       type="button"
@@ -737,10 +781,10 @@ export function RoutingTopologyTab() {
                         const next = await riffwaveApi.deleteFailoverGroup(g.id);
                         setFailoverGroups(next);
                         if (isActive) await handleActivateGroup(null);
-                        notify("info", "已删除故障转移组");
+                        notify("info", tr("已删除故障转移组", "Deleted failover group"));
                       }}
                       className="rw-btn rw-btn-ghost p-1 text-[var(--status-err)]"
-                      aria-label="删除故障转移组"
+                      aria-label={tr("删除故障转移组", "Delete failover group")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -756,10 +800,13 @@ export function RoutingTopologyTab() {
           <div>
             <h2 className="text-body-sm font-semibold m-0 flex items-center gap-1.5">
               <GitBranch className="w-4 h-4 text-[var(--accent-primary)]" />
-              模型别名映射（Model Aliases）
+              {tr("模型别名映射（Model Aliases）", "Model Aliases")}
             </h2>
             <p className="text-footnote text-[var(--text-muted)] mt-0.5 mb-0">
-              将外部 CLI 请求的模型名（如 `claude-sonnet`）无感重定向到指定供应商和模型。
+              {tr(
+                "将外部 CLI 请求的模型名（如 `claude-sonnet`）无感重定向到指定供应商和模型。",
+                "Transparently redirect external CLI model names (e.g. `claude-sonnet`) to a target provider and model."
+              )}
             </p>
           </div>
 
@@ -772,7 +819,7 @@ export function RoutingTopologyTab() {
               type="text"
               value={aliasName}
               onChange={(e) => setAliasName(e.target.value)}
-              placeholder="请求别名（如：fast-coder）"
+              placeholder={tr("请求别名（如：fast-coder）", "Requested alias (e.g., fast-coder)")}
               className="rw-input w-full font-mono-code"
             />
             <select
@@ -780,7 +827,7 @@ export function RoutingTopologyTab() {
               onChange={(e) => setAliasProviderId(e.target.value)}
               className="rw-input w-full"
             >
-              <option value="">自动匹配已启用供应商</option>
+              <option value="">{tr("自动匹配已启用供应商", "Auto-match enabled providers")}</option>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -791,12 +838,12 @@ export function RoutingTopologyTab() {
               type="text"
               value={aliasTargetModel}
               onChange={(e) => setAliasTargetModel(e.target.value)}
-              placeholder="映射目标模型（如：deepseek-chat）"
+              placeholder={tr("映射目标模型（如：deepseek-chat）", "Target model (e.g., deepseek-chat)")}
               className="rw-input w-full font-mono-code"
             />
             <button type="submit" className="rw-btn rw-btn-primary w-full">
               <Plus className="w-3.5 h-3.5" />
-              保存别名规则
+              {tr("保存别名规则", "Save Alias Rule")}
             </button>
           </form>
 
@@ -817,10 +864,10 @@ export function RoutingTopologyTab() {
                   onClick={async () => {
                     const next = await riffwaveApi.deleteAlias(a.alias);
                     setAliases(next);
-                    notify("info", "已移除别名规则");
+                    notify("info", tr("已移除别名规则", "Removed alias rule"));
                   }}
                   className="rw-btn rw-btn-ghost p-1 text-[var(--status-err)]"
-                  aria-label="删除别名"
+                  aria-label={tr("删除别名", "Delete alias")}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

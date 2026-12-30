@@ -21,6 +21,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
   AgentStatusDto,
@@ -65,6 +66,7 @@ export function HostEditorModal({
   onDelete,
   onMaybeHostKeyError,
 }: HostEditorModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const hopListRef = useRef<HTMLOListElement>(null);
@@ -248,9 +250,9 @@ export function HostEditorModal({
   const describeHop = useCallback(
     (id: string) => {
       const found = hostById.get(id);
-      return found ? found.name : `未知节点 (${id})`;
+      return found ? found.name : tr(`未知节点 (${id})`, `Unknown host (${id})`);
     },
-    [hostById]
+    [hostById, tr]
   );
 
   const moveHop = useCallback(
@@ -265,7 +267,12 @@ export function HostEditorModal({
         return next;
       });
 
-      announce(`已将跳板机「${describeHop(movedId)}」移动至第 ${to + 1} 跳`);
+      announce(
+        tr(
+          `已将跳板机「${describeHop(movedId)}」移动至第 ${to + 1} 跳`,
+          `Moved jump host "${describeHop(movedId)}" to hop ${to + 1}`
+        )
+      );
 
       if (focusMode) {
         requestAnimationFrame(() => {
@@ -289,7 +296,7 @@ export function HostEditorModal({
         });
       }
     },
-    [announce, describeHop, jumpHostIds]
+    [announce, describeHop, jumpHostIds, tr]
   );
 
   const computeDropSpot = useCallback(
@@ -355,10 +362,10 @@ export function HostEditorModal({
       if (commit && dropIndex !== fromIndex) {
         moveHop(fromIndex, dropIndex);
       } else if (!commit) {
-        announce("已取消跳板机排序");
+        announce(tr("已取消跳板机排序", "Cancelled jump host reordering"));
       }
     },
-    [announce, moveHop]
+    [announce, moveHop, tr]
   );
 
   useEffect(() => {
@@ -435,14 +442,24 @@ export function HostEditorModal({
 
   const handleAddHop = () => {
     if (jumpHostIds.length >= MAX_JUMP_HOPS) {
-      setErrorMsg(`跳板机链最多支持 ${MAX_JUMP_HOPS} 跳。`);
+      setErrorMsg(
+        tr(
+          `跳板机链最多支持 ${MAX_JUMP_HOPS} 跳。`,
+          `Jump host chain supports at most ${MAX_JUMP_HOPS} hops.`
+        )
+      );
       return;
     }
     const candidateId = newHopSelection || availableToAdd[0]?.id;
     if (!candidateId || jumpHostIds.includes(candidateId)) return;
     setJumpHostIds((prev) => [...prev, candidateId]);
     setNewHopSelection("");
-    announce(`已添加跳板机「${describeHop(candidateId)}」为第 ${jumpHostIds.length + 1} 跳`);
+    announce(
+      tr(
+        `已添加跳板机「${describeHop(candidateId)}」为第 ${jumpHostIds.length + 1} 跳`,
+        `Added jump host "${describeHop(candidateId)}" as hop ${jumpHostIds.length + 1}`
+      )
+    );
   };
 
   const buildDto = (): HostProfileDto | string => {
@@ -451,16 +468,23 @@ export function HostEditorModal({
     const trimmedUser = username.trim() || "root";
     const parsedPort = Number.parseInt(port, 10);
 
-    if (!trimmedName) return "请填写服务器名称，方便在左侧列表中识别。";
-    if (!trimmedHost) return "请填写远程主机 IP 地址或域名。";
+    if (!trimmedName) {
+      return tr("请填写服务器名称，方便在左侧列表中识别。", "Enter a server name for the sidebar.");
+    }
+    if (!trimmedHost) {
+      return tr("请填写远程主机 IP 地址或域名。", "Enter the remote IP address or hostname.");
+    }
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-      return "SSH 端口号需为 1 – 65535 之间的整数。";
+      return tr("SSH 端口号需为 1 – 65535 之间的整数。", "SSH port must be an integer between 1 and 65535.");
     }
     if (authKind === "key" && !keyPath.trim()) {
-      return "请填写本机 SSH 私钥文件路径，例如 ~/.ssh/id_ed25519 或 .ppk 文件。";
+      return tr(
+        "请填写本机 SSH 私钥文件路径，例如 ~/.ssh/id_ed25519 或 .ppk 文件。",
+        "Enter the local SSH private key path, e.g. ~/.ssh/id_ed25519 or .ppk."
+      );
     }
     if (authKind === "inline_key" && !inlineKeyPem.trim() && editingHost?.authKind !== "inline_key") {
-      return "请粘贴 OpenSSH / PEM 或 PuTTY PPK 私钥内容。";
+      return tr("请粘贴 OpenSSH / PEM 或 PuTTY PPK 私钥内容。", "Paste an OpenSSH / PEM or PuTTY PPK private key.");
     }
     if (
       (authKind === "password" || authKind === "keyboard_interactive") &&
@@ -468,27 +492,39 @@ export function HostEditorModal({
       !editingHost?.hasPassword &&
       !editingHost?.password
     ) {
-      return "请输入 SSH 登录密码。";
+      return tr("请输入 SSH 登录密码。", "Enter the SSH password.");
     }
 
     // Validate jump host chain strictly before saving
     if (jumpHostIds.length > MAX_JUMP_HOPS) {
-      return `跳板机链最多支持 ${MAX_JUMP_HOPS} 跳。`;
+      return tr(
+        `跳板机链最多支持 ${MAX_JUMP_HOPS} 跳。`,
+        `Jump host chain supports at most ${MAX_JUMP_HOPS} hops.`
+      );
     }
     const seen = new Set<string>();
     for (let i = 0; i < jumpHostIds.length; i++) {
       const id = jumpHostIds[i].trim();
       if (!id) {
-        return `第 ${i + 1} 跳尚未选择跳板节点，请选择或移除该行。`;
+        return tr(
+          `第 ${i + 1} 跳尚未选择跳板节点，请选择或移除该行。`,
+          `Hop ${i + 1} has no jump host selected; pick one or remove the row.`
+        );
       }
       if (editingHost && id === editingHost.id) {
-        return "跳板机链不能引用当前服务器自身。";
+        return tr("跳板机链不能引用当前服务器自身。", "Jump host chain cannot reference this server itself.");
       }
       if (seen.has(id)) {
-        return `跳板机链存在重复节点「${describeHop(id)}」。`;
+        return tr(
+          `跳板机链存在重复节点「${describeHop(id)}」。`,
+          `Duplicate jump host "${describeHop(id)}" in chain.`
+        );
       }
       if (!hostById.has(id)) {
-        return `第 ${i + 1} 跳节点（${id}）已不存在，请重新选择或移除。`;
+        return tr(
+          `第 ${i + 1} 跳节点（${id}）已不存在，请重新选择或移除。`,
+          `Hop ${i + 1} (${id}) no longer exists; reselect or remove it.`
+        );
       }
       seen.add(id);
     }
@@ -652,10 +688,13 @@ export function HostEditorModal({
           </div>
           <div className="min-w-0">
             <h1 id="host-editor-title" className="text-body font-semibold text-[var(--text-primary)] m-0">
-              {editingHost ? "编辑远程服务器" : "添加远程服务器 / VPS"}
+              {editingHost ? tr("编辑远程服务器", "Edit Remote Server") : tr("添加远程服务器 / VPS", "Add Remote Server / VPS")}
             </h1>
             <p className="text-footnote text-[var(--text-muted)] m-0">
-              凭据 AES-256-GCM 加密落盘 · 支持 PuTTY PPK、SSH Agent 与多跳跳板链
+              {tr(
+                "凭据 AES-256-GCM 加密落盘 · 支持 PuTTY PPK、SSH Agent 与多跳跳板链",
+                "AES-256-GCM encrypted credentials · PuTTY PPK, SSH Agent & multi-hop jump chains"
+              )}
             </p>
           </div>
         </div>
@@ -663,7 +702,7 @@ export function HostEditorModal({
           type="button"
           onClick={onClose}
           className="rw-btn rw-btn-ghost p-1.5"
-          aria-label="关闭主机配置弹窗"
+          aria-label={tr("关闭主机配置弹窗", "Close host configuration dialog")}
         >
           <X className="w-4 h-4" />
         </button>
@@ -697,8 +736,8 @@ export function HostEditorModal({
                 {testResult.ok ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
                 <span>
                   {testResult.ok
-                    ? `连接成功（${testResult.latencyMs} ms）`
-                    : testResult.error || "连接测试失败"}
+                    ? tr(`连接成功（${testResult.latencyMs} ms）`, `Connected (${testResult.latencyMs} ms)`)
+                    : testResult.error || tr("连接测试失败", "Connection test failed")}
                 </span>
               </div>
               {(testResult.osBanner || testResult.fingerprint) && (
@@ -713,29 +752,29 @@ export function HostEditorModal({
           <div className="grid grid-cols-1 sm:grid-cols-[1.4fr_1fr_0.9fr] gap-3">
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                服务器名称 <span className="text-[var(--status-err)]">*</span>
+                {tr("服务器名称", "Server Name")} <span className="text-[var(--status-err)]">*</span>
               </span>
               <input
                 ref={nameInputRef}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：新加坡主节点"
+                placeholder={tr("例如：新加坡主节点", "e.g. SG Prod Primary")}
                 className="rw-input w-full"
               />
             </label>
             <label className="space-y-1.5 block">
-              <span className="text-footnote font-medium text-[var(--text-secondary)] block">分组</span>
+              <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("分组", "Group")}</span>
               <input
                 type="text"
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
-                placeholder="生产 / 测试"
+                placeholder={tr("生产 / 测试", "Prod / Staging")}
                 className="rw-input w-full"
               />
             </label>
             <label className="space-y-1.5 block">
-              <span className="text-footnote font-medium text-[var(--text-secondary)] block">标签</span>
+              <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("标签", "Tag")}</span>
               <input
                 type="text"
                 value={regionTag}
@@ -749,18 +788,18 @@ export function HostEditorModal({
           <div className="grid grid-cols-[1fr_104px] gap-3">
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] block">
-                主机地址（IP 或域名） <span className="text-[var(--status-err)]">*</span>
+                {tr("主机地址（IP 或域名）", "Host (IP or Domain)")} <span className="text-[var(--status-err)]">*</span>
               </span>
               <input
                 type="text"
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
-                placeholder="203.0.113.10 或 prod.example.com"
+                placeholder={tr("203.0.113.10 或 prod.example.com", "203.0.113.10 or prod.example.com")}
                 className="rw-input w-full font-mono-code"
               />
             </label>
             <label className="space-y-1.5 block">
-              <span className="text-footnote font-medium text-[var(--text-secondary)] block">端口</span>
+              <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("端口", "Port")}</span>
               <input
                 type="number"
                 min={1}
@@ -774,7 +813,7 @@ export function HostEditorModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="space-y-1.5 block">
-              <span className="text-footnote font-medium text-[var(--text-secondary)] block">SSH 用户名</span>
+              <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("SSH 用户名", "SSH Username")}</span>
               <input
                 type="text"
                 value={username}
@@ -784,17 +823,17 @@ export function HostEditorModal({
               />
             </label>
             <label className="space-y-1.5 block">
-              <span className="text-footnote font-medium text-[var(--text-secondary)] block">认证方式</span>
+              <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("认证方式", "Auth Method")}</span>
               <select
                 value={authKind}
                 onChange={(e) => setAuthKind(e.target.value as OpsAuthKind)}
                 className="rw-input w-full"
               >
-                <option value="key">SSH 私钥文件（OpenSSH / PEM / .ppk）</option>
-                <option value="inline_key">粘贴私钥内容（OpenSSH / PEM / PPK）</option>
-                <option value="agent">SSH Agent（OpenSSH / Bitwarden / 1Password）</option>
-                <option value="password">密码认证（自动 PAM 回退）</option>
-                <option value="keyboard_interactive">交互式认证 (keyboard-interactive)</option>
+                <option value="key">{tr("SSH 私钥文件（OpenSSH / PEM / .ppk）", "SSH Key File (OpenSSH / PEM / .ppk)")}</option>
+                <option value="inline_key">{tr("粘贴私钥内容（OpenSSH / PEM / PPK）", "Paste Private Key (OpenSSH / PEM / PPK)")}</option>
+                <option value="agent">{tr("SSH Agent（OpenSSH / Bitwarden / 1Password）", "SSH Agent (OpenSSH / Bitwarden / 1Password)")}</option>
+                <option value="password">{tr("密码认证（自动 PAM 回退）", "Password (with PAM fallback)")}</option>
+                <option value="keyboard_interactive">{tr("交互式认证 (keyboard-interactive)", "Keyboard-Interactive")}</option>
               </select>
             </label>
           </div>
@@ -805,23 +844,23 @@ export function HostEditorModal({
                 <label className="space-y-1.5 block">
                   <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center gap-1">
                     <KeyRound className="w-3.5 h-3.5" />
-                    本机私钥路径
+                    {tr("本机私钥路径", "Private Key Path")}
                   </span>
                   <input
                     type="text"
                     value={keyPath}
                     onChange={(e) => setKeyPath(e.target.value)}
-                    placeholder="~/.ssh/id_ed25519 或 ~/.ssh/key.ppk"
+                    placeholder={tr("~/.ssh/id_ed25519 或 ~/.ssh/key.ppk", "~/.ssh/id_ed25519 or ~/.ssh/key.ppk")}
                     className="rw-input w-full font-mono-code"
                   />
                 </label>
                 <label className="space-y-1.5 block">
-                  <span className="text-footnote font-medium text-[var(--text-secondary)] block">私钥密码短语（可选）</span>
+                  <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("私钥密码短语（可选）", "Passphrase (Optional)")}</span>
                   <input
                     type="password"
                     value={passphrase}
                     onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder={editingHost?.hasPassphrase ? "留空保持不变" : "无加密可留空"}
+                    placeholder={editingHost?.hasPassphrase ? tr("留空保持不变", "Leave blank to keep") : tr("无加密可留空", "Leave blank if unencrypted")}
                     className="rw-input w-full font-mono-code"
                   />
                 </label>
@@ -835,7 +874,7 @@ export function HostEditorModal({
                   }}
                 >
                   <KeyRound className="w-3 h-3 shrink-0" />
-                  原生内存解密 PuTTY PPK v2/v3，不落盘
+                  {tr("原生内存解密 PuTTY PPK v2/v3，不落盘", "In-memory PuTTY PPK v2/v3 decryption (never written to disk)")}
                 </div>
               )}
             </div>
@@ -845,7 +884,7 @@ export function HostEditorModal({
             <div className="space-y-2.5">
               <label className="space-y-1.5 block">
                 <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center justify-between gap-2">
-                  <span>OpenSSH / PEM / PuTTY PPK 私钥内容</span>
+                  <span>{tr("OpenSSH / PEM / PuTTY PPK 私钥内容", "OpenSSH / PEM / PuTTY PPK Private Key")}</span>
                   {isPpkInline && (
                     <span
                       className="px-2 py-0.5 rounded text-caption font-normal"
@@ -854,7 +893,7 @@ export function HostEditorModal({
                         color: "var(--accent-cyan)",
                       }}
                     >
-                      原生内存解密 PuTTY PPK v2/v3，不落盘
+                      {tr("原生内存解密 PuTTY PPK v2/v3，不落盘", "In-memory PuTTY PPK v2/v3 decryption (never written to disk)")}
                     </span>
                   )}
                 </span>
@@ -862,17 +901,17 @@ export function HostEditorModal({
                   rows={4}
                   value={inlineKeyPem}
                   onChange={(e) => setInlineKeyPem(e.target.value)}
-                  placeholder={"-----BEGIN OPENSSH PRIVATE KEY-----\n或 PuTTY-User-Key-File-3: ssh-ed25519"}
+                  placeholder={tr("-----BEGIN OPENSSH PRIVATE KEY-----\n或 PuTTY-User-Key-File-3: ssh-ed25519", "-----BEGIN OPENSSH PRIVATE KEY-----\nor PuTTY-User-Key-File-3: ssh-ed25519")}
                   className="rw-input w-full font-mono-code text-caption"
                 />
               </label>
               <label className="space-y-1.5 block">
-                <span className="text-footnote font-medium text-[var(--text-secondary)] block">私钥密码短语（可选）</span>
+                <span className="text-footnote font-medium text-[var(--text-secondary)] block">{tr("私钥密码短语（可选）", "Passphrase (Optional)")}</span>
                 <input
                   type="password"
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
-                  placeholder={editingHost?.hasPassphrase ? "留空保持不变" : "无加密可留空"}
+                  placeholder={editingHost?.hasPassphrase ? tr("留空保持不变", "Leave blank to keep") : tr("无加密可留空", "Leave blank if unencrypted")}
                   className="rw-input w-full font-mono-code"
                 />
               </label>
@@ -890,7 +929,7 @@ export function HostEditorModal({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-footnote font-medium text-[var(--text-primary)] min-w-0">
                   <Fingerprint className="w-4 h-4 text-[var(--accent-cyan)] shrink-0" />
-                  <span className="truncate">本机 SSH Agent 状态</span>
+                  <span className="truncate">{tr("本机 SSH Agent 状态", "Local SSH Agent Status")}</span>
                   {agentStatus && (
                     <span
                       className="px-1.5 py-0.5 rounded text-micro font-mono-code shrink-0"
@@ -908,8 +947,8 @@ export function HostEditorModal({
                       }}
                     >
                       {agentStatus.available
-                        ? `${agentStatus.keys.length} 把密钥`
-                        : "未连接"}
+                        ? tr(`${agentStatus.keys.length} 把密钥`, `${agentStatus.keys.length} key(s)`)
+                        : tr("未连接", "Disconnected")}
                     </span>
                   )}
                 </div>
@@ -924,12 +963,12 @@ export function HostEditorModal({
                   ) : (
                     <RefreshCw className="w-3 h-3" />
                   )}
-                  重新探测
+                  {tr("重新探测", "Re-probe")}
                 </button>
               </div>
 
               {probingAgent && !agentStatus ? (
-                <div className="text-caption text-[var(--text-muted)]">正在探测 SSH Agent...</div>
+                <div className="text-caption text-[var(--text-muted)]">{tr("正在探测 SSH Agent...", "Probing SSH Agent...")}</div>
               ) : agentStatus ? (
                 <div className="space-y-1.5">
                   <div className="text-caption font-mono-code text-[var(--text-muted)] truncate">
@@ -948,7 +987,7 @@ export function HostEditorModal({
                         >
                           <div className="min-w-0">
                             <div className="text-[var(--text-primary)] truncate">
-                              {k.comment || "未命名密钥"}
+                              {k.comment || tr("未命名密钥", "Unnamed key")}
                             </div>
                             <div className="font-mono-code text-micro text-[var(--text-muted)] truncate">
                               {truncateFingerprint(k.fingerprint)}
@@ -976,11 +1015,17 @@ export function HostEditorModal({
                       }}
                     >
                       {agentStatus.error ||
-                        "SSH Agent 已连接但未检测到密钥，请在 Bitwarden / 1Password 中添加密钥并确认密码库已解锁。"}
+                        tr(
+                          "SSH Agent 已连接但未检测到密钥，请在 Bitwarden / 1Password 中添加密钥并确认密码库已解锁。",
+                          "SSH Agent connected but no keys found. Add a key in Bitwarden / 1Password and ensure the vault is unlocked."
+                        )}
                     </div>
                   )}
                   <div className="text-micro text-[var(--text-muted)]">
-                    私钥不会离开 Agent；仅在服务器接受该公钥时才请求签名批准（最多尝试前 5 把密钥）。
+                    {tr(
+                      "私钥不会离开 Agent；仅在服务器接受该公钥时才请求签名批准（最多尝试前 5 把密钥）。",
+                      "Private keys never leave the Agent; signing is requested only when the server accepts a key (tries first 5)."
+                    )}
                   </div>
                 </div>
               ) : null}
@@ -991,7 +1036,7 @@ export function HostEditorModal({
             <label className="space-y-1.5 block">
               <span className="text-footnote font-medium text-[var(--text-secondary)] flex items-center gap-1">
                 <Lock className="w-3.5 h-3.5" />
-                SSH 登录密码
+                {tr("SSH 登录密码", "SSH Password")}
               </span>
               <div className="relative">
                 <input
@@ -1000,8 +1045,8 @@ export function HostEditorModal({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={
                     editingHost?.hasPassword || editingHost?.password
-                      ? "留空保持已加密保存的密码"
-                      : "输入远程服务器 SSH 登录密码"
+                      ? tr("留空保持已加密保存的密码", "Leave blank to keep saved password")
+                      : tr("输入远程服务器 SSH 登录密码", "Enter remote SSH password")
                   }
                   className="rw-input w-full pr-9 font-mono-code"
                 />
@@ -1009,7 +1054,7 @@ export function HostEditorModal({
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  aria-label={showPassword ? tr("隐藏密码", "Hide password") : tr("显示密码", "Show password")}
                 >
                   {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                 </button>
@@ -1028,7 +1073,7 @@ export function HostEditorModal({
               className="w-full px-3.5 py-2 flex items-center justify-between text-footnote font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <span className="flex items-center gap-2">
-                <span>高级网络（多跳跳板链 / 出站代理 / 保活 / 备注）</span>
+                <span>{tr("高级网络（多跳跳板链 / 出站代理 / 保活 / 备注）", "Advanced (Jump Chain / Proxy / Keepalive / Notes)")}</span>
                 {jumpHostIds.length > 0 && (
                   <span
                     className="px-1.5 py-0.5 rounded text-micro font-mono-code tabular-nums"
@@ -1037,7 +1082,7 @@ export function HostEditorModal({
                       color: "var(--accent-cyan)",
                     }}
                   >
-                    {jumpHostIds.length} 跳
+                    {tr(`${jumpHostIds.length} 跳`, `${jumpHostIds.length} hop(s)`)}
                   </span>
                 )}
               </span>
@@ -1049,10 +1094,10 @@ export function HostEditorModal({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption font-medium text-[var(--text-secondary)]">
-                      SSH 多跳跳板机链 (ProxyJump)
+                      {tr("SSH 多跳跳板机链 (ProxyJump)", "SSH Jump Chain (ProxyJump)")}
                     </span>
                     <span className="text-micro text-[var(--text-muted)]">
-                      从外到内依次跳转，第 1 跳最先连接
+                      {tr("从外到内依次跳转，第 1 跳最先连接", "Outer to inner order; hop 1 connects first")}
                     </span>
                   </div>
 
@@ -1065,7 +1110,7 @@ export function HostEditorModal({
                         borderColor: "var(--border-subtle)",
                       }}
                     >
-                      <span className="text-[var(--text-muted)]">本机</span>
+                      <span className="text-[var(--text-muted)]">{tr("本机", "Local")}</span>
                       {jumpHostIds.map((id, idx) => {
                         const missing = !hostById.has(id);
                         return (
@@ -1080,14 +1125,14 @@ export function HostEditorModal({
                                 color: missing ? "var(--status-err)" : "var(--accent-cyan)",
                               }}
                             >
-                              [{idx + 1}] {missing ? `已删除 (${id})` : hostById.get(id)?.name}
+                              [{idx + 1}] {missing ? tr(`已删除 (${id})`, `Deleted (${id})`) : hostById.get(id)?.name}
                             </span>
                           </span>
                         );
                       })}
                       <ArrowRight className="w-3 h-3 text-[var(--text-faint)]" />
                       <span className="text-[var(--text-primary)] font-medium">
-                        {name.trim() || host.trim() || "当前主机"}
+                        {name.trim() || host.trim() || tr("当前主机", "Target Host")}
                       </span>
                     </div>
                   )}
@@ -1097,7 +1142,7 @@ export function HostEditorModal({
                     <ol
                       ref={hopListRef}
                       className="relative space-y-1.5 list-none m-0 p-0"
-                      aria-label="跳板机连接顺序"
+                      aria-label={tr("跳板机连接顺序", "Jump host order")}
                     >
                       {jumpHostIds.map((hopId, index) => {
                         const isDragging = draggingIndex === index;
@@ -1149,8 +1194,11 @@ export function HostEditorModal({
                                 WebkitUserSelect: "none",
                                 userSelect: "none",
                               }}
-                              title="拖拽排序（或 Alt+↑/↓）"
-                              aria-label={`拖拽调整第 ${index + 1} 跳「${describeHop(hopId)}」的顺序，可用 Alt+上下方向键`}
+                              title={tr("拖拽排序（或 Alt+↑/↓）", "Drag to reorder (or Alt+↑/↓)")}
+                              aria-label={tr(
+                                `拖拽调整第 ${index + 1} 跳「${describeHop(hopId)}」的顺序，可用 Alt+上下方向键`,
+                                `Reorder hop ${index + 1} "${describeHop(hopId)}", use Alt+Up/Down`
+                              )}
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </button>
@@ -1175,12 +1223,12 @@ export function HostEditorModal({
                                   prev.map((id, i) => (i === index ? nextId : id))
                                 );
                               }}
-                              aria-label={`第 ${index + 1} 跳跳板机`}
+                              aria-label={tr(`第 ${index + 1} 跳跳板机`, `Jump host ${index + 1}`)}
                               className="rw-input w-full py-1 text-footnote min-w-0"
                             >
                               {missing && (
                                 <option value={hopId}>
-                                  [已删除节点] {hopId}
+                                  {tr(`[已删除节点] ${hopId}`, `[Deleted] ${hopId}`)}
                                 </option>
                               )}
                               {rowOptions.map((c) => (
@@ -1200,8 +1248,8 @@ export function HostEditorModal({
                                 disabled={index === 0}
                                 onClick={() => moveHop(index, index - 1, "up")}
                                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                                title="上移"
-                                aria-label={`将第 ${index + 1} 跳「${describeHop(hopId)}」上移`}
+                                title={tr("上移", "Move up")}
+                                aria-label={tr(`将第 ${index + 1} 跳「${describeHop(hopId)}」上移`, `Move hop ${index + 1} "${describeHop(hopId)}" up`)}
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
                               </button>
@@ -1214,8 +1262,8 @@ export function HostEditorModal({
                                 disabled={index === jumpHostIds.length - 1}
                                 onClick={() => moveHop(index, index + 1, "down")}
                                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                                title="下移"
-                                aria-label={`将第 ${index + 1} 跳「${describeHop(hopId)}」下移`}
+                                title={tr("下移", "Move down")}
+                                aria-label={tr(`将第 ${index + 1} 跳「${describeHop(hopId)}」下移`, `Move hop ${index + 1} "${describeHop(hopId)}" down`)}
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
                               </button>
@@ -1223,11 +1271,11 @@ export function HostEditorModal({
                                 type="button"
                                 onClick={() => {
                                   setJumpHostIds((prev) => prev.filter((_, i) => i !== index));
-                                  announce(`已移除跳板机「${describeHop(hopId)}」`);
+                                  announce(tr(`已移除跳板机「${describeHop(hopId)}」`, `Removed jump host "${describeHop(hopId)}"`));
                                 }}
                                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer"
-                                title="移除"
-                                aria-label={`移除第 ${index + 1} 跳「${describeHop(hopId)}」`}
+                                title={tr("移除", "Remove")}
+                                aria-label={tr(`移除第 ${index + 1} 跳「${describeHop(hopId)}」`, `Remove hop ${index + 1} "${describeHop(hopId)}"`)}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -1244,14 +1292,14 @@ export function HostEditorModal({
                       value={newHopSelection}
                       onChange={(e) => setNewHopSelection(e.target.value)}
                       disabled={availableToAdd.length === 0 || jumpHostIds.length >= MAX_JUMP_HOPS}
-                      aria-label="选择要添加的跳板机"
+                      aria-label={tr("选择要添加的跳板机", "Select jump host to add")}
                       className="rw-input flex-1 min-w-0 py-1 text-footnote"
                     >
                       {availableToAdd.length === 0 ? (
                         <option value="">
                           {jumpCandidates.length === 0
-                            ? "暂无其他主机可作为跳板机"
-                            : "已添加全部可用主机"}
+                            ? tr("暂无其他主机可作为跳板机", "No other hosts available")
+                            : tr("已添加全部可用主机", "All available hosts added")}
                         </option>
                       ) : (
                         availableToAdd.map((c) => (
@@ -1268,25 +1316,25 @@ export function HostEditorModal({
                       className="rw-btn py-1 px-2.5 text-footnote shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
-                      添加跳板节点
+                      {tr("添加跳板节点", "Add Hop")}
                     </button>
                   </div>
                 </div>
 
                 <label className="space-y-1 block">
-                  <span className="text-caption text-[var(--text-secondary)]">出站代理 URL（可选）</span>
+                  <span className="text-caption text-[var(--text-secondary)]">{tr("出站代理 URL（可选）", "Outbound Proxy URL (Optional)")}</span>
                   <input
                     type="text"
                     value={proxyUrl}
                     onChange={(e) => setProxyUrl(e.target.value)}
-                    placeholder="socks5://127.0.0.1:1080 或 http://..."
+                    placeholder={tr("socks5://127.0.0.1:1080 或 http://...", "socks5://127.0.0.1:1080 or http://...")}
                     className="rw-input w-full font-mono-code text-footnote"
                   />
                 </label>
 
                 <div className="grid grid-cols-2 gap-3">
                   <label className="space-y-1 block">
-                    <span className="text-caption text-[var(--text-secondary)]">心跳保活间隔（秒）</span>
+                    <span className="text-caption text-[var(--text-secondary)]">{tr("心跳保活间隔（秒）", "Keepalive Interval (s)")}</span>
                     <input
                       type="number"
                       min={0}
@@ -1297,7 +1345,7 @@ export function HostEditorModal({
                     />
                   </label>
                   <label className="space-y-1 block">
-                    <span className="text-caption text-[var(--text-secondary)]">终端类型 TERM</span>
+                    <span className="text-caption text-[var(--text-secondary)]">{tr("终端类型 TERM", "Terminal Type (TERM)")}</span>
                     <input
                       type="text"
                       value={termType}
@@ -1308,12 +1356,12 @@ export function HostEditorModal({
                 </div>
 
                 <label className="space-y-1 block">
-                  <span className="text-caption text-[var(--text-secondary)]">备注</span>
+                  <span className="text-caption text-[var(--text-secondary)]">{tr("备注", "Notes")}</span>
                   <input
                     type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="负责人、用途或注意事项"
+                    placeholder={tr("负责人、用途或注意事项", "Owner, purpose, or caveats")}
                     className="rw-input w-full text-footnote"
                   />
                 </label>
@@ -1321,10 +1369,13 @@ export function HostEditorModal({
                 <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
                   <div className="min-w-0">
                     <div className="text-caption font-medium text-[var(--text-primary)]">
-                      允许 MCP 自动化访问此主机
+                      {tr("允许 MCP 自动化访问此主机", "Allow MCP Access to This Host")}
                     </div>
                     <div className="text-micro text-[var(--text-muted)]">
-                      关闭后，MCP 客户端无法查看或连接此主机，也无法将其用作跳板机
+                      {tr(
+                        "关闭后，MCP 客户端无法查看或连接此主机，也无法将其用作跳板机",
+                        "When off, MCP clients cannot view, connect to, or jump through this host"
+                      )}
                     </div>
                   </div>
                   <input
@@ -1355,14 +1406,14 @@ export function HostEditorModal({
                     onClick={() => void handleConfirmDelete()}
                     className="rw-btn rw-btn-danger py-1 px-2.5 text-footnote"
                   >
-                    {deleting ? "删除中..." : "确认删除"}
+                    {deleting ? tr("删除中...", "Deleting...") : tr("确认删除", "Confirm Delete")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     className="rw-btn rw-btn-ghost py-1 px-2 text-footnote"
                   >
-                    取消
+                    {tr("取消", "Cancel")}
                   </button>
                 </>
               ) : (
@@ -1372,7 +1423,7 @@ export function HostEditorModal({
                   className="rw-btn rw-btn-ghost text-[var(--status-err)] py-1 px-2 text-footnote"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  删除
+                  {tr("删除", "Delete")}
                 </button>
               ))}
           </div>
@@ -1386,14 +1437,14 @@ export function HostEditorModal({
                 className="rw-btn"
               >
                 {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />}
-                {testing ? "测试中..." : "测试连接"}
+                {testing ? tr("测试中...", "Testing...") : tr("测试连接", "Test Connection")}
               </button>
             )}
             <button type="button" onClick={onClose} className="rw-btn">
-              取消
+              {tr("取消", "Cancel")}
             </button>
             <button type="submit" disabled={saving} className="rw-btn rw-btn-primary">
-              {saving ? "保存中..." : editingHost ? "保存修改" : "添加服务器"}
+              {saving ? tr("保存中...", "Saving...") : editingHost ? tr("保存修改", "Save Changes") : tr("添加服务器", "Add Server")}
             </button>
           </div>
         </div>

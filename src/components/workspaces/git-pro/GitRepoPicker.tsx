@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { GitRepoSummary } from "@/types/riffwave";
 import { normalizeRepoKey } from "./multiRepo";
 
@@ -40,6 +41,7 @@ export function GitRepoPicker({
   onRestoreHidden,
   onRescan,
 }: GitRepoPickerProps) {
+  const { tr } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -105,8 +107,8 @@ export function GitRepoPicker({
         aria-expanded={open}
         title={
           activeRepo
-            ? `${activeRepo.name} (${activeRepo.branch})\n${activeRepo.repoRoot}\n点击切换 Git 仓库`
-            : "选择 Git 仓库"
+            ? `${activeRepo.name} (${activeRepo.branch})\n${activeRepo.repoRoot}\n${tr("点击切换 Git 仓库", "Click to switch Git repository")}`
+            : tr("选择 Git 仓库", "Select Git repository")
         }
         className={`group flex min-w-0 items-center gap-1.5 rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
           compact
@@ -116,7 +118,7 @@ export function GitRepoPicker({
       >
         <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
         <span className="truncate font-medium text-[var(--text-primary)]">
-          {activeRepo ? activeRepo.name : "选择仓库"}
+          {activeRepo ? activeRepo.name : tr("选择仓库", "Select repo")}
         </span>
         {activeRepo && !compact && (
           <span className="hidden truncate text-[10.5px] text-[var(--text-muted)] sm:inline">
@@ -131,7 +133,10 @@ export function GitRepoPicker({
         {totalChanges > 0 ? (
           <span
             className="shrink-0 rounded-full bg-[var(--accent-primary-soft)] px-1.5 text-[10px] font-semibold leading-[15px] text-[var(--accent-primary)] tabular-nums"
-            title={`全部 ${repos.length} 个仓库共 ${totalChanges} 处变更`}
+            title={tr(
+              `全部 ${repos.length} 个仓库共 ${totalChanges} 处变更`,
+              `${totalChanges} changes across ${repos.length} repositories`
+            )}
           >
             {totalChanges}
           </span>
@@ -152,7 +157,7 @@ export function GitRepoPicker({
       {open && (
         <div
           role="listbox"
-          aria-label="Git 仓库列表"
+          aria-label={tr("Git 仓库列表", "Git repositories")}
           className={`absolute left-0 z-[120] w-[300px] overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--bg-elevated)] rw-popover ${
             showPopoverUp ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]"
           }`}
@@ -167,7 +172,7 @@ export function GitRepoPicker({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索仓库名、路径或分支..."
+                  placeholder={tr("搜索仓库名、路径或分支...", "Search repos, paths, or branches...")}
                   className="w-full bg-transparent text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                 />
               </div>
@@ -177,7 +182,7 @@ export function GitRepoPicker({
           <div className="max-h-[280px] overflow-y-auto p-1">
             {filteredRepos.length === 0 ? (
               <div className="px-2.5 py-4 text-center text-[11.5px] text-[var(--text-muted)]">
-                未找到匹配的 Git 仓库
+                {tr("未找到匹配的 Git 仓库", "No matching Git repositories")}
               </div>
             ) : (
               filteredRepos.map((repo) => {
@@ -215,7 +220,7 @@ export function GitRepoPicker({
                           </span>
                           {repo.isRoot && (
                             <span className="shrink-0 rounded bg-[var(--bg-panel)] px-1 text-[9.5px] text-[var(--text-muted)]">
-                              根
+                              {tr("根", "root")}
                             </span>
                           )}
                         </span>
@@ -247,7 +252,10 @@ export function GitRepoPicker({
                             backgroundColor: "var(--status-err-soft)",
                             color: "var(--status-err)",
                           }}
-                          title={`${repo.conflictCount} 个冲突`}
+                          title={tr(
+                            `${repo.conflictCount} 个冲突`,
+                            `${repo.conflictCount} ${repo.conflictCount === 1 ? "conflict" : "conflicts"}`
+                          )}
                         >
                           {repo.conflictCount}
                         </span>
@@ -255,7 +263,10 @@ export function GitRepoPicker({
                       {repo.changeCount > 0 && (
                         <span
                           className="rounded-full bg-[var(--accent-primary-soft)] px-1.5 text-[10px] font-semibold leading-[15px] text-[var(--accent-primary)] tabular-nums"
-                          title={`${repo.changeCount} 个变更文件`}
+                          title={tr(
+                            `${repo.changeCount} 个变更文件`,
+                            `${repo.changeCount} changed ${repo.changeCount === 1 ? "file" : "files"}`
+                          )}
                         >
                           {repo.changeCount}
                         </span>
@@ -267,8 +278,8 @@ export function GitRepoPicker({
                             e.stopPropagation();
                             onHideRepo(repo.repoRoot);
                           }}
-                          title="从此工作区隐藏该仓库"
-                          aria-label={`隐藏仓库 ${repo.name}`}
+                          title={tr("从此工作区隐藏该仓库", "Hide repository from this workspace")}
+                          aria-label={tr(`隐藏仓库 ${repo.name}`, `Hide repository ${repo.name}`)}
                           className="rounded p-0.5 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[var(--bg-panel)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus:opacity-100"
                         >
                           <EyeOff className="h-3 w-3" />
@@ -294,7 +305,7 @@ export function GitRepoPicker({
                     className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <FolderPlus className="h-3 w-3" />
-                    添加仓库
+                    {tr("添加仓库", "Add Repo")}
                   </button>
                 )}
                 {onRestoreHidden && hiddenCount > 0 && (
@@ -306,7 +317,7 @@ export function GitRepoPicker({
                     className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-1 text-[11px] text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    恢复隐藏 ({hiddenCount})
+                    {tr(`恢复隐藏 (${hiddenCount})`, `Restore Hidden (${hiddenCount})`)}
                   </button>
                 )}
               </div>
@@ -315,11 +326,11 @@ export function GitRepoPicker({
                   type="button"
                   onClick={() => onRescan()}
                   disabled={scanning}
-                  title="重新扫描子目录中的 Git 仓库"
+                  title={tr("重新扫描子目录中的 Git 仓库", "Rescan subdirectories for Git repositories")}
                   className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] px-1.5 py-1 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`h-3 w-3 ${scanning ? "animate-spin" : ""}`} />
-                  重新扫描
+                  {tr("重新扫描", "Rescan")}
                 </button>
               )}
             </div>

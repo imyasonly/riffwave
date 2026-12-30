@@ -26,18 +26,33 @@ interface MonacoPresetPalette {
   bgPanel: string;
   bgElevated: string;
   bgHover: string;
+  lineHighlight: string;
   borderSubtle: string;
   borderDefault: string;
+  borderStrong: string;
   textPrimary: string;
+  textSecondary: string;
   textMuted: string;
   accent: string;
-  accentSoft: string;
+  selectionBg: string;
+  inactiveSelectionBg: string;
+  selectionHighlight: string;
+  wordHighlight: string;
+  wordHighlightStrong: string;
+  findMatch: string;
+  findMatchHighlight: string;
+  findMatchBorder: string;
   diffAdd: string;
   diffAddWord: string;
   diffDel: string;
   diffDelWord: string;
   scrollbarThumb: string;
   scrollbarThumbHover: string;
+  scrollbarThumbActive: string;
+  minimapSlider: string;
+  minimapSliderHover: string;
+  minimapSliderActive: string;
+  minimapSelection: string;
   synComment: string;
   synKw: string;
   synStr: string;
@@ -46,6 +61,10 @@ interface MonacoPresetPalette {
   synFn: string;
   synIdent: string;
   synKey: string;
+  synOp: string;
+  synConst: string;
+  synInvalid: string;
+  brackets: [string, string, string];
 }
 
 const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
@@ -55,19 +74,34 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     bgPanel: "#111215",
     bgElevated: "#17191e",
     bgHover: "#1d2026",
-    borderSubtle: "#22242a",
-    borderDefault: "#2f333b",
-    textPrimary: "#f1f2f4",
-    textMuted: "#727885",
+    lineHighlight: "#151820",
+    borderSubtle: "#22252d",
+    borderDefault: "#313540",
+    borderStrong: "#484e5c",
+    textPrimary: "#eceef2",
+    textSecondary: "#a8aeb8",
+    textMuted: "#798294",
     accent: "#e56b24",
-    accentSoft: "#e56b2424",
+    selectionBg: "#e56b2438",
+    inactiveSelectionBg: "#ffffff18",
+    selectionHighlight: "#79b8ff22",
+    wordHighlight: "#79b8ff1f",
+    wordHighlightStrong: "#e56b242e",
+    findMatch: "#e56b2459",
+    findMatchHighlight: "#e5a53433",
+    findMatchBorder: "#f07b36",
     diffAdd: "#34c77b20",
     diffAddWord: "#34c77b47",
     diffDel: "#ef646120",
     diffDelWord: "#ef64614d",
-    scrollbarThumb: "#ffffff2e",
-    scrollbarThumbHover: "#ffffff52",
-    synComment: "#666d7a",
+    scrollbarThumb: "#9aa2b24d",
+    scrollbarThumbHover: "#b5bdcc78",
+    scrollbarThumbActive: "#d0d7e499",
+    minimapSlider: "#9aa2b22e",
+    minimapSliderHover: "#b5bdcc4a",
+    minimapSliderActive: "#d0d7e466",
+    minimapSelection: "#e56b2488",
+    synComment: "#798294",
     synKw: "#c792ea",
     synStr: "#85d49e",
     synNum: "#f5a97f",
@@ -75,6 +109,10 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     synFn: "#79b8ff",
     synIdent: "#e6e8ec",
     synKey: "#9ecbff",
+    synOp: "#9aa3b2",
+    synConst: "#f5a97f",
+    synInvalid: "#ef6461",
+    brackets: ["#d49a6a", "#79b8ff", "#c792ea"],
   },
   paper: {
     mode: "light",
@@ -82,26 +120,45 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     bgPanel: "#efede5",
     bgElevated: "#faf9f5",
     bgHover: "#e6e3d8",
-    borderSubtle: "#1e1d1a14",
-    borderDefault: "#1e1d1a21",
+    lineHighlight: "#ece9de",
+    borderSubtle: "#1e1d1a16",
+    borderDefault: "#1e1d1a26",
+    borderStrong: "#1e1d1a40",
     textPrimary: "#1e1d1a",
+    textSecondary: "#4e4c46",
     textMuted: "#76736a",
     accent: "#c85a32",
-    accentSoft: "#c85a321c",
+    selectionBg: "#c85a322e",
+    inactiveSelectionBg: "#1e1d1a14",
+    selectionHighlight: "#2a6ea622",
+    wordHighlight: "#2a6ea61c",
+    wordHighlightStrong: "#c85a3229",
+    findMatch: "#c85a324d",
+    findMatchHighlight: "#b6721833",
+    findMatchBorder: "#c85a32",
     diffAdd: "#2478541a",
     diffAddWord: "#24785438",
     diffDel: "#b8333317",
     diffDelWord: "#b8333336",
-    scrollbarThumb: "#1e1d1a3d",
-    scrollbarThumbHover: "#1e1d1a61",
-    synComment: "#8c887d",
-    synKw: "#8b3e82",
-    synStr: "#2a734f",
-    synNum: "#b85226",
-    synType: "#1f6b7a",
-    synFn: "#235d96",
+    scrollbarThumb: "#3d3a324a",
+    scrollbarThumbHover: "#3d3a3273",
+    scrollbarThumbActive: "#3d3a3299",
+    minimapSlider: "#3d3a3229",
+    minimapSliderHover: "#3d3a3245",
+    minimapSliderActive: "#3d3a3261",
+    minimapSelection: "#c85a3280",
+    synComment: "#7c786d",
+    synKw: "#8b3a80",
+    synStr: "#1f6f4a",
+    synNum: "#b84a1c",
+    synType: "#166a7a",
+    synFn: "#1d5fa7",
     synIdent: "#22211d",
-    synKey: "#2c5b8c",
+    synKey: "#0f6a70",
+    synOp: "#5c584e",
+    synConst: "#a6451b",
+    synInvalid: "#b83333",
+    brackets: ["#9e5a2b", "#1d5fa7", "#8b3a80"],
   },
   porcelain: {
     mode: "light",
@@ -109,19 +166,33 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     bgPanel: "#fafafa",
     bgElevated: "#ffffff",
     bgHover: "#f0f0f2",
-    borderSubtle: "#00000013",
-    borderDefault: "#0000001f",
+    lineHighlight: "#f5f5f7",
+    borderSubtle: "#00000014",
+    borderDefault: "#00000024",
+    borderStrong: "#0000003d",
     textPrimary: "#171717",
+    textSecondary: "#4a4a52",
     textMuted: "#6e6e77",
     accent: "#171717",
-    accentSoft: "#0070f31f",
+    selectionBg: "#0070f32b",
+    inactiveSelectionBg: "#00000012",
+    selectionHighlight: "#0070f31e",
+    wordHighlight: "#0070f31a",
+    wordHighlightStrong: "#7c3aed24",
+    findMatch: "#0070f347",
+    findMatchHighlight: "#b453092e",
+    findMatchBorder: "#0070f3",
     diffAdd: "#15803d17",
     diffAddWord: "#15803d38",
     diffDel: "#dc262614",
     diffDelWord: "#dc262633",
-    scrollbarThumb: "#00000038",
-    scrollbarThumbHover: "#00000061",
-    // Porcelain uses dark fenced markdown blocks in CSS, so Monaco needs dedicated high-contrast light tokens.
+    scrollbarThumb: "#27272a47",
+    scrollbarThumbHover: "#27272a70",
+    scrollbarThumbActive: "#27272a96",
+    minimapSlider: "#27272a26",
+    minimapSliderHover: "#27272a42",
+    minimapSliderActive: "#27272a5e",
+    minimapSelection: "#0070f37a",
     synComment: "#6e6e77",
     synKw: "#7c3aed",
     synStr: "#15803d",
@@ -129,7 +200,11 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     synType: "#0369a1",
     synFn: "#1d4ed8",
     synIdent: "#171717",
-    synKey: "#1e40af",
+    synKey: "#0f766e",
+    synOp: "#52525b",
+    synConst: "#b45309",
+    synInvalid: "#dc2626",
+    brackets: ["#0369a1", "#7c3aed", "#0f766e"],
   },
   terminal: {
     mode: "dark",
@@ -137,19 +212,34 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     bgPanel: "#101014",
     bgElevated: "#16161b",
     bgHover: "#1c1c23",
-    borderSubtle: "#202026",
-    borderDefault: "#2b2b33",
+    lineHighlight: "#13141a",
+    borderSubtle: "#22222a",
+    borderDefault: "#32323d",
+    borderStrong: "#484858",
     textPrimary: "#f4f4f5",
-    textMuted: "#767684",
+    textSecondary: "#a8a8b3",
+    textMuted: "#78788a",
     accent: "#22c55e",
-    accentSoft: "#22c55e24",
+    selectionBg: "#22c55e33",
+    inactiveSelectionBg: "#ffffff18",
+    selectionHighlight: "#38bdf824",
+    wordHighlight: "#38bdf81f",
+    wordHighlightStrong: "#22c55e2e",
+    findMatch: "#22c55e54",
+    findMatchHighlight: "#f59e0b36",
+    findMatchBorder: "#34d36c",
     diffAdd: "#22c55e21",
     diffAddWord: "#22c55e47",
     diffDel: "#f8717124",
     diffDelWord: "#f871714d",
-    scrollbarThumb: "#ffffff33",
-    scrollbarThumbHover: "#ffffff57",
-    synComment: "#666673",
+    scrollbarThumb: "#a1a1b54d",
+    scrollbarThumbHover: "#bcbcd078",
+    scrollbarThumbActive: "#d6d6e699",
+    minimapSlider: "#a1a1b52e",
+    minimapSliderHover: "#bcbcd04a",
+    minimapSliderActive: "#d6d6e666",
+    minimapSelection: "#22c55e88",
+    synComment: "#78788a",
     synKw: "#c084fc",
     synStr: "#4ade80",
     synNum: "#fbbf24",
@@ -157,6 +247,10 @@ const PRESET_MONACO_PALETTES: Record<ThemePresetId, MonacoPresetPalette> = {
     synFn: "#60a5fa",
     synIdent: "#ececf0",
     synKey: "#86efac",
+    synOp: "#9494a3",
+    synConst: "#fbbf24",
+    synInvalid: "#f87171",
+    brackets: ["#4ade80", "#38bdf8", "#c084fc"],
   },
 };
 
@@ -239,8 +333,10 @@ export function initMonaco(): typeof monaco {
   return monaco;
 }
 
-function stripHash(hex: string): string {
-  return hex.replace(/^#/, "");
+function stripTokenHex(hex: string, fallback: string): string {
+  const clean = hex.replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(clean)) return clean.slice(0, 6);
+  return fallback.replace(/^#/, "").slice(0, 6);
 }
 
 export function syncMonacoTheme(mode: "dark" | "light", preset?: ThemePresetId): string {
@@ -274,61 +370,172 @@ export function syncMonacoTheme(mode: "dark" | "light", preset?: ThemePresetId):
   const bgHover = readVar("--bg-hover", palette.bgHover);
   const borderSubtle = readVar("--border-subtle", palette.borderSubtle);
   const borderDefault = readVar("--border-default", palette.borderDefault);
+  const borderStrong = readVar("--border-strong", palette.borderStrong);
   const textPrimary = readVar("--text-primary", palette.textPrimary);
+  const textSecondary = readVar("--text-secondary", palette.textSecondary);
   const textMuted = readVar("--text-muted", palette.textMuted);
   const accent = readVar("--accent-primary", palette.accent);
-  const accentSoft = readVar("--accent-primary-soft", palette.accentSoft);
   const diffAdd = readVar("--diff-add-bg", palette.diffAdd);
   const diffAddWord = readVar("--diff-add-word", palette.diffAddWord);
   const diffDel = readVar("--diff-del-bg", palette.diffDel);
   const diffDelWord = readVar("--diff-del-word", palette.diffDelWord);
-  const scrollbarThumb = readVar("--scrollbar-thumb", palette.scrollbarThumb);
-  const scrollbarThumbHover = readVar("--scrollbar-thumb-hover", palette.scrollbarThumbHover);
 
-  const isPorcelain = effectivePreset === "porcelain";
-  const synComment = isPorcelain ? palette.synComment : readVar("--syn-comment", palette.synComment);
-  const synKw = isPorcelain ? palette.synKw : readVar("--syn-kw", palette.synKw);
-  const synStr = isPorcelain ? palette.synStr : readVar("--syn-str", palette.synStr);
-  const synNum = isPorcelain ? palette.synNum : readVar("--syn-num", palette.synNum);
-  const synType = isPorcelain ? palette.synType : readVar("--syn-type", palette.synType);
-  const synFn = isPorcelain ? palette.synFn : readVar("--syn-fn", palette.synFn);
-  const synIdent = isPorcelain ? palette.synIdent : readVar("--code-text", palette.synIdent);
-  const synKey = isPorcelain ? palette.synKey : readVar("--syn-key", palette.synKey);
+  const synComment = readVar("--syn-comment", palette.synComment);
+  const synKw = readVar("--syn-kw", palette.synKw);
+  const synStr = readVar("--syn-str", palette.synStr);
+  const synNum = readVar("--syn-num", palette.synNum);
+  const synType = readVar("--syn-type", palette.synType);
+  const synFn = readVar("--syn-fn", palette.synFn);
+  const synIdent = readVar("--code-text", palette.synIdent);
+  const synKey = readVar("--syn-key", palette.synKey);
+
+  const tkBg = stripTokenHex(bgCanvas, palette.bgCanvas);
+  const tkIdent = stripTokenHex(synIdent, palette.synIdent);
+  const tkComment = stripTokenHex(synComment, palette.synComment);
+  const tkKw = stripTokenHex(synKw, palette.synKw);
+  const tkStr = stripTokenHex(synStr, palette.synStr);
+  const tkNum = stripTokenHex(synNum, palette.synNum);
+  const tkType = stripTokenHex(synType, palette.synType);
+  const tkFn = stripTokenHex(synFn, palette.synFn);
+  const tkKey = stripTokenHex(synKey, palette.synKey);
+  const tkOp = stripTokenHex(palette.synOp, palette.synOp);
+  const tkConst = stripTokenHex(palette.synConst, palette.synConst);
+  const tkInvalid = stripTokenHex(palette.synInvalid, palette.synInvalid);
 
   const themeData: monaco.editor.IStandaloneThemeData = {
     base: isDark ? "vs-dark" : "vs",
-    inherit: true,
+    inherit: false,
     rules: [
-      { token: "comment", foreground: stripHash(synComment), fontStyle: "" },
-      { token: "keyword", foreground: stripHash(synKw), fontStyle: "" },
-      { token: "string", foreground: stripHash(synStr) },
-      { token: "number", foreground: stripHash(synNum) },
-      { token: "type", foreground: stripHash(synType) },
-      { token: "class", foreground: stripHash(synType) },
-      { token: "function", foreground: stripHash(synFn) },
-      { token: "identifier", foreground: stripHash(synIdent) },
-      { token: "attribute.name", foreground: stripHash(synKey) },
-      { token: "tag", foreground: stripHash(synKw) },
+      { token: "", foreground: tkIdent, background: tkBg, fontStyle: "" },
+      { token: "comment", foreground: tkComment, fontStyle: "" },
+      { token: "comment.doc", foreground: tkComment, fontStyle: "" },
+      { token: "comment.quote", foreground: tkComment, fontStyle: "" },
+      { token: "keyword", foreground: tkKw, fontStyle: "" },
+      { token: "keyword.flow", foreground: tkKw, fontStyle: "" },
+      { token: "keyword.control", foreground: tkKw, fontStyle: "" },
+      { token: "keyword.operator", foreground: tkKw, fontStyle: "" },
+      { token: "keyword.json", foreground: tkKw, fontStyle: "" },
+      { token: "keyword.other", foreground: tkKw, fontStyle: "" },
+      { token: "string", foreground: tkStr, fontStyle: "" },
+      { token: "string.key.json", foreground: tkKey, fontStyle: "" },
+      { token: "string.value.json", foreground: tkStr, fontStyle: "" },
+      { token: "string.escape", foreground: tkConst, fontStyle: "" },
+      { token: "string.sql", foreground: tkStr, fontStyle: "" },
+      { token: "string.html", foreground: tkStr, fontStyle: "" },
+      { token: "string.yaml", foreground: tkStr, fontStyle: "" },
+      { token: "string.invalid", foreground: tkInvalid, fontStyle: "" },
+      { token: "regexp", foreground: tkConst, fontStyle: "" },
+      { token: "regexp.escape", foreground: tkKw, fontStyle: "" },
+      { token: "number", foreground: tkNum, fontStyle: "" },
+      { token: "number.hex", foreground: tkNum, fontStyle: "" },
+      { token: "number.float", foreground: tkNum, fontStyle: "" },
+      { token: "number.octal", foreground: tkNum, fontStyle: "" },
+      { token: "number.binary", foreground: tkNum, fontStyle: "" },
+      { token: "type", foreground: tkType, fontStyle: "" },
+      { token: "type.identifier", foreground: tkType, fontStyle: "" },
+      { token: "class", foreground: tkType, fontStyle: "" },
+      { token: "interface", foreground: tkType, fontStyle: "" },
+      { token: "enum", foreground: tkType, fontStyle: "" },
+      { token: "struct", foreground: tkType, fontStyle: "" },
+      { token: "namespace", foreground: tkType, fontStyle: "" },
+      { token: "annotation", foreground: tkType, fontStyle: "" },
+      { token: "decorator", foreground: tkType, fontStyle: "" },
+      { token: "function", foreground: tkFn, fontStyle: "" },
+      { token: "method", foreground: tkFn, fontStyle: "" },
+      { token: "predefined", foreground: tkFn, fontStyle: "" },
+      { token: "support.function", foreground: tkFn, fontStyle: "" },
+      { token: "variable", foreground: tkIdent, fontStyle: "" },
+      { token: "variable.predefined", foreground: tkKey, fontStyle: "" },
+      { token: "variable.parameter", foreground: tkIdent, fontStyle: "" },
+      { token: "constant", foreground: tkConst, fontStyle: "" },
+      { token: "identifier", foreground: tkIdent, fontStyle: "" },
+      { token: "key", foreground: tkKey, fontStyle: "" },
+      { token: "attribute.name", foreground: tkKey, fontStyle: "" },
+      { token: "attribute.value", foreground: tkStr, fontStyle: "" },
+      { token: "attribute.value.number", foreground: tkNum, fontStyle: "" },
+      { token: "attribute.value.unit", foreground: tkKw, fontStyle: "" },
+      { token: "attribute.value.html", foreground: tkStr, fontStyle: "" },
+      { token: "attribute.value.xml", foreground: tkStr, fontStyle: "" },
+      { token: "tag", foreground: tkKw, fontStyle: "" },
+      { token: "tag.id", foreground: tkFn, fontStyle: "" },
+      { token: "tag.class", foreground: tkType, fontStyle: "" },
+      { token: "metatag", foreground: tkKw, fontStyle: "" },
+      { token: "metatag.html", foreground: tkComment, fontStyle: "" },
+      { token: "metatag.xml", foreground: tkComment, fontStyle: "" },
+      { token: "metatag.content.html", foreground: tkKey, fontStyle: "" },
+      { token: "operator", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.bracket", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.parenthesis", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.square", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.curly", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.angle", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.html", foreground: tkOp, fontStyle: "" },
+      { token: "delimiter.xml", foreground: tkOp, fontStyle: "" },
+      { token: "strong", foreground: tkIdent, fontStyle: "bold" },
+      { token: "emphasis", foreground: tkIdent, fontStyle: "" },
+      { token: "invalid", foreground: tkInvalid, fontStyle: "" },
     ],
     colors: {
       "editor.background": bgCanvas,
       "editor.foreground": textPrimary,
-      "editor.lineHighlightBackground": bgHover,
-      "editor.selectionBackground": accentSoft,
-      "editor.inactiveSelectionBackground": borderSubtle,
+      "editor.lineHighlightBackground": palette.lineHighlight,
+      "editor.lineHighlightBorder": "#00000000",
+      "editor.selectionBackground": palette.selectionBg,
+      "editor.inactiveSelectionBackground": palette.inactiveSelectionBg,
+      "editor.selectionHighlightBackground": palette.selectionHighlight,
+      "editor.wordHighlightBackground": palette.wordHighlight,
+      "editor.wordHighlightStrongBackground": palette.wordHighlightStrong,
+      "editor.findMatchBackground": palette.findMatch,
+      "editor.findMatchHighlightBackground": palette.findMatchHighlight,
+      "editor.findMatchBorder": palette.findMatchBorder,
       "editorCursor.foreground": accent,
       "editorLineNumber.foreground": textMuted,
       "editorLineNumber.activeForeground": textPrimary,
       "editorGutter.background": bgCanvas,
+      "editorGutter.foldingControlForeground": textMuted,
       "editorIndentGuide.background": borderSubtle,
+      "editorIndentGuide.background1": borderSubtle,
       "editorIndentGuide.activeBackground": borderDefault,
+      "editorIndentGuide.activeBackground1": borderDefault,
+      "editorWhitespace.foreground": borderDefault,
+      "editorRuler.foreground": borderSubtle,
+      "editorBracketMatch.background": palette.wordHighlight,
+      "editorBracketMatch.border": borderStrong,
+      "editorBracketHighlight.foreground1": palette.brackets[0],
+      "editorBracketHighlight.foreground2": palette.brackets[1],
+      "editorBracketHighlight.foreground3": palette.brackets[2],
+      "editorBracketHighlight.foreground4": palette.brackets[0],
+      "editorBracketHighlight.foreground5": palette.brackets[1],
+      "editorBracketHighlight.foreground6": palette.brackets[2],
+      "editorBracketHighlight.unexpectedBracket.foreground": palette.synInvalid,
       "editorWidget.background": bgElevated,
+      "editorWidget.foreground": textPrimary,
       "editorWidget.border": borderDefault,
+      "editorHoverWidget.background": bgElevated,
+      "editorHoverWidget.foreground": textPrimary,
+      "editorHoverWidget.border": borderDefault,
       "editorSuggestWidget.background": bgElevated,
+      "editorSuggestWidget.foreground": textPrimary,
       "editorSuggestWidget.border": borderDefault,
       "editorSuggestWidget.selectedBackground": bgHover,
+      "editorSuggestWidget.highlightForeground": accent,
+      "input.background": bgPanel,
+      "input.foreground": textPrimary,
+      "input.border": borderDefault,
+      "input.placeholderForeground": textMuted,
+      "focusBorder": accent,
+      "dropdown.background": bgElevated,
+      "dropdown.foreground": textPrimary,
+      "dropdown.border": borderDefault,
+      "list.hoverBackground": bgHover,
+      "list.activeSelectionBackground": bgHover,
+      "list.activeSelectionForeground": textPrimary,
+      "list.highlightForeground": accent,
       "editorStickyScroll.background": bgPanel,
       "editorStickyScrollHover.background": bgHover,
+      "editorStickyScroll.border": borderSubtle,
+      "editorStickyScroll.shadow": "#00000000",
       "diffEditor.insertedTextBackground": diffAddWord,
       "diffEditor.removedTextBackground": diffDelWord,
       "diffEditor.insertedLineBackground": diffAdd,
@@ -337,9 +544,19 @@ export function syncMonacoTheme(mode: "dark" | "light", preset?: ThemePresetId):
       "diffEditor.unchangedRegionForeground": textMuted,
       "diffEditor.unchangedRegionShadow": borderSubtle,
       "diffEditor.border": borderSubtle,
-      "scrollbarSlider.background": scrollbarThumb,
-      "scrollbarSlider.hoverBackground": scrollbarThumbHover,
+      "scrollbar.shadow": "#00000000",
+      "scrollbarSlider.background": palette.scrollbarThumb,
+      "scrollbarSlider.hoverBackground": palette.scrollbarThumbHover,
+      "scrollbarSlider.activeBackground": palette.scrollbarThumbActive,
+      "editorOverviewRuler.border": borderSubtle,
       "minimap.background": bgCanvas,
+      "minimapSlider.background": palette.minimapSlider,
+      "minimapSlider.hoverBackground": palette.minimapSliderHover,
+      "minimapSlider.activeBackground": palette.minimapSliderActive,
+      "minimap.selectionHighlight": palette.minimapSelection,
+      "minimap.findMatchHighlight": palette.findMatchBorder,
+      "foreground": textPrimary,
+      "descriptionForeground": textSecondary,
     },
   };
 

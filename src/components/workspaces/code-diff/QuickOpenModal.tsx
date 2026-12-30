@@ -8,6 +8,7 @@ import {
   SplitSquareHorizontal,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type { SymbolItem, WorkspaceFileEntry } from "@/types/riffwave";
@@ -162,6 +163,7 @@ export function QuickOpenModal({
   onClose,
   onOpenFile,
 }: QuickOpenModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const activeItemRef = useRef<HTMLButtonElement>(null);
@@ -232,7 +234,7 @@ export function QuickOpenModal({
     if (!open || parsed.mode !== "symbol") return;
     if (!activeFilePath) {
       setSymbols([]);
-      setSymbolsError("当前未打开文件");
+      setSymbolsError(tr("当前未打开文件", "No active file"));
       return;
     }
     const cacheKey = `${workspacePath}::${activeFilePath}::${activeFileContent?.length ?? "disk"}`;
@@ -247,7 +249,7 @@ export function QuickOpenModal({
       let language = activeFileLanguage || inferLanguageTag(activeFilePath);
       if (content === null || content === undefined) {
         if (!isTauri) {
-          throw new Error("浏览器预览模式无法读取当前文件内容");
+          throw new Error(tr("浏览器预览模式无法读取当前文件内容", "Browser preview cannot read active file contents"));
         }
         const full = await riffwaveApi.readFullFileText(workspacePath, activeFilePath);
         content = full.content;
@@ -274,7 +276,7 @@ export function QuickOpenModal({
     return () => {
       cancelled = true;
     };
-  }, [open, parsed.mode, activeFilePath, activeFileContent, activeFileLanguage, workspacePath, isTauri]);
+  }, [open, parsed.mode, activeFilePath, activeFileContent, activeFileLanguage, workspacePath, isTauri, tr]);
 
   const acrossFiles = parsed.mode === "workspace" || parsed.mode === "definitions" || parsed.mode === "usages";
   const [locations, setLocations] = useState<{ path: string; name: string; line: number; col: number; detail?: string | null }[]>([]);
@@ -458,7 +460,7 @@ export function QuickOpenModal({
     <dialog
       ref={dialogRef}
       className="rw-dialog w-[min(600px,calc(100vw-32px))]"
-      aria-label="快速打开文件与符号"
+      aria-label={tr("快速打开文件与符号", "Quick open files and symbols")}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -497,7 +499,7 @@ export function QuickOpenModal({
               activateSelection(e.ctrlKey || e.metaKey);
             }
           }}
-          placeholder="输入文件名或 file:42，# 搜索工作区符号"
+          placeholder={tr("输入文件名或 file:42，# 搜索工作区符号", "Type a filename or file:42, # for workspace symbols")}
           className="flex-1 bg-transparent border-0 text-body-sm font-mono-code text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
         />
         {query && (
@@ -505,7 +507,7 @@ export function QuickOpenModal({
             type="button"
             onClick={() => setQuery("")}
             className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            aria-label="清空输入"
+            aria-label={tr("清空输入", "Clear input")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -521,9 +523,9 @@ export function QuickOpenModal({
       {/* Results List */}
       <div className="max-h-[400px] overflow-y-auto rw-scroll p-2 space-y-0.5">
         {acrossFiles ? (
-          searching ? <div className="flex items-center justify-center gap-2 py-5 text-footnote"><Loader2 className="w-4 h-4 animate-spin" />正在搜索工作区…</div> :
+          searching ? <div className="flex items-center justify-center gap-2 py-5 text-footnote"><Loader2 className="w-4 h-4 animate-spin" />{tr("正在搜索工作区…", "Searching workspace…")}</div> :
           !locations.length ? <p className="py-4 text-center text-footnote text-[var(--text-muted)]">{searchError ||
-            (parsed.text ? "没有找到匹配项" : parsed.mode === "workspace" ? "输入部分符号名，搜索磁盘中的声明" : "输入完整符号名")}</p> :
+            (parsed.text ? tr("没有找到匹配项", "No matches found") : parsed.mode === "workspace" ? tr("输入部分符号名，搜索磁盘中的声明", "Type a partial symbol name to search declarations on disk") : tr("输入完整符号名", "Enter an exact symbol name"))}</p> :
           locations.map((loc, i) => (
             <button key={i} ref={selectedIndex === i ? activeItemRef : undefined}
               className="flex flex-col w-full px-3 py-1.5 rounded text-left font-mono-code text-footnote hover:bg-[var(--bg-hover)]"
@@ -546,21 +548,30 @@ export function QuickOpenModal({
               }}
             >
               <span className="text-body-sm font-mono-code text-[var(--text-primary)] truncate">
-                跳转到 {getFileName(activeFilePath)} 第 {parsed.line} 行
-                {parsed.col ? ` 第 ${parsed.col} 列` : ""}
+                {parsed.col
+                  ? tr(
+                      `跳转到 ${getFileName(activeFilePath)} 第 ${parsed.line} 行 第 ${parsed.col} 列`,
+                      `Go to ${getFileName(activeFilePath)} line ${parsed.line}, column ${parsed.col}`
+                    )
+                  : tr(
+                      `跳转到 ${getFileName(activeFilePath)} 第 ${parsed.line} 行`,
+                      `Go to ${getFileName(activeFilePath)} line ${parsed.line}`
+                    )}
               </span>
               <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             </button>
           ) : (
             <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-              {activeFilePath ? "请输入有效行号，如 :42" : "请先打开一个文件后再使用 :行号 跳转"}
+              {activeFilePath
+                ? tr("请输入有效行号，如 :42", "Enter a valid line number, e.g. :42")
+                : tr("请先打开一个文件后再使用 :行号 跳转", "Open a file first to jump with :line")}
             </div>
           )
         ) : parsed.mode === "symbol" ? (
           symbolsLoading ? (
             <div className="py-8 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
               <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-              <span>正在解析文件符号...</span>
+              <span>{tr("正在解析文件符号...", "Parsing file symbols...")}</span>
             </div>
           ) : symbolsError ? (
             <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
@@ -568,7 +579,7 @@ export function QuickOpenModal({
             </div>
           ) : symbolResults.length === 0 ? (
             <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-              当前文件未提取到匹配符号
+              {tr("当前文件未提取到匹配符号", "No matching symbols in current file")}
             </div>
           ) : (
             symbolResults.map(({ sym, indices }, idx) => {
@@ -622,12 +633,15 @@ export function QuickOpenModal({
           )
         ) : !isTauri && fileResults.length === 0 ? (
           <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-            浏览器预览模式无法索引本地工作区文件，请运行 pnpm tauri dev 启动桌面端。
+            {tr(
+              "浏览器预览模式无法索引本地工作区文件，请运行 pnpm tauri dev 启动桌面端。",
+              "Browser preview cannot index local workspace files. Run pnpm tauri dev to launch the desktop app."
+            )}
           </div>
         ) : filesLoading && fileResults.length === 0 ? (
           <div className="py-8 flex items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-            <span>正在加载工作区文件索引...</span>
+            <span>{tr("正在加载工作区文件索引...", "Indexing workspace files...")}</span>
           </div>
         ) : filesError ? (
           <div className="py-8 text-center text-footnote" style={{ color: "var(--status-err)" }}>
@@ -635,7 +649,7 @@ export function QuickOpenModal({
           </div>
         ) : fileResults.length === 0 ? (
           <div className="py-8 text-center text-footnote text-[var(--text-muted)]">
-            未找到匹配「{parsed.text}」的文件
+            {tr(`未找到匹配「${parsed.text}」的文件`, `No files matching "${parsed.text}"`)}
           </div>
         ) : (
           fileResults.map((file, idx) => {
@@ -681,7 +695,7 @@ export function QuickOpenModal({
                   )}
                 </span>
                 <span className="text-caption font-mono-code text-[var(--text-muted)] shrink-0">
-                  {parsed.line ? `:${parsed.line}` : file.isRecent ? "最近" : ""}
+                  {parsed.line ? `:${parsed.line}` : file.isRecent ? tr("最近", "Recent") : ""}
                 </span>
               </button>
             );
@@ -700,16 +714,30 @@ export function QuickOpenModal({
       >
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
-            <CornerDownLeft className="w-3 h-3" /> 打开
+            <CornerDownLeft className="w-3 h-3" /> {tr("打开", "Open")}
           </span>
           <span className="flex items-center gap-1">
-            <SplitSquareHorizontal className="w-3 h-3" /> Ctrl+Enter 分栏
+            <SplitSquareHorizontal className="w-3 h-3" /> {tr("Ctrl+Enter 分栏", "Ctrl+Enter Split")}
           </span>
         </div>
         <div className="flex items-center gap-2.5">
-          <span>:行号</span>
-          {acrossFiles && <span>{locations.length}{locations.length >= 500 ? "+" : ""} 项</span>}
-          {([["@", "当前"], ["#", "全局"], ["=", "定义"], ["?", "引用"]] as const).map(([prefix, label]) => (
+          <span>{tr(":行号", ":line")}</span>
+          {acrossFiles && (
+            <span>
+              {tr(
+                `${locations.length}${locations.length >= 500 ? "+" : ""} 项`,
+                `${locations.length}${locations.length >= 500 ? "+" : ""} items`
+              )}
+            </span>
+          )}
+          {(
+            [
+              ["@", tr("当前", "file")],
+              ["#", tr("全局", "workspace")],
+              ["=", tr("定义", "defs")],
+              ["?", tr("引用", "usages")],
+            ] as const
+          ).map(([prefix, label]) => (
             <button key={prefix} className="hover:text-[var(--accent-primary)]"
               onClick={() => { setQuery(prefix + parsed.text); inputRef.current?.focus(); }}>{prefix}{label}</button>
           ))}

@@ -25,6 +25,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import { isImeComposing } from "@/lib/keyboard";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -435,6 +436,7 @@ export function ErDiagramView({
   onOpenQueryWithSql,
   onNotify,
 }: ErDiagramViewProps) {
+  const { tr } = useI18n();
   const viewportRef = useRef<HTMLDivElement>(null);
   const minimapRef = useRef<SVGSVGElement>(null);
   const loadSeqRef = useRef(0);
@@ -929,7 +931,7 @@ export function ErDiagramView({
     if (!st) return;
     const fqMain = formatQualifiedTable(connection.engine, st.schema, st.table);
     if (rels.length === 0) {
-      onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\nLIMIT 100;`, `查询 ${st.table}`);
+      onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\nLIMIT 100;`, tr(`查询 ${st.table}`, `Query ${st.table}`));
       return;
     }
     const joins = rels.map((r) => {
@@ -1000,7 +1002,7 @@ export function ErDiagramView({
   const exportSvg = () => {
     downloadTextFile(`${connection.name}-er.svg`, buildSvgDocument(), "image/svg+xml;charset=utf-8");
     setShowExportMenu(false);
-    onNotify("success", "已下载 ER 关系图 SVG");
+    onNotify("success", tr("已下载 ER 关系图 SVG", "ER diagram SVG downloaded"));
   };
 
   const exportPng = () => {
@@ -1025,7 +1027,7 @@ export function ErDiagramView({
             a.download = `${connection.name}-er.png`;
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
-            onNotify("success", "已导出 2x 高清 PNG");
+            onNotify("success", tr("已导出 2x 高清 PNG", "Exported 2x PNG"));
           }
           URL.revokeObjectURL(url);
         }, "image/png");
@@ -1033,7 +1035,7 @@ export function ErDiagramView({
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      onNotify("error", "PNG 导出失败，请改用 SVG 导出");
+      onNotify("error", tr("PNG 导出失败，请改用 SVG 导出", "PNG export failed, please export as SVG"));
     };
     img.src = url;
     setShowExportMenu(false);
@@ -1043,7 +1045,7 @@ export function ErDiagramView({
     const src = structByKey.get(fkDraft.sourceKey);
     const dst = structByKey.get(fkDraft.targetKey);
     if (!src || !dst || !fkDraft.sourceCol || !fkDraft.targetCol) {
-      onNotify("warn", "请选择完整的源表字段与目标表字段");
+      onNotify("warn", tr("请选择完整的源表字段与目标表字段", "Select both source and target tables and columns"));
       return;
     }
     const sql = buildAddForeignKeySql(connection.engine, src.schema, src.table, {
@@ -1060,11 +1062,11 @@ export function ErDiagramView({
         database: src.database ?? connection.database ?? null,
         maxRows: 1,
       });
-      onNotify("success", "外键约束已创建", `${src.table}.${fkDraft.sourceCol} → ${dst.table}.${fkDraft.targetCol}`);
+      onNotify("success", tr("外键约束已创建", "Foreign key created"), `${src.table}.${fkDraft.sourceCol} → ${dst.table}.${fkDraft.targetCol}`);
       setShowCreateFk(false);
       void loadAll();
     } catch (err) {
-      onNotify("error", "创建外键失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("创建外键失败", "Failed to create foreign key"), err instanceof Error ? err.message : String(err));
     } finally {
       setFkBusy(false);
     }
@@ -1078,17 +1080,18 @@ export function ErDiagramView({
         database: structByKey.get(edge.sourceKey)?.database ?? connection.database ?? null,
         maxRows: 1,
       });
-      onNotify("success", `已删除外键 ${edge.name}`);
+      onNotify("success", tr(`已删除外键 ${edge.name}`, `Foreign key ${edge.name} dropped`));
       setSelectedEdgeId(null);
       void loadAll();
     } catch (err) {
-      onNotify("error", "删除外键失败", err instanceof Error ? err.message : String(err));
+      onNotify("error", tr("删除外键失败", "Failed to drop foreign key"), err instanceof Error ? err.message : String(err));
     }
   };
 
   const singleSelectedKey = selectedKeys.size === 1 ? Array.from(selectedKeys)[0] : null;
   const selectedStruct = singleSelectedKey ? structByKey.get(singleSelectedKey) ?? null : null;
   const selectedEdge = selectedEdgeId ? edges.find((e) => e.id === selectedEdgeId) ?? null : null;
+  const [confirmDropEdgeId, setConfirmDropEdgeId] = useState<string | null>(null);
 
   const miniScale = Math.min(MINIMAP_W / canvasBounds.w, MINIMAP_H / canvasBounds.h);
   const miniVpX = (-pan.x / zoom) * miniScale;
@@ -1106,7 +1109,7 @@ export function ErDiagramView({
         <div className="flex items-center gap-1.5 flex-wrap">
           <button type="button" disabled={loading} onClick={() => void loadAll()} className="rw-btn py-1 px-2 text-caption">
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-            {loading ? `${progress.done}/${progress.total}` : "刷新"}
+            {loading ? `${progress.done}/${progress.total}` : tr("刷新", "Refresh")}
           </button>
 
           {!connection.readOnly && structures.length >= 2 && (
@@ -1129,41 +1132,41 @@ export function ErDiagramView({
               className="rw-btn py-1 px-2 text-caption"
             >
               <Link2 className="w-3 h-3 text-[var(--accent-primary)]" />
-              新建外键
+              {tr("新建外键", "New FK")}
             </button>
           )}
 
-          <button type="button" onClick={() => handleLayout("hierarchical")} className="rw-btn py-1 px-2 text-caption" title="按主外键依赖分层排版">
+          <button type="button" onClick={() => handleLayout("hierarchical")} className="rw-btn py-1 px-2 text-caption" title={tr("按主外键依赖分层排版", "Hierarchical layout by FK dependencies")}>
             <LayoutGrid className="w-3 h-3" />
-            层级排版
+            {tr("层级排版", "Hierarchy")}
           </button>
 
-          <button type="button" onClick={() => handleLayout("grid")} className="rw-btn py-1 px-2 text-caption" title="紧凑网格排版">
-            网格
+          <button type="button" onClick={() => handleLayout("grid")} className="rw-btn py-1 px-2 text-caption" title={tr("紧凑网格排版", "Compact grid layout")}>
+            {tr("网格", "Grid")}
           </button>
 
           {selectedKeys.size >= 2 && (
             <>
-              <button type="button" onClick={() => alignSelected("left")} className="rw-btn p-1" title="左对齐选中表">
+              <button type="button" onClick={() => alignSelected("left")} className="rw-btn p-1" title={tr("左对齐选中表", "Align left")}>
                 <AlignHorizontalJustifyStart className="w-3.5 h-3.5" />
               </button>
-              <button type="button" onClick={() => alignSelected("top")} className="rw-btn p-1" title="顶对齐选中表">
+              <button type="button" onClick={() => alignSelected("top")} className="rw-btn p-1" title={tr("顶对齐选中表", "Align top")}>
                 <AlignVerticalJustifyStart className="w-3.5 h-3.5" />
               </button>
             </>
           )}
 
-          <button type="button" onClick={fitView} className="rw-btn py-1 px-2 text-caption" title="适配全图">
+          <button type="button" onClick={fitView} className="rw-btn py-1 px-2 text-caption" title={tr("适配全图", "Fit to View")}>
             <Maximize2 className="w-3 h-3" />
-            适配
+            {tr("适配", "Fit")}
           </button>
 
           <div className="inline-flex items-center gap-0.5 text-micro font-mono-code tabular-nums">
-            <button type="button" onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.1).toFixed(2))))} className="rw-btn p-1" aria-label="缩小">
+            <button type="button" onClick={() => setZoom((z) => Math.max(0.28, Number((z - 0.1).toFixed(2))))} className="rw-btn p-1" aria-label={tr("缩小", "Zoom out")}>
               <Minus className="w-3 h-3" />
             </button>
             <span className="w-10 text-center">{Math.round(zoom * 100)}%</span>
-            <button type="button" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))} className="rw-btn p-1" aria-label="放大">
+            <button type="button" onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))} className="rw-btn p-1" aria-label={tr("放大", "Zoom in")}>
               <Plus className="w-3 h-3" />
             </button>
           </div>
@@ -1173,9 +1176,9 @@ export function ErDiagramView({
             onClick={() => setCompactMode((v) => !v)}
             className="rw-btn py-1 px-2 text-caption"
             style={compactMode ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
-            title="切换紧凑模式（仅显示主键和外键）"
+            title={tr("切换紧凑模式（仅显示主键和外键）", "Toggle compact mode (PK/FK only)")}
           >
-            {compactMode ? "仅键" : "全列"}
+            {compactMode ? tr("仅键", "Keys") : tr("全列", "All")}
           </button>
 
           <button
@@ -1183,9 +1186,9 @@ export function ErDiagramView({
             onClick={() => setInferFk((v) => !v)}
             className="rw-btn py-1 px-2 text-caption"
             style={inferFk ? { backgroundColor: "var(--accent-cyan-soft)", borderColor: "var(--accent-cyan)", color: "var(--accent-cyan)" } : undefined}
-            title="基于 *_id 命名自动推断虚线隐式外键"
+            title={tr("基于 *_id 命名自动推断虚线隐式外键", "Infer dashed implicit FKs from *_id columns")}
           >
-            隐式 FK
+            {tr("隐式 FK", "Inferred FK")}
           </button>
 
           <button
@@ -1193,7 +1196,7 @@ export function ErDiagramView({
             onClick={() => setSnapToGrid((v) => !v)}
             className="rw-btn p-1"
             style={snapToGrid ? { color: "var(--accent-primary)" } : { color: "var(--text-muted)" }}
-            title={snapToGrid ? "已开启吸附网格 (20px)" : "已关闭吸附网格"}
+            title={snapToGrid ? tr("已开启吸附网格 (20px)", "Snap to grid on (20px)") : tr("已关闭吸附网格", "Snap to grid off")}
           >
             <Magnet className="w-3.5 h-3.5" />
           </button>
@@ -1203,7 +1206,7 @@ export function ErDiagramView({
             onClick={() => setShowGrid((v) => !v)}
             className="rw-btn p-1"
             style={showGrid ? { color: "var(--text-primary)" } : { color: "var(--text-muted)" }}
-            title="显示/隐藏背景网格点"
+            title={tr("显示/隐藏背景网格点", "Show/hide grid dots")}
           >
             <Grid className="w-3.5 h-3.5" />
           </button>
@@ -1213,9 +1216,9 @@ export function ErDiagramView({
               value={schemaFilter}
               onChange={(e) => setSchemaFilter(e.target.value)}
               className="rw-input py-1 px-1.5 text-caption font-mono-code"
-              aria-label="按 Schema 筛选"
+              aria-label={tr("按 Schema 筛选", "Filter by schema")}
             >
-              <option value="">全部 Schema</option>
+              <option value="">{tr("全部 Schema", "All Schemas")}</option>
               {schemaNames.map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
@@ -1237,7 +1240,7 @@ export function ErDiagramView({
                   if (hit) focusTable(nodeKeyOf(hit));
                 }
               }}
-              placeholder="定位表..."
+              placeholder={tr("定位表...", "Find table...")}
               className="rw-input py-1 pl-6 pr-2 text-caption w-[108px]"
             />
           </div>
@@ -1245,7 +1248,7 @@ export function ErDiagramView({
           <div className="relative">
             <button type="button" onClick={() => setShowTablePicker((v) => !v)} className="rw-btn py-1 px-2 text-caption">
               <ListFilter className="w-3 h-3" />
-              {structures.length}/{allTableObjects.length} 表
+              {tr(`${structures.length}/${allTableObjects.length} 表`, `${structures.length}/${allTableObjects.length} tables`)}
             </button>
             {showTablePicker && (
               <div
@@ -1254,24 +1257,24 @@ export function ErDiagramView({
               >
                 <div className="flex items-center justify-between pb-1 border-b text-micro" style={{ borderColor: "var(--border-subtle)" }}>
                   <button type="button" onClick={() => setSelectedTableKeysFilter(null)} className="text-[var(--accent-primary)] cursor-pointer">
-                    默认前 {MAX_INITIAL_TABLES}
+                    {tr(`默认前 ${MAX_INITIAL_TABLES}`, `Top ${MAX_INITIAL_TABLES}`)}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowTypes((v) => !v)}
                     className="text-[var(--text-secondary)] cursor-pointer"
                   >
-                    类型:{showTypes ? "显" : "隐"}
+                    {tr(`类型:${showTypes ? "显" : "隐"}`, `Types:${showTypes ? "On" : "Off"}`)}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowNullability((v) => !v)}
                     className="text-[var(--text-secondary)] cursor-pointer"
                   >
-                    可空:{showNullability ? "显" : "隐"}
+                    {tr(`可空:${showNullability ? "显" : "隐"}`, `Null:${showNullability ? "On" : "Off"}`)}
                   </button>
                   <button type="button" onClick={() => setShowTablePicker(false)} className="text-[var(--text-muted)] cursor-pointer">
-                    关
+                    {tr("关", "Close")}
                   </button>
                 </div>
                 {allTableObjects.map((t) => {
@@ -1302,7 +1305,7 @@ export function ErDiagramView({
           <div className="relative">
             <button type="button" disabled={structures.length === 0} onClick={() => setShowExportMenu((v) => !v)} className="rw-btn py-1 px-2 text-caption">
               <Download className="w-3 h-3" />
-              导出
+              {tr("导出", "Export")}
             </button>
             {showExportMenu && (
               <div
@@ -1310,51 +1313,51 @@ export function ErDiagramView({
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
               >
                 <button type="button" onClick={exportPng} className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer">
-                  导出 PNG (2x 高清)
+                  {tr("导出 PNG (2x 高清)", "Export PNG (2x)")}
                 </button>
                 <button type="button" onClick={exportSvg} className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer">
-                  导出 SVG 矢量图
+                  {tr("导出 SVG 矢量图", "Export SVG")}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(buildMermaid(structures, edges));
                     setShowExportMenu(false);
-                    onNotify("success", "已复制 Mermaid erDiagram");
+                    onNotify("success", tr("已复制 Mermaid erDiagram", "Mermaid erDiagram copied"));
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  复制 Mermaid
+                  {tr("复制 Mermaid", "Copy Mermaid")}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     void navigator.clipboard.writeText(buildDbml(structures, edges));
                     setShowExportMenu(false);
-                    onNotify("success", "已复制 DBML");
+                    onNotify("success", tr("已复制 DBML", "DBML copied"));
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
-                  复制 DBML
+                  {tr("复制 DBML", "Copy DBML")}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     const allDdl = structures.map((s) => s.ddl).filter(Boolean).join("\n\n");
                     if (!allDdl) {
-                      onNotify("info", "当前表暂未返回 DDL 文本");
+                      onNotify("info", tr("当前表暂未返回 DDL 文本", "No DDL returned for current tables"));
                     } else {
                       void navigator.clipboard.writeText(allDdl);
                       setCopiedDdl(true);
                       window.setTimeout(() => setCopiedDdl(false), 1400);
-                      onNotify("success", `已复制 ${structures.length} 张表 DDL`);
+                      onNotify("success", tr(`已复制 ${structures.length} 张表 DDL`, `Copied DDL for ${structures.length} tables`));
                     }
                     setShowExportMenu(false);
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded hover:bg-[var(--bg-hover)] flex items-center gap-1.5 cursor-pointer"
                 >
                   {copiedDdl ? <Check className="w-3 h-3 text-[var(--status-ok)]" /> : <Copy className="w-3 h-3" />}
-                  复制全部 DDL
+                  {tr("复制全部 DDL", "Copy All DDL")}
                 </button>
               </div>
             )}
@@ -1369,17 +1372,17 @@ export function ErDiagramView({
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--accent-primary)" }}
         >
           <label className="space-y-0.5">
-            <span className="text-micro text-[var(--text-muted)] block">外键约束名</span>
+            <span className="text-micro text-[var(--text-muted)] block">{tr("外键约束名", "FK Name")}</span>
             <input
               type="text"
               value={fkDraft.name}
               onChange={(e) => setFkDraft((d) => ({ ...d, name: e.target.value }))}
-              placeholder="可选自动生成"
+              placeholder={tr("可选自动生成", "Auto if blank")}
               className="rw-input py-1 px-2 text-caption font-mono-code w-[140px]"
             />
           </label>
           <label className="space-y-0.5">
-            <span className="text-micro text-[var(--text-muted)] block">源表 (子表)</span>
+            <span className="text-micro text-[var(--text-muted)] block">{tr("源表 (子表)", "Source Table")}</span>
             <select
               value={fkDraft.sourceKey}
               onChange={(e) => {
@@ -1395,7 +1398,7 @@ export function ErDiagramView({
             </select>
           </label>
           <label className="space-y-0.5">
-            <span className="text-micro text-[var(--text-muted)] block">源字段</span>
+            <span className="text-micro text-[var(--text-muted)] block">{tr("源字段", "Source Column")}</span>
             <select
               value={fkDraft.sourceCol}
               onChange={(e) => setFkDraft((d) => ({ ...d, sourceCol: e.target.value }))}
@@ -1408,7 +1411,7 @@ export function ErDiagramView({
           </label>
           <span className="pb-1.5 font-mono-code text-[var(--accent-primary)]">→</span>
           <label className="space-y-0.5">
-            <span className="text-micro text-[var(--text-muted)] block">目标表 (父表)</span>
+            <span className="text-micro text-[var(--text-muted)] block">{tr("目标表 (父表)", "Target Table")}</span>
             <select
               value={fkDraft.targetKey}
               onChange={(e) => {
@@ -1428,7 +1431,7 @@ export function ErDiagramView({
             </select>
           </label>
           <label className="space-y-0.5">
-            <span className="text-micro text-[var(--text-muted)] block">引用字段</span>
+            <span className="text-micro text-[var(--text-muted)] block">{tr("引用字段", "Target Column")}</span>
             <select
               value={fkDraft.targetCol}
               onChange={(e) => setFkDraft((d) => ({ ...d, targetCol: e.target.value }))}
@@ -1459,9 +1462,9 @@ export function ErDiagramView({
             className="rw-btn rw-btn-primary py-1 px-3 text-caption"
           >
             {fkBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-            创建外键
+            {tr("创建外键", "Create FK")}
           </button>
-          <button type="button" onClick={() => setShowCreateFk(false)} className="rw-btn rw-btn-ghost p-1" aria-label="关闭">
+          <button type="button" onClick={() => setShowCreateFk(false)} className="rw-btn rw-btn-ghost p-1" aria-label={tr("关闭", "Close")}>
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -1516,7 +1519,7 @@ export function ErDiagramView({
         {structures.length === 0 && !loading ? (
           <div className="h-full flex flex-col items-center justify-center gap-2 text-footnote text-[var(--text-muted)]">
             <Table2 className="w-6 h-6" />
-            <span>当前连接暂无可绘制的数据表</span>
+            <span>{tr("当前连接暂无可绘制的数据表", "No tables to render for this connection")}</span>
           </div>
         ) : (
           <div
@@ -1695,11 +1698,11 @@ export function ErDiagramView({
                       >
                         {isCardExpanded ? (
                           <>
-                            <ChevronUp className="w-3 h-3" /> 收起字段
+                            <ChevronUp className="w-3 h-3" /> {tr("收起字段", "Collapse")}
                           </>
                         ) : (
                           <>
-                            <ChevronDown className="w-3 h-3" /> 展开 +{hiddenCount} 字段
+                            <ChevronDown className="w-3 h-3" /> {tr(`展开 +${hiddenCount} 字段`, `+${hiddenCount} more`)}
                           </>
                         )}
                       </button>
@@ -1717,7 +1720,10 @@ export function ErDiagramView({
           className="absolute top-2.5 left-2.5 px-2 py-1 rounded-[var(--radius-sm)] border text-micro text-[var(--text-muted)] font-mono-code pointer-events-none"
           style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)", opacity: 0.88 }}
         >
-          拖拽卡片移动 · 拖拽空白平移 · Shift+框选 · Ctrl+滚轮缩放 · 双击打开表
+          {tr(
+            "拖拽卡片移动 · 拖拽空白平移 · Shift+框选 · Ctrl+滚轮缩放 · 双击打开表",
+            "Drag cards · Drag canvas to pan · Shift+drag to select · Ctrl+wheel to zoom · Double-click to open"
+          )}
         </div>
 
         {/* Selected Relationship Edge Popover */}
@@ -1737,7 +1743,7 @@ export function ErDiagramView({
               <span className="text-[var(--text-muted)]">→</span>
               <span className="font-semibold text-[var(--text-primary)]">{selectedEdge.targetTable}.{selectedEdge.targetColumn}</span>
               <span className="rw-badge text-micro" style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}>
-                {selectedEdge.inferred ? "隐式推断" : selectedEdge.name}
+                {selectedEdge.inferred ? tr("隐式推断", "Inferred") : selectedEdge.name}
               </span>
               {selectedEdge.onDelete && (
                 <span className="text-micro text-[var(--text-muted)]">ON DELETE {selectedEdge.onDelete}</span>
@@ -1752,14 +1758,36 @@ export function ErDiagramView({
               JOIN SQL
             </button>
             {!selectedEdge.inferred && !connection.readOnly && (
-              <button
-                type="button"
-                onClick={() => void handleDropEdgeFk(selectedEdge)}
-                className="rw-btn rw-btn-danger py-1 px-2 text-caption"
-              >
-                <Trash2 className="w-3 h-3" />
-                删除外键
-              </button>
+              confirmDropEdgeId === selectedEdge.id ? (
+                <span className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDropEdgeId(null);
+                      void handleDropEdgeFk(selectedEdge);
+                    }}
+                    className="rw-btn rw-btn-danger py-1 px-2 text-caption"
+                  >
+                    {tr("确认删除外键？", "Drop FK?")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDropEdgeId(null)}
+                    className="rw-btn py-1 px-1.5 text-caption"
+                  >
+                    {tr("取消", "Cancel")}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDropEdgeId(selectedEdge.id)}
+                  className="rw-btn rw-btn-danger py-1 px-2 text-caption"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  {tr("删除外键", "Drop FK")}
+                </button>
+              )
             )}
             <button type="button" onClick={() => setSelectedEdgeId(null)} className="rw-btn rw-btn-ghost p-1">
               <X className="w-3 h-3" />
@@ -1798,7 +1826,7 @@ export function ErDiagramView({
               className="rw-btn py-1 px-2 text-caption"
             >
               <Table2 className="w-3 h-3" />
-              数据
+              {tr("数据", "Data")}
             </button>
             {onOpenDesignTable ? (
               <button
@@ -1815,7 +1843,7 @@ export function ErDiagramView({
                 className="rw-btn py-1 px-2 text-caption"
               >
                 <Wrench className="w-3 h-3" />
-                设计表
+                {tr("设计表", "Design")}
               </button>
             ) : (
               <button
@@ -1834,7 +1862,7 @@ export function ErDiagramView({
                 }
                 className="rw-btn py-1 px-2 text-caption"
               >
-                结构
+                {tr("结构", "Structure")}
               </button>
             )}
             <button
@@ -1843,7 +1871,7 @@ export function ErDiagramView({
               className="rw-btn rw-btn-primary py-1 px-2.5 text-caption"
             >
               <TerminalSquare className="w-3 h-3" />
-              生成 JOIN
+              {tr("生成 JOIN", "Generate JOIN")}
             </button>
           </div>
         )}

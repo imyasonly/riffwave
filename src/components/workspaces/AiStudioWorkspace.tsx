@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { Check, Copy, HelpCircle, PanelLeft, PanelRight, ShieldAlert, SlidersHorizontal, Unplug, Upload } from "lucide-react";
 import { Kbd, Presence, Resizable } from "@/components/ui";
 import { useWorkbench } from "@/context/WorkbenchContext";
+import { useI18n } from "@/lib/i18n";
+import { t as trDynamic } from "@/lib/i18n-core";
 import { isTauriRuntime, riffwaveApi } from "@/lib/riffwave-api";
 import { CommandComposer } from "./ai-studio/CommandComposer";
 import { InspectorDrawer } from "./ai-studio/InspectorDrawer";
@@ -95,6 +97,7 @@ export function AiStudioWorkspace() {
     setInspectorOpen,
     notify,
   } = useWorkbench();
+  const { tr } = useI18n();
 
   const workspace = workspacePath.trim() || null;
   const [threads, setThreads] = useState<AiSessionThread[]>(() => {
@@ -279,7 +282,12 @@ export function AiStudioWorkspace() {
         switch (kind) {
           case "step_progress":
             if (payload?.step != null && payload?.max_steps != null) {
-              setStepStatus(`步骤 ${payload.step}/${payload.max_steps}${payload.phase ? ` · ${payload.phase}` : ""}`);
+              setStepStatus(
+                trDynamic(
+                  `步骤 ${payload.step}/${payload.max_steps}${payload.phase ? ` · ${payload.phase}` : ""}`,
+                  `Step ${payload.step}/${payload.max_steps}${payload.phase ? ` · ${payload.phase}` : ""}`
+                )
+              );
             }
             break;
           case "thinking_delta":
@@ -406,7 +414,7 @@ export function AiStudioWorkspace() {
             }
             break;
           case "compacted":
-            notifyRef.current("info", "会话历史已压缩");
+            notifyRef.current("info", trDynamic("会话历史已压缩", "Conversation history compacted"));
             break;
           case "completed":
           case "cancelled":
@@ -486,11 +494,11 @@ export function AiStudioWorkspace() {
         engineId,
         cliId: engineId,
       }));
-      notify("success", `已切换为「${detail.name || engineId}」官方订阅引擎`);
+      notify("success", tr(`已切换为「${detail.name || engineId}」官方订阅引擎`, `Switched to "${detail.name || engineId}" CLI engine`));
     };
     window.addEventListener("riffwave:select-ai-engine", onSelectEngine);
     return () => window.removeEventListener("riffwave:select-ai-engine", onSelectEngine);
-  }, [notify, updateActiveThread]);
+  }, [notify, tr, updateActiveThread]);
 
   const handleCreateThread = useCallback(() => {
     const fresh = createEmptyThread(workspacePath || null, {
@@ -556,12 +564,12 @@ export function AiStudioWorkspace() {
         ? (retry.diagnosticId ? sentContexts.current.get(retry.diagnosticId) : undefined)
         : activeDiagnostic;
       if (retry?.diagnosticId && !diagnostic) {
-        notify("warn", "原始上下文已过期", "请从源码重新选择内容后提问。");
+        notify("warn", tr("原始上下文已过期", "Original context expired"), tr("请从源码重新选择内容后提问。", "Please re-select the snippet from Code before asking."));
         return;
       }
       if (sendingThreadId) {
         if (sendingThreadId !== activeThread.id) {
-          notify("warn", "另一个会话正在生成中", "请等待其完成或先切回该会话点击停止。");
+          notify("warn", tr("另一个会话正在生成中", "Another thread is generating"), tr("请等待其完成或先切回该会话点击停止。", "Wait for it to finish or switch to that thread to stop it."));
         }
         return;
       }
@@ -585,7 +593,7 @@ export function AiStudioWorkspace() {
 
       const nextMessages = [...priorMessages, userMsg];
       const nextTitle =
-        priorMessages.length === 0 || activeThread.title === "新会话"
+        priorMessages.length === 0 || activeThread.title === "新会话" || activeThread.title === "New Thread"
           ? deriveThreadTitle(textToSend)
           : activeThread.title;
 
@@ -609,7 +617,7 @@ export function AiStudioWorkspace() {
       // Assemble prompt with attached file contexts
       const contextPrefix = chips
         .filter((c) => c.content)
-        .map((c) => `[引用文件 ${c.path || c.label}]\n\`\`\`\n${c.content}\n\`\`\``)
+        .map((c) => `[${tr("引用文件", "Referenced File")} ${c.path || c.label}]\n\`\`\`\n${c.content}\n\`\`\``)
         .join("\n\n");
       const fullUserPrompt = contextPrefix ? `${contextPrefix}\n\n${textToSend.trim()}` : textToSend.trim();
 
@@ -650,7 +658,10 @@ export function AiStudioWorkspace() {
         const res = await riffwaveApi.sendAiPrompt({
           workspacePath: hasWorkspace ? workspacePath : "",
           prompt: forkHistory
-            ? `以下为分叉前后的历史对话，仅供参考：\n${forkHistory}\n\n本轮用户请求：\n${fullUserPrompt}`
+            ? tr(
+                `以下为分叉前后的历史对话，仅供参考：\n${forkHistory}\n\n本轮用户请求：\n${fullUserPrompt}`,
+                `Prior conversation history before fork (for context):\n${forkHistory}\n\nCurrent user request:\n${fullUserPrompt}`
+              )
             : fullUserPrompt,
           sessionId: activeThread.id,
           history,
@@ -707,7 +718,7 @@ export function AiStudioWorkspace() {
         }
       } catch (err) {
         const errText = err instanceof Error ? err.message : String(err);
-        if (errText.includes("已停止生成")) {
+        if (errText.includes("已停止生成") || errText.includes("Generation stopped")) {
           // User-initiated cancel: keep the prompt in history without an alarming red error bubble.
           updateActiveThread((t) => ({ ...t, messages: nextMessages }));
         } else {
@@ -752,6 +763,7 @@ export function AiStudioWorkspace() {
       refreshGitStatus,
       resetLiveRunState,
       sendingThreadId,
+      tr,
       updateActiveThread,
       workspacePath,
     ]
@@ -760,9 +772,15 @@ export function AiStudioWorkspace() {
   const handleStop = async () => {
     const targetSid = sendingThreadRef.current ?? activeThread?.id;
     if (!targetSid) return;
-    await riffwaveApi.cancelAiSession(targetSid).catch(() => false);
+    const ok = await riffwaveApi.cancelAiSession(targetSid).catch(() => false);
     resetLiveRunState();
-    notify("info", "已停止生成");
+    setSendingThreadId(null);
+    sendingThreadRef.current = null;
+    if (ok) {
+      notify("info", tr("已停止生成", "Generation stopped"));
+    } else {
+      notify("warn", tr("已强制释放输入状态", "Composer unlocked"), tr("后端会话可能已提前结束", "Backend session may have already ended"));
+    }
   };
 
   const handleResolveApproval = useCallback(async (
@@ -770,10 +788,19 @@ export function AiStudioWorkspace() {
     reason?: string
   ) => {
     if (!pendingApproval) return;
-    const reqId = pendingApproval.requestId;
+    const snapshot = pendingApproval;
     setPendingApproval(null);
-    await riffwaveApi.resolveApproval(reqId, decision, reason).catch(() => false);
-  }, [pendingApproval]);
+    try {
+      const ok = await riffwaveApi.resolveApproval(snapshot.requestId, decision, reason);
+      if (!ok) {
+        setPendingApproval(snapshot);
+        notify("error", tr("提交审批结果失败", "Failed to submit approval"), tr("请重试或停止当前会话", "Retry or stop the current session"));
+      }
+    } catch (err) {
+      setPendingApproval(snapshot);
+      notify("error", tr("提交审批结果失败", "Failed to submit approval"), err instanceof Error ? err.message : String(err));
+    }
+  }, [notify, pendingApproval, tr]);
 
   // Approval card keyboard shortcuts (Y: allow once, A: allow session, N: reject)
   useEffect(() => {
@@ -801,10 +828,19 @@ export function AiStudioWorkspace() {
 
   const handleAnswerQuestion = useCallback(async (answer: string) => {
     if (!pendingQuestion) return;
-    const qId = pendingQuestion.questionId;
+    const snapshot = pendingQuestion;
     setPendingQuestion(null);
-    await riffwaveApi.answerQuestion(qId, answer).catch(() => false);
-  }, [pendingQuestion]);
+    try {
+      const ok = await riffwaveApi.answerQuestion(snapshot.questionId, answer);
+      if (!ok) {
+        setPendingQuestion(snapshot);
+        notify("error", tr("提交回复失败", "Failed to submit answer"), tr("请重试或停止当前会话", "Retry or stop the current session"));
+      }
+    } catch (err) {
+      setPendingQuestion(snapshot);
+      notify("error", tr("提交回复失败", "Failed to submit answer"), err instanceof Error ? err.message : String(err));
+    }
+  }, [notify, pendingQuestion, tr]);
 
   const handleCompactThread = async () => {
     if (!activeThread || sending) return;
@@ -817,16 +853,18 @@ export function AiStudioWorkspace() {
       const noticeMsg: ChatMessage = {
         id: `sys-${Date.now()}`,
         role: "system",
-        content: summary ? `历史上下文已压缩：\n${summary}` : "历史上下文已压缩。",
+        content: summary
+          ? tr(`历史上下文已压缩：\n${summary}`, `Conversation history compacted:\n${summary}`)
+          : tr("历史上下文已压缩。", "Conversation history compacted."),
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
       };
       updateActiveThread((t) => ({
         ...t,
         messages: [...t.messages, noticeMsg],
       }));
-      notify("success", "已完成上下文压缩");
+      notify("success", tr("已完成上下文压缩", "Context compacted"));
     } catch (err) {
-      notify("error", "压缩上下文失败", err instanceof Error ? err.message : String(err));
+      notify("error", tr("压缩上下文失败", "Failed to compact context"), err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -837,7 +875,7 @@ export function AiStudioWorkspace() {
     // 不沿用外部会话、运行中审批和快照操作，分叉只复制该点之前的消息和模型偏好。
     const fork: AiSessionThread = {
       ...fresh,
-      title: `分叉 · ${activeThread.title}`,
+      title: `${tr("分叉", "Fork")} · ${activeThread.title}`,
       forkedFrom: { threadId: activeThread.id, messageId },
       systemPrompt: activeThread.systemPrompt,
       temperature: activeThread.temperature,
@@ -850,8 +888,8 @@ export function AiStudioWorkspace() {
     };
     setThreads((prev) => [fork, ...prev]);
     setActiveThreadId(fork.id);
-    notify("success", "已创建独立会话", "原会话和工作区文件保持不变");
-  }, [activeThread, notify]);
+    notify("success", tr("已创建独立会话", "Forked into new thread"), tr("原会话和工作区文件保持不变", "Original thread and workspace files remain unchanged"));
+  }, [activeThread, notify, tr]);
 
   const handleRegenerate = useCallback((assistantMsgId: string) => {
     if (!activeThread || sending) return;
@@ -874,7 +912,7 @@ export function AiStudioWorkspace() {
     if (!workspaceMatches) return;
     const diagnostic = target.diagnosticId ? sentContexts.current.get(target.diagnosticId) : undefined;
     if (target.diagnosticId && !diagnostic) {
-      notify("warn", "原始上下文已过期", "请从源码重新选择内容后提问。");
+      notify("warn", tr("原始上下文已过期", "Original context expired"), tr("请从源码重新选择内容后提问。", "Please re-select the snippet from Code before asking."));
       return;
     }
     setDrafts((prev) => ({
@@ -886,14 +924,15 @@ export function AiStudioWorkspace() {
         editing: { id: target.id, original: prev[activeThread.id]?.editing?.original ?? prev[activeThread.id] ?? emptyDraft },
       },
     }));
-  }, [activeThread, sending, workspaceMatches, notify]);
+  }, [activeThread, sending, workspaceMatches, notify, tr]);
 
   const handleDeleteMessage = useCallback((msgId: string) => {
+    if (sending) return;
     updateActiveThread((t) => ({
       ...t,
       messages: t.messages.filter((m) => m.id !== msgId),
     }));
-  }, [updateActiveThread]);
+  }, [sending, updateActiveThread]);
 
   const handleFeedResolveApproval = useCallback(
     (decision: "allow_once" | "allow_session" | "reject", reason?: string) => {
@@ -943,10 +982,10 @@ export function AiStudioWorkspace() {
       if (id === activeThreadId) setActiveThreadId((next ?? fresh)!.id);
       if (incomingDiagnostic && drafts[id]?.diagnostic?.id === incomingDiagnostic.id) clearActiveDiagnostic();
 
-      notify("info", `已删除会话「${target.title}」`, undefined, {
+      notify("info", tr(`已删除会话「${target.title}」`, `Deleted thread "${target.title}"`), undefined, {
         durationMs: 5200,
         action: {
-          label: "撤销",
+          label: tr("撤销", "Undo"),
           run: () => {
             setThreads((prev) => {
               if (prev.some((t) => t.id === target.id)) return prev;
@@ -959,7 +998,7 @@ export function AiStudioWorkspace() {
         },
       });
     },
-    [activeThreadId, notify, threads, workspace, incomingDiagnostic, drafts, clearActiveDiagnostic]
+    [activeThreadId, notify, threads, workspace, incomingDiagnostic, drafts, clearActiveDiagnostic, tr]
   );
 
   const handleEditLastUserMessage = useCallback(() => {
@@ -995,12 +1034,19 @@ export function AiStudioWorkspace() {
     const files = Array.from(e.dataTransfer.files).slice(0, 6);
     for (const file of files) {
       if (file.size > 200 * 1024) {
-        notify("warn", `文件过大，已跳过：${file.name}`, "单文件上限 200 KB");
+        notify("warn", tr(`文件过大，已跳过：${file.name}`, `File too large, skipped: ${file.name}`), tr("单文件上限 200 KB", "200 KB max per file"));
         continue;
       }
       const reader = new FileReader();
+      reader.onerror = () => {
+        notify("error", tr(`读取文件失败：${file.name}`, `Failed to read file: ${file.name}`));
+      };
       reader.onload = () => {
         const content = typeof reader.result === "string" ? reader.result : "";
+        if (content.includes("\u0000")) {
+          notify("warn", tr(`检测到二进制文件，已跳过：${file.name}`, `Binary file skipped: ${file.name}`), tr("当前仅支持拖入纯文本或代码文件", "Only plain text and code files are supported"));
+          return;
+        }
         setAttachments((prev) => [
           ...prev,
           {
@@ -1024,16 +1070,64 @@ export function AiStudioWorkspace() {
     : null;
   const starters = hasWorkspace
     ? [
-        { title: "梳理项目结构与入口", prompt: "请用清晰简洁的中文介绍当前项目的目录结构、核心入口以及数据流向。" },
-        { title: "排查并修复一个报错", prompt: "我遇到了一个报错，请帮我分析原因并给出一步步的修复方案：" },
-        { title: "审查当前工作区改动", prompt: "请结合当前工作区代码，审查最近的改动并指出潜在的并发安全或错误处理问题。" },
-        { title: "设计新功能并补测试", prompt: "我想在当前项目里新增一个功能，请先给出简洁实现方案和需要修改的文件列表：" },
+        {
+          title: tr("梳理项目结构与入口", "Map project structure & entry points"),
+          prompt: tr(
+            "请用清晰简洁的中文介绍当前项目的目录结构、核心入口以及数据流向。",
+            "Give a concise overview of this project's directory structure, core entry points, and data flow."
+          ),
+        },
+        {
+          title: tr("排查并修复一个报错", "Diagnose & fix an error"),
+          prompt: tr(
+            "我遇到了一个报错，请帮我分析原因并给出一步步的修复方案：",
+            "I ran into an error. Please analyze the cause and provide a step-by-step fix:"
+          ),
+        },
+        {
+          title: tr("审查当前工作区改动", "Review workspace changes"),
+          prompt: tr(
+            "请结合当前工作区代码，审查最近的改动并指出潜在的并发安全或错误处理问题。",
+            "Review recent changes in the workspace and point out any concurrency, edge-case, or error-handling risks."
+          ),
+        },
+        {
+          title: tr("设计新功能并补测试", "Design a feature & tests"),
+          prompt: tr(
+            "我想在当前项目里新增一个功能，请先给出简洁实现方案和需要修改的文件列表：",
+            "I want to add a new feature to this project. Please outline a concise plan and the files to modify:"
+          ),
+        },
       ]
     : [
-        { title: "架构选型与方案评审", prompt: "请帮我做一次架构方案评审，对比不同实现路径的优缺点并给出推荐落地步骤：" },
-        { title: "编写或重构代码片段", prompt: "请帮我编写一段生产级、带清晰错误处理的示例代码：" },
-        { title: "解析报错堆栈定位根因", prompt: "以下是一段报错日志，请分析最可能的根因并给出排查顺序与修复代码：\n\n" },
-        { title: "设计 API 契约与类型", prompt: "请帮我设计一套清晰可扩展的 API 契约与类型定义：" },
+        {
+          title: tr("架构选型与方案评审", "Architecture & design review"),
+          prompt: tr(
+            "请帮我做一次架构方案评审，对比不同实现路径的优缺点并给出推荐落地步骤：",
+            "Help me review an architecture design, compare trade-offs across approaches, and recommend next steps:"
+          ),
+        },
+        {
+          title: tr("编写或重构代码片段", "Write or refactor a snippet"),
+          prompt: tr(
+            "请帮我编写一段生产级、带清晰错误处理的示例代码：",
+            "Write a production-ready code snippet with clean error handling for:"
+          ),
+        },
+        {
+          title: tr("解析报错堆栈定位根因", "Trace stack error root cause"),
+          prompt: tr(
+            "以下是一段报错日志，请分析最可能的根因并给出排查顺序与修复代码：\n\n",
+            "Analyze the following error log, identify the most likely root cause, and suggest debugging steps and a fix:\n\n"
+          ),
+        },
+        {
+          title: tr("设计 API 契约与类型", "Design API contract & types"),
+          prompt: tr(
+            "请帮我设计一套清晰可扩展的 API 契约与类型定义：",
+            "Help me design a clean, extensible API contract and type definitions for:"
+          ),
+        },
       ];
 
   const changedCount = gitStatus?.files.length ?? 0;
@@ -1041,8 +1135,8 @@ export function AiStudioWorkspace() {
   const editIndex = editing ? activeThread.messages.findIndex((m) => m.id === editing.id) : -1;
   const composerElement = (centered: boolean) => !workspaceMatches ? (
     <div className="p-4 text-center text-footnote text-[var(--text-secondary)]">
-      当前会话属于其他工作区，已暂停输入。
-      <button className="rw-btn ml-2" onClick={handleCreateThread}>在当前工作区新建会话</button>
+      {tr("当前会话属于其他工作区，已暂停输入。", "This thread belongs to another workspace; input is paused.")}
+      <button className="rw-btn ml-2" onClick={handleCreateThread}>{tr("在当前工作区新建会话", "New thread here")}</button>
     </div>
   ) : (
     <CommandComposer
@@ -1054,11 +1148,21 @@ export function AiStudioWorkspace() {
       onPromptChange={setPrompt}
       sending={sending}
       onSend={() => {
-        if (editing && editIndex < 0) return notify("warn", "原消息已不存在，请取消编辑");
-        void sendPromptInternal(prompt, editing ? activeThread.messages.slice(0, editIndex) : activeThread.messages, attachments);
+        if (editing && editIndex < 0) return notify("warn", tr("原消息已不存在，请取消编辑", "Original message no longer exists; please cancel editing"));
+        const effectivePrompt =
+          prompt.trim() ||
+          (attachments.length > 0
+            ? tr("请分析以上附带内容并给出建议。", "Please analyze the attached content above and share your recommendations.")
+            : "");
+        if (!effectivePrompt) return;
+        void sendPromptInternal(effectivePrompt, editing ? activeThread.messages.slice(0, editIndex) : activeThread.messages, attachments);
       }}
       onStop={() => void handleStop()}
       onClearThread={() => {
+        if (sending) {
+          notify("warn", tr("正在生成中，请先停止当前输出后再清空会话", "Stop the active generation before clearing this thread"));
+          return;
+        }
         void riffwaveApi.closeAcpSession(activeThread.id).catch(() => false);
         setDrafts((prev) => ({ ...prev, [activeThread.id]: emptyDraft }));
         if (incomingDiagnostic && incomingDiagnostic.id === activeDiagnostic?.id) clearActiveDiagnostic();
@@ -1067,7 +1171,7 @@ export function AiStudioWorkspace() {
           messages: [],
           todos: [],
           externalSessionId: undefined,
-          title: "新会话",
+          title: tr("新会话", "New Thread"),
         }));
       }}
       onCompactThread={() => void handleCompactThread()}
@@ -1131,7 +1235,7 @@ export function AiStudioWorkspace() {
               if (opts) updateAcpOptionsCache(activeEngineId, opts);
             })
             .catch((err) => {
-              notify("warn", "切换 CLI 模式失败", err instanceof Error ? err.message : String(err));
+              notify("warn", tr("切换 CLI 模式失败", "Failed to switch CLI mode"), err instanceof Error ? err.message : String(err));
             });
         }
       }}
@@ -1204,10 +1308,10 @@ export function AiStudioWorkspace() {
           >
             <Upload className="w-7 h-7 text-[var(--accent-primary)]" />
             <div className="text-title font-semibold text-[var(--text-primary)]">
-              松开以附加文件到上下文
+              {tr("松开以附加文件到上下文", "Drop files to attach to context")}
             </div>
             <div className="text-footnote text-[var(--text-muted)]">
-              支持文本与代码文件（单文件上限 200 KB）
+              {tr("支持文本与代码文件（单文件上限 200 KB）", "Supports text and code files (200 KB max per file)")}
             </div>
           </div>
         )}
@@ -1228,8 +1332,8 @@ export function AiStudioWorkspace() {
                 });
               }}
               className="rw-btn rw-btn-ghost p-1.5"
-              title={sidebarOpen ? "收起会话栏 (Ctrl+B)" : "展开会话栏 (Ctrl+B)"}
-              aria-label="切换会话栏"
+              title={sidebarOpen ? tr("收起会话栏 (Ctrl+B)", "Hide Threads (Ctrl+B)") : tr("展开会话栏 (Ctrl+B)", "Show Threads (Ctrl+B)")}
+              aria-label={tr("切换会话栏", "Toggle threads sidebar")}
             >
               <PanelLeft className="w-4 h-4" />
             </button>
@@ -1259,13 +1363,13 @@ export function AiStudioWorkspace() {
                   onClick={async () => {
                     await riffwaveApi.closeAcpSession(activeThread.id).catch(() => false);
                     updateActiveThread((t) => ({ ...t, externalSessionId: undefined }));
-                    notify("info", "已断开持久 ACP CLI 进程");
+                    notify("info", tr("已断开持久 ACP CLI 进程", "Disconnected persistent ACP CLI process"));
                   }}
                   className="rw-btn rw-btn-ghost text-caption py-1 px-2 text-[var(--text-muted)] hover:text-[var(--status-warn)]"
-                  title="断开并回收当前会话的持久 ACP 子进程"
+                  title={tr("断开并回收当前会话的持久 ACP 子进程", "Disconnect and release the persistent ACP subprocess")}
                 >
                   <Unplug className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">断开 CLI</span>
+                  <span className="hidden md:inline">{tr("断开 CLI", "Disconnect CLI")}</span>
                 </button>
               )}
             <button
@@ -1283,10 +1387,10 @@ export function AiStudioWorkspace() {
                   ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-strong)" }
                   : undefined
               }
-              title="展开或收起右侧变更与日志检视器 (Ctrl+I)"
+              title={tr("展开或收起右侧变更与日志检视器 (Ctrl+I)", "Toggle Inspector drawer (Ctrl+I)")}
             >
               <PanelRight className="w-3.5 h-3.5" />
-              <span>检视器</span>
+              <span>{tr("检视器", "Inspector")}</span>
               {changedCount > 0 && (
                 <span
                   className="px-1.5 rounded-full text-micro font-mono-code font-semibold"
@@ -1313,7 +1417,7 @@ export function AiStudioWorkspace() {
                   </span>
                 )}
                 <h1 className="text-display font-semibold text-[var(--text-primary)] m-0 tracking-tight">
-                  今天想构建什么？
+                  {tr("今天想构建什么？", "What are we building today?")}
                 </h1>
               </div>
 
@@ -1325,7 +1429,10 @@ export function AiStudioWorkspace() {
                   style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
                 >
                   <div className="text-footnote text-[var(--text-secondary)]">
-                    尚未检测到已就绪的模型线路。配置 API Key 或启动本地 Ollama 后即可开始对话。
+                    {tr(
+                      "尚未检测到已就绪的模型线路。配置 API Key 或启动本地 Ollama 后即可开始对话。",
+                      "No ready model provider detected. Configure an API key or start local Ollama to chat."
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1333,7 +1440,7 @@ export function AiStudioWorkspace() {
                     className="rw-btn rw-btn-primary text-footnote"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
-                    配置模型供应商
+                    {tr("配置模型供应商", "Configure Providers")}
                   </button>
                 </div>
               )}
@@ -1401,7 +1508,7 @@ export function AiStudioWorkspace() {
                             }}
                           />
                           <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
-                            需要确认：{pendingApproval.summary}
+                            {tr(`需要确认：${pendingApproval.summary}`, `Approval Required: ${pendingApproval.summary}`)}
                           </span>
                         </div>
                         <span
@@ -1441,8 +1548,8 @@ export function AiStudioWorkspace() {
                               window.setTimeout(() => setCopiedArgs(false), 1500);
                             }}
                             className="absolute right-2 top-2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                            title="复制命令参数"
-                            aria-label="复制命令参数"
+                            title={tr("复制命令参数", "Copy command arguments")}
+                            aria-label={tr("复制命令参数", "Copy command arguments")}
                           >
                             {copiedArgs ? <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" /> : <Copy className="w-3.5 h-3.5" />}
                           </button>
@@ -1458,7 +1565,7 @@ export function AiStudioWorkspace() {
                           }}
                           className="rw-btn rw-btn-primary text-footnote"
                         >
-                          <span>允许本次</span>
+                          <span>{tr("允许本次", "Allow Once")}</span>
                           <Kbd>Y</Kbd>
                         </button>
                         <button
@@ -1469,14 +1576,14 @@ export function AiStudioWorkspace() {
                           }}
                           className="rw-btn text-footnote"
                         >
-                          <span>本会话始终允许</span>
+                          <span>{tr("本会话始终允许", "Always in Thread")}</span>
                           <Kbd>A</Kbd>
                         </button>
                         <input
                           type="text"
                           value={rejectDraft}
                           onChange={(e) => setRejectDraft(e.target.value)}
-                          placeholder="拒绝原因（可选）"
+                          placeholder={tr("拒绝原因（可选）", "Reason to reject (optional)")}
                           className="rw-input text-footnote py-1 flex-1 min-w-[140px]"
                         />
                         <button
@@ -1487,7 +1594,7 @@ export function AiStudioWorkspace() {
                           }}
                           className="rw-btn rw-btn-danger text-footnote"
                         >
-                          <span>拒绝</span>
+                          <span>{tr("拒绝", "Reject")}</span>
                           <Kbd>N</Kbd>
                         </button>
                       </div>
@@ -1540,11 +1647,11 @@ export function AiStudioWorkspace() {
                             type="text"
                             value={questionDraft}
                             onChange={(e) => setQuestionDraft(e.target.value)}
-                            placeholder="输入你的回复以继续执行..."
+                            placeholder={tr("输入你的回复以继续执行...", "Type your reply to continue...")}
                             className="rw-input flex-1 text-footnote"
                           />
                           <button type="submit" disabled={!questionDraft.trim()} className="rw-btn rw-btn-primary text-footnote">
-                            回复继续
+                            {tr("回复继续", "Reply & Continue")}
                           </button>
                         </form>
                       )}
@@ -1556,10 +1663,10 @@ export function AiStudioWorkspace() {
 
             {editing && workspaceMatches && (
               <div className="shrink-0 px-4 pb-1 flex items-center justify-center gap-3 text-footnote text-[var(--text-secondary)]">
-                <span>正在编辑历史提问，发送后将替换这条消息及后续对话。</span>
+                <span>{tr("正在编辑历史提问，发送后将替换这条消息及后续对话。", "Editing an earlier message. Sending will replace it and subsequent replies.")}</span>
                 <button className="rw-btn" onClick={() => setDrafts((prev) => ({
                   ...prev, [activeThreadId]: editing.original,
-                }))}>取消编辑</button>
+                }))}>{tr("取消编辑", "Cancel Edit")}</button>
               </div>
             )}
             {composerElement(false)}
@@ -1577,7 +1684,7 @@ export function AiStudioWorkspace() {
           max={520}
           defaultValue={320}
           onChange={setInspectorWidth}
-          ariaLabel="调整检视器宽度"
+          ariaLabel={tr("调整检视器宽度", "Resize inspector panel")}
         />
         <InspectorDrawer width={inspectorWidth} onClose={() => setInspectorOpen(false)} />
       </Presence>

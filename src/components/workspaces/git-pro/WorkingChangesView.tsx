@@ -140,7 +140,7 @@ export function WorkingChangesView({
   isVisible = true,
 }: WorkingChangesViewProps) {
   const { preferences, notify } = useWorkbench();
-  const { tr } = useI18n();
+  const { tr, lang } = useI18n();
   const [paneWidth, setPaneWidth] = useState(312);
   const [resizing, setResizing] = useState(false);
   const dragStartRef = useRef<{ x: number; width: number } | null>(null);
@@ -400,15 +400,22 @@ export function WorkingChangesView({
       .join("\n\n");
 
     const excerpt =
-      patchBody.length > 8000 ? `${patchBody.slice(0, 8000)}\n...（差异过长已截断）` : patchBody;
+      patchBody.length > 8000 ? `${patchBody.slice(0, 8000)}\n${tr("...（差异过长已截断）", "... (diff truncated)")}` : patchBody;
 
     const diag: DiagnosticContext = {
       id: `diag-diff-${Date.now()}`,
       source: "code_snippet",
       severity: "info",
-      title: `Diff 审查：${fileDiff.path}`,
-      summary: `${fileDiff.staged ? "已暂存" : "工作区未暂存"}变更 · +${fileDiff.additions} / -${fileDiff.deletions} 行 · 共 ${fileDiff.hunks.length} 个 Hunk`,
-      createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      title: tr(`Diff 审查：${fileDiff.path}`, `Diff review: ${fileDiff.path}`),
+      summary: tr(
+        `${fileDiff.staged ? "已暂存" : "工作区未暂存"}变更 · +${fileDiff.additions} / -${fileDiff.deletions} 行 · 共 ${fileDiff.hunks.length} 个 Hunk`,
+        `${fileDiff.staged ? "Staged" : "Unstaged"} changes · +${fileDiff.additions} / -${fileDiff.deletions} lines · ${fileDiff.hunks.length} ${fileDiff.hunks.length === 1 ? "hunk" : "hunks"}`
+      ),
+      createdAt: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }),
       filePath: fileDiff.path,
       metadata: {
         branch: gitStatus.branch,
@@ -416,8 +423,11 @@ export function WorkingChangesView({
         additions: String(fileDiff.additions),
         deletions: String(fileDiff.deletions),
       },
-      rawExcerpt: excerpt || `（文件 ${fileDiff.path} 暂无文本 Diff 内容）`,
-      suggestedPromptZh: `请审查以下位于分支 \`${gitStatus.branch}\` 的文件 \`${fileDiff.path}\` 的 Diff 变更，重点指出潜在 Bug、边界条件、性能或类型安全隐患，并给出改进建议。`,
+      rawExcerpt: excerpt || tr(`（文件 ${fileDiff.path} 暂无文本 Diff 内容）`, `(No text diff available for ${fileDiff.path})`),
+      suggestedPromptZh: tr(
+        `请审查以下位于分支 \`${gitStatus.branch}\` 的文件 \`${fileDiff.path}\` 的 Diff 变更，重点指出潜在 Bug、边界条件、性能或类型安全隐患，并给出改进建议。`,
+        `Please review the diff for \`${fileDiff.path}\` on branch \`${gitStatus.branch}\`, highlighting potential bugs, edge cases, performance issues, or type-safety concerns with concrete suggestions.`
+      ),
     };
     onHandoffDiffToAi(diag);
   };
@@ -503,14 +513,14 @@ export function WorkingChangesView({
                 className="px-1.5 py-0.5 rounded-[var(--radius-xs)] text-caption font-medium cursor-pointer"
                 style={{ backgroundColor: "var(--status-err-soft)", color: "var(--status-err)" }}
               >
-                确认丢弃
+                {tr("确认丢弃", "Discard")}
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDiscardPath(null)}
                 className="px-1 py-0.5 rounded-[var(--radius-xs)] text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
-                取消
+                {tr("取消", "Cancel")}
               </button>
             </div>
           ) : (
@@ -526,7 +536,7 @@ export function WorkingChangesView({
                   value={file.changelistId ?? "default"}
                   onChange={(e) => void onMoveFileToChangelist(file.path, e.target.value)}
                   className="rw-input py-0 px-1 text-micro max-w-[82px]"
-                  title="移动到其他变更集"
+                  title={tr("移动到其他变更集", "Move to changelist")}
                 >
                   {changelists.map((cl) => (
                     <option key={cl.id} value={cl.id}>
@@ -542,7 +552,7 @@ export function WorkingChangesView({
                 disabled={isBusy}
                 onClick={() => void handleSingleStage(file.path, isStagedRow)}
                 className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
-                title={isStagedRow ? "取消暂存此文件" : "暂存此文件"}
+                title={isStagedRow ? tr("取消暂存此文件", "Unstage file") : tr("暂存此文件", "Stage file")}
               >
                 {isStagedRow ? (
                   <Minus className="w-3.5 h-3.5" />
@@ -558,7 +568,7 @@ export function WorkingChangesView({
                   disabled={isBusy}
                   onClick={() => setConfirmDiscardPath(file.path)}
                   className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer disabled:opacity-40"
-                  title="丢弃此文件修改"
+                  title={tr("丢弃此文件修改", "Discard changes")}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -576,7 +586,7 @@ export function WorkingChangesView({
       folderAction={(items) => (
         <button type="button" onClick={() => void handleFolderStageToggle(items, isStagedRow)}
           className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-          title={isStagedRow ? "取消暂存目录中可见的文件" : "暂存目录中可见的文件"}>
+          title={isStagedRow ? tr("取消暂存目录中可见的文件", "Unstage visible files in folder") : tr("暂存目录中可见的文件", "Stage visible files in folder")}>
           {isStagedRow ? <Minus className="w-3 h-3" /> : <Plus className="w-3 h-3 text-[var(--status-ok)]" />}
         </button>
       )}>
@@ -637,15 +647,15 @@ export function WorkingChangesView({
         }
         await onAfterFileSaved?.(targetPath);
         if (!opts?.silent) {
-          notify("success", "已保存修改", targetPath);
+          notify("success", tr("已保存修改", "Changes saved"), targetPath);
         }
       } catch (err) {
-        notify("error", "保存文件失败", err instanceof Error ? err.message : String(err));
+        notify("error", tr("保存文件失败", "Failed to save file"), err instanceof Error ? err.message : String(err));
       } finally {
         setSavingDraft(false);
       }
     },
-    [notify, onAfterFileSaved]
+    [notify, onAfterFileSaved, tr]
   );
 
   // Load real full-file contents for Monaco inline editable Diff
@@ -722,7 +732,9 @@ export function WorkingChangesView({
     };
   }, [fileDiff?.additions, fileDiff?.deletions, fileDiff?.isBinary, repoRoot, selectedFile, selectedStaged, targetKey]);
 
-  // Real-time external disk sync (Code tabs, AI agent, external editors)
+  // Real-time external disk sync on focus/visibility (eliminates wasteful 1.5s full-file polling)
+  const origContentRef = useRef(origContent);
+  origContentRef.current = origContent;
   useEffect(() => {
     if (!isVisible || selectedStaged || !selectedFile || !repoRoot || fileDiff?.isBinary) return;
     let cancelled = false;
@@ -741,7 +753,7 @@ export function WorkingChangesView({
         const nextOrig = origRes.status === "fulfilled" && origRes.value !== null ? origRes.value : "";
         if (diskRes.status === "fulfilled") {
           const nextDisk = diskRes.value.content ?? "";
-          if (nextOrig !== origContent) setOrigContent(nextOrig);
+          if (nextOrig !== origContentRef.current) setOrigContent(nextOrig);
           if (nextDisk !== draftStateRef.current.saved) {
             setSavedDiskContent(nextDisk);
             setDraftContent(nextDisk);
@@ -759,17 +771,13 @@ export function WorkingChangesView({
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVis);
-    const interval = window.setInterval(() => {
-      if (!document.hidden) void syncFromDisk();
-    }, 1500);
 
     return () => {
       cancelled = true;
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVis);
-      window.clearInterval(interval);
     };
-  }, [fileDiff?.isBinary, isVisible, origContent, repoRoot, selectedFile, selectedStaged]);
+  }, [fileDiff?.isBinary, isVisible, repoRoot, selectedFile, selectedStaged]);
 
   // Auto-save: afterDelay
   useEffect(() => {
@@ -869,7 +877,7 @@ export function WorkingChangesView({
             backgroundColor: "var(--bg-panel)",
             borderColor: "var(--border-subtle)",
           }}
-          aria-label="工作区变更文件与提交面板"
+          aria-label={tr("工作区变更文件与提交面板", "Working changes and commit panel")}
         >
           {/* Mode Switcher + Tree/Flat Toggle */}
           <div
@@ -893,7 +901,7 @@ export function WorkingChangesView({
                     : { color: "var(--text-muted)" }
                 }
               >
-                暂存分区
+                {tr("暂存分区", "Staging")}
               </button>
               <button
                 type="button"
@@ -906,7 +914,7 @@ export function WorkingChangesView({
                 }
               >
                 <FolderKanban className="w-3 h-3" />
-                <span>变更集 ({changelists.length})</span>
+                <span>{tr(`变更集 (${changelists.length})`, `Changelists (${changelists.length})`)}</span>
               </button>
             </div>
 
@@ -916,7 +924,7 @@ export function WorkingChangesView({
                 type="button"
                 onClick={() => setAddingCl((v) => !v)}
                 className="rw-btn p-1"
-                title="新建变更集 (Changelist)"
+                title={tr("新建变更集 (Changelist)", "New changelist")}
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -941,11 +949,11 @@ export function WorkingChangesView({
                 type="text"
                 value={newClTitle}
                 onChange={(e) => setNewClTitle(e.target.value)}
-                placeholder="新变更集名称（如：Auth 重构）"
+                placeholder={tr("新变更集名称（如：Auth 重构）", "Changelist name (e.g. Auth refactor)")}
                 className="rw-input flex-1 py-1 text-footnote"
               />
               <button type="submit" disabled={!newClTitle.trim()} className="rw-btn rw-btn-primary py-1 px-2 text-caption">
-                创建
+                {tr("创建", "Create")}
               </button>
             </form>
           )}
@@ -958,7 +966,7 @@ export function WorkingChangesView({
                   type="text"
                   value={fileFilter}
                   onChange={(e) => setFileFilter(e.target.value)}
-                  placeholder={`筛选 ${gitStatus.files.length} 个变更文件...`}
+                  placeholder={tr(`筛选 ${gitStatus.files.length} 个变更文件...`, `Filter ${gitStatus.files.length} changed files...`)}
                   className="rw-input w-full pl-7 pr-7 py-1 text-footnote"
                 />
                 {fileFilter && (
@@ -987,7 +995,10 @@ export function WorkingChangesView({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-footnote font-semibold text-[var(--status-err)] flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    {conflictedFiles.length} 个合并冲突
+                    {tr(
+                      `${conflictedFiles.length} 个合并冲突`,
+                      `${conflictedFiles.length} merge ${conflictedFiles.length === 1 ? "conflict" : "conflicts"}`
+                    )}
                   </span>
                   <button
                     type="button"
@@ -995,7 +1006,7 @@ export function WorkingChangesView({
                     className="rw-btn text-caption py-0.5 px-2"
                   >
                     <GitMerge className="w-3 h-3" />
-                    3-Way 合并
+                    {tr("3-Way 合并", "3-Way Merge")}
                   </button>
                 </div>
                 <div className="space-y-1">
@@ -1019,7 +1030,7 @@ export function WorkingChangesView({
                           onClick={() => void onAcceptConflictSide(cf.path, false)}
                           className="px-1.5 py-0.5 rounded text-micro font-medium cursor-pointer"
                           style={{ backgroundColor: "var(--bg-elevated)", color: "var(--accent-cyan)" }}
-                          title="直接采用本地分支 (Ours) 版本并标记已解决"
+                          title={tr("直接采用本地分支 (Ours) 版本并标记已解决", "Accept Ours and mark resolved")}
                         >
                           Ours
                         </button>
@@ -1028,7 +1039,7 @@ export function WorkingChangesView({
                           onClick={() => void onAcceptConflictSide(cf.path, true)}
                           className="px-1.5 py-0.5 rounded text-micro font-medium cursor-pointer"
                           style={{ backgroundColor: "var(--bg-elevated)", color: "var(--accent-violet)" }}
-                          title="直接采用远端/合入 (Theirs) 版本并标记已解决"
+                          title={tr("直接采用远端/合入 (Theirs) 版本并标记已解决", "Accept Theirs and mark resolved")}
                         >
                           Theirs
                         </button>
@@ -1043,9 +1054,13 @@ export function WorkingChangesView({
             {gitStatus.files.length === 0 ? (
               <div className="py-10 px-3 text-center space-y-1.5">
                 <CheckCheck className="w-6 h-6 mx-auto text-[var(--status-ok)] opacity-85" />
-                <div className="text-body-sm font-medium text-[var(--text-secondary)]">工作区干净</div>
+                <div className="text-body-sm font-medium text-[var(--text-secondary)]">
+                  {tr("工作区干净", "Working tree clean")}
+                </div>
                 <div className="text-footnote text-[var(--text-muted)] leading-relaxed">
-                  当前分支 <code className="font-mono-code text-[var(--text-secondary)]">{gitStatus.branch}</code> 暂无未提交改动。
+                  {tr("当前分支", "No uncommitted changes on")}{" "}
+                  <code className="font-mono-code text-[var(--text-secondary)]">{gitStatus.branch}</code>
+                  {tr(" 暂无未提交改动。", ".")}
                 </div>
               </div>
             ) : listMode === "staging" ? (
@@ -1053,7 +1068,7 @@ export function WorkingChangesView({
                 <section className="space-y-1">
                   <div className="px-1.5 py-0.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-caption font-semibold text-[var(--text-secondary)]">已暂存</span>
+                      <span className="text-caption font-semibold text-[var(--text-secondary)]">{tr("已暂存", "Staged")}</span>
                       <span
                         className="px-1.5 py-0 rounded-full text-micro font-mono-code font-semibold tabular-nums leading-[16px]"
                         style={{
@@ -1072,14 +1087,14 @@ export function WorkingChangesView({
                         className="text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-45"
                       >
                         <Undo2 className="w-3 h-3" />
-                        <span>{batchBusy === "unstage" ? "处理中..." : "全部取消"}</span>
+                        <span>{batchBusy === "unstage" ? tr("处理中...", "Working...") : tr("全部取消", "Unstage all")}</span>
                       </button>
                     )}
                   </div>
 
                   {visibleStaged.length === 0 ? (
                     <div className="px-2 py-1.5 text-caption text-[var(--text-muted)]">
-                      {filterQuery ? "无匹配的已暂存文件" : "暂无已暂存文件"}
+                      {filterQuery ? tr("无匹配的已暂存文件", "No matching staged files") : tr("暂无已暂存文件", "No staged files")}
                     </div>
                   ) : (
                     renderFileCollection(visibleStaged, true)
@@ -1092,7 +1107,7 @@ export function WorkingChangesView({
                 >
                   <div className="px-1.5 py-0.5 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-caption font-semibold text-[var(--text-secondary)]">未暂存</span>
+                      <span className="text-caption font-semibold text-[var(--text-secondary)]">{tr("未暂存", "Unstaged")}</span>
                       <span
                         className="px-1.5 py-0 rounded-full text-micro font-mono-code font-semibold tabular-nums leading-[16px]"
                         style={{
@@ -1111,14 +1126,14 @@ export function WorkingChangesView({
                         className="text-caption text-[var(--text-muted)] hover:text-[var(--status-ok)] flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-45"
                       >
                         <Plus className="w-3 h-3" />
-                        <span>{batchBusy === "stage" ? "处理中..." : "全部暂存"}</span>
+                        <span>{batchBusy === "stage" ? tr("处理中...", "Working...") : tr("全部暂存", "Stage all")}</span>
                       </button>
                     )}
                   </div>
 
                   {visibleUnstaged.length === 0 ? (
                     <div className="px-2 py-1.5 text-caption text-[var(--text-muted)]">
-                      {filterQuery ? "无匹配的未暂存文件" : "暂无未暂存改动"}
+                      {filterQuery ? tr("无匹配的未暂存文件", "No matching unstaged files") : tr("暂无未暂存改动", "No unstaged changes")}
                     </div>
                   ) : (
                     renderFileCollection(visibleUnstaged, false)
@@ -1163,7 +1178,7 @@ export function WorkingChangesView({
                                 : { backgroundColor: "var(--bg-inset)", color: "var(--text-secondary)" }
                             }
                           >
-                            {isCommitTarget ? "已选为提交目标" : "仅提交此集"}
+                            {isCommitTarget ? tr("已选为提交目标", "Commit target") : tr("仅提交此集", "Commit only")}
                           </button>
                           {!cl.isDefault && (
                             <button
@@ -1178,7 +1193,7 @@ export function WorkingChangesView({
                       </div>
 
                       {entries.length === 0 ? (
-                        <div className="px-2 py-1 text-caption text-[var(--text-muted)]">暂无文件</div>
+                        <div className="px-2 py-1 text-caption text-[var(--text-muted)]">{tr("暂无文件", "No files")}</div>
                       ) : (
                         <div className="space-y-0.5">
                           <GitFileList files={entries} activePath={selectedFile} controls={false}>
@@ -1200,7 +1215,9 @@ export function WorkingChangesView({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-caption font-medium text-[var(--text-muted)] truncate">
-                {activeCl ? `仅提交变更集：${activeCl.title}` : "提交暂存区变更"}
+                {activeCl
+                  ? tr(`仅提交变更集：${activeCl.title}`, `Commit changelist: ${activeCl.title}`)
+                  : tr("提交暂存区变更", "Commit staged changes")}
               </span>
               <button
                 type="button"
@@ -1209,7 +1226,7 @@ export function WorkingChangesView({
                 className="flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-caption font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-primary-soft)] cursor-pointer disabled:opacity-45"
               >
                 <Wand2 className={`w-3 h-3 ${generatingMsg ? "animate-spin" : ""}`} />
-                <span>{generatingMsg ? "生成中..." : "AI 生成说明"}</span>
+                <span>{generatingMsg ? tr("生成中...", "Generating...") : tr("AI 生成说明", "AI message")}</span>
               </button>
             </div>
 
@@ -1224,7 +1241,7 @@ export function WorkingChangesView({
                     void handleSubmitCommit(false);
                   }
                 }}
-                placeholder="提交标题（如 feat: 优化 Diff 渲染）"
+                placeholder={tr("提交标题（如 feat: 优化 Diff 渲染）", "Commit summary (e.g. feat: improve diff rendering)")}
                 className="rw-input w-full pr-9 text-footnote"
               />
               {subject.length > 0 && (
@@ -1247,7 +1264,7 @@ export function WorkingChangesView({
                   void handleSubmitCommit(false);
                 }
               }}
-              placeholder="补充说明（可选，Ctrl + Enter 提交）..."
+              placeholder={tr("补充说明（可选，Ctrl + Enter 提交）...", "Description (optional, Ctrl + Enter to commit)...")}
               className="rw-input w-full resize-none text-footnote leading-snug"
             />
 
@@ -1268,7 +1285,7 @@ export function WorkingChangesView({
                   onClick={() => setActiveClCommitId(null)}
                   className="text-caption text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  取消变更集限定
+                  {tr("取消变更集限定", "Clear changelist")}
                 </button>
               )}
 
@@ -1282,12 +1299,12 @@ export function WorkingChangesView({
                   <GitCommitHorizontal className="w-3.5 h-3.5" />
                   <span>
                     {committing
-                      ? "提交中..."
+                      ? tr("提交中...", "Committing...")
                       : activeCl
-                        ? `提交集 (${activeCl.files.length})`
+                        ? tr(`提交集 (${activeCl.files.length})`, `Commit (${activeCl.files.length})`)
                         : amendMode
                           ? `Amend (${stagedFiles.length})`
-                          : `提交 (${stagedFiles.length})`}
+                          : tr(`提交 (${stagedFiles.length})`, `Commit (${stagedFiles.length})`)}
                   </span>
                 </button>
                 {!activeCl && (
@@ -1296,7 +1313,7 @@ export function WorkingChangesView({
                     disabled={!canCommit}
                     onClick={() => void handleSubmitCommit(true)}
                     className="rw-btn py-1 px-2 text-footnote"
-                    title="提交并立即 Push 推送至远端"
+                    title={tr("提交并立即 Push 推送至远端", "Commit and push")}
                   >
                     <CloudUpload className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
                   </button>
@@ -1343,7 +1360,7 @@ export function WorkingChangesView({
                       type="button"
                       onClick={() => stepScopeFile(-1)}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                      title="上一个变更文件"
+                      title={tr("上一个变更文件", "Previous file")}
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -1357,7 +1374,7 @@ export function WorkingChangesView({
                       type="button"
                       onClick={() => stepScopeFile(1)}
                       className="p-1 hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
-                      title="下一个变更文件"
+                      title={tr("下一个变更文件", "Next file")}
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -1380,7 +1397,7 @@ export function WorkingChangesView({
                       : { backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }
                   }
                 >
-                  {fileDiff.staged ? "已暂存" : "未暂存"}
+                  {fileDiff.staged ? tr("已暂存", "Staged") : tr("未暂存", "Unstaged")}
                 </span>
                 <div className="flex items-center gap-1.5 font-mono-code text-caption tabular-nums shrink-0">
                   <span className="text-[var(--status-ok)]">+{fileDiff.additions}</span>
@@ -1392,9 +1409,9 @@ export function WorkingChangesView({
                     <span
                       className="rw-badge text-micro shrink-0"
                       style={{ backgroundColor: "var(--bg-inset)", color: "var(--text-muted)" }}
-                      title="暂存区快照只读；如需编辑请切换至未暂存视图"
+                      title={tr("暂存区快照只读；如需编辑请切换至未暂存视图", "Staged snapshot is read-only; switch to Unstaged to edit")}
                     >
-                      暂存区只读
+                      {tr("暂存区只读", "Staged (read-only)")}
                     </span>
                   ) : isDirty ? (
                     <div className="flex items-center gap-1 shrink-0">
@@ -1402,27 +1419,27 @@ export function WorkingChangesView({
                         className="rw-badge text-micro"
                         style={{ backgroundColor: "var(--status-warn-soft)", color: "var(--status-warn)" }}
                       >
-                        未保存
+                        {tr("未保存", "Unsaved")}
                       </span>
                       <button
                         type="button"
                         disabled={savingDraft}
                         onClick={() => void handleSaveDraft()}
                         className="rw-btn rw-btn-primary py-0.5 px-2 text-caption"
-                        title="保存修改到磁盘 (Ctrl+S)"
+                        title={tr("保存修改到磁盘 (Ctrl+S)", "Save changes to disk (Ctrl+S)")}
                       >
                         <Save className="w-3 h-3" />
-                        <span>{savingDraft ? "保存中" : "保存"}</span>
+                        <span>{savingDraft ? tr("保存中", "Saving") : tr("保存", "Save")}</span>
                       </button>
                       <button
                         type="button"
                         disabled={savingDraft}
                         onClick={() => setDraftContent(savedDiskContent)}
                         className="rw-btn py-0.5 px-2 text-caption"
-                        title="放弃当前未保存编辑，恢复磁盘内容"
+                        title={tr("放弃当前未保存编辑，恢复磁盘内容", "Discard unsaved edits and reload from disk")}
                       >
                         <RotateCcw className="w-3 h-3" />
-                        <span>撤销</span>
+                        <span>{tr("撤销", "Revert")}</span>
                       </button>
                     </div>
                   ) : justSaved ? (
@@ -1431,11 +1448,11 @@ export function WorkingChangesView({
                       style={{ backgroundColor: "var(--status-ok-soft)", color: "var(--status-ok)" }}
                     >
                       <Check className="w-3 h-3" />
-                      已保存
+                      {tr("已保存", "Saved")}
                     </span>
                   ) : canEdit ? (
                     <span className="hidden 2xl:inline text-caption text-[var(--text-muted)] shrink-0">
-                      点击右侧直接编辑
+                      {tr("点击右侧直接编辑", "Click right pane to edit")}
                     </span>
                   ) : null
                 )}
@@ -1489,7 +1506,7 @@ export function WorkingChangesView({
                       ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                       : undefined
                   }
-                  title="忽略空白符差异 (git diff -w)"
+                  title={tr("忽略空白符差异 (git diff -w)", "Ignore whitespace (git diff -w)")}
                 >
                   -w
                 </button>
@@ -1503,11 +1520,11 @@ export function WorkingChangesView({
                     })
                   }
                   className="rw-input py-0.5 px-1.5 text-caption"
-                  title="Diff 上下文行数"
+                  title={tr("Diff 上下文行数", "Diff context lines")}
                 >
-                  <option value={3}>折叠未改动</option>
-                  <option value={10}>10行上下文</option>
-                  <option value={5000}>全文件</option>
+                  <option value={3}>{tr("折叠未改动", "Fold unchanged")}</option>
+                  <option value={10}>{tr("10行上下文", "10 context lines")}</option>
+                  <option value={5000}>{tr("全文件", "Full file")}</option>
                 </select>
 
                 <div
@@ -1523,7 +1540,7 @@ export function WorkingChangesView({
                         ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }
                         : { color: "var(--text-muted)" }
                     }
-                    title="单栏 Unified 视图"
+                    title={tr("单栏 Unified 视图", "Unified view")}
                   >
                     <Rows2 className="w-3.5 h-3.5" />
                   </button>
@@ -1536,7 +1553,7 @@ export function WorkingChangesView({
                         ? { backgroundColor: "var(--bg-elevated)", color: "var(--text-primary)" }
                         : { color: "var(--text-muted)" }
                     }
-                    title="左右并排对比 (Split)"
+                    title={tr("左右并排对比 (Split)", "Side-by-side diff")}
                   >
                     <Columns2 className="w-3.5 h-3.5" />
                   </button>
@@ -1551,7 +1568,11 @@ export function WorkingChangesView({
                       ? { backgroundColor: "var(--bg-selected)", color: "var(--accent-primary)" }
                       : undefined
                   }
-                  title={softWrap ? "已开启自动换行（点击切换为单行横向滚动）" : "单行横向滚动（点击开启自动换行）"}
+                  title={
+                    softWrap
+                      ? tr("已开启自动换行（点击切换为单行横向滚动）", "Word wrap on (click for horizontal scroll)")
+                      : tr("单行横向滚动（点击开启自动换行）", "Horizontal scroll (click for word wrap)")
+                  }
                 >
                   <WrapText className="w-3.5 h-3.5" />
                 </button>
@@ -1560,17 +1581,17 @@ export function WorkingChangesView({
                   type="button"
                   onClick={() => void onExportWorkingPatch(selectedStaged)}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="复制当前暂存区/工作区统一补丁 (.patch)"
+                  title={tr("复制当前暂存区/工作区统一补丁 (.patch)", "Copy patch (.patch)")}
                 >
                   <FileDiff className="w-3 h-3" />
-                  <span className="hidden 2xl:inline">复制补丁</span>
+                  <span className="hidden 2xl:inline">{tr("复制补丁", "Copy patch")}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenFileHistory(fileDiff.path, "history")}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="查看文件提交历史"
+                  title={tr("查看文件提交历史", "File history")}
                 >
                   <History className="w-3 h-3" />
                 </button>
@@ -1579,7 +1600,7 @@ export function WorkingChangesView({
                   type="button"
                   onClick={() => onOpenFileHistory(fileDiff.path, "blame")}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="逐行 Blame 追溯"
+                  title={tr("逐行 Blame 追溯", "Git Blame")}
                 >
                   <ListTree className="w-3 h-3" />
                 </button>
@@ -1593,12 +1614,12 @@ export function WorkingChangesView({
                   {selectedStaged ? (
                     <>
                       <RotateCcw className="w-3 h-3" />
-                      <span>取消暂存</span>
+                      <span>{tr("取消暂存", "Unstage")}</span>
                     </>
                   ) : (
                     <>
                       <Check className="w-3 h-3 text-[var(--status-ok)]" />
-                      <span>暂存</span>
+                      <span>{tr("暂存", "Stage")}</span>
                     </>
                   )}
                 </button>
@@ -1607,7 +1628,7 @@ export function WorkingChangesView({
                   type="button"
                   onClick={() => setFullscreenDiffOpen(true)}
                   className="rw-btn py-1 px-2 text-caption"
-                  title="全屏窗口沉浸式查看/暂存此 Diff"
+                  title={tr("全屏窗口沉浸式查看/暂存此 Diff", "Fullscreen diff")}
                 >
                   <Maximize2 className="w-3 h-3" />
                 </button>
@@ -1619,7 +1640,7 @@ export function WorkingChangesView({
                   className="rw-btn rw-btn-primary py-1 px-2.5 text-footnote"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">AI 审查</span>
+                  <span className="hidden xl:inline">{tr("AI 审查", "AI Review")}</span>
                 </button>
               </div>
             </div>
@@ -1695,11 +1716,14 @@ export function WorkingChangesView({
               <FileCode2 className="w-7 h-7 mx-auto text-[var(--text-muted)]" />
               <div className="text-body-sm font-medium text-[var(--text-secondary)]">
                 {gitStatus.files.length === 0
-                  ? "工作区干净，暂无待审查差异"
-                  : "选择左侧任意文件查看词级高亮 Diff"}
+                  ? tr("工作区干净，暂无待审查差异", "Working tree clean — no diff to review")
+                  : tr("选择左侧任意文件查看词级高亮 Diff", "Select a file on the left to inspect its diff")}
               </div>
               <div className="text-footnote text-[var(--text-muted)] leading-relaxed">
-                支持目录树/变更集视图、行级与块级暂存、词级内联差异高亮、-w 忽略空白、单文件贮藏与右键快速忽略。
+                {tr(
+                  "支持目录树/变更集视图、行级与块级暂存、词级内联差异高亮、-w 忽略空白、单文件贮藏与右键快速忽略。",
+                  "Supports tree/changelist views, hunk & line staging, word-level diff, -w whitespace ignore, per-file stash, and quick ignore."
+                )}
               </div>
             </div>
           </div>
@@ -1746,28 +1770,29 @@ export function WorkingChangesView({
               className="rw-btn py-1 px-2.5 text-footnote"
             >
               <X className="w-3.5 h-3.5" />
-              <span>关闭全屏 (Esc)</span>
+              <span>{tr("关闭全屏 (Esc)", "Close (Esc)")}</span>
             </button>
           </div>
-          {fileDiff && !fileDiff.isBinary ? (
-            <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
-              <Suspense
-                fallback={
-                  <div className="flex-1 p-5 space-y-2.5">
-                    <Skeleton height={14} width="45%" />
-                    <Skeleton height={14} width="72%" />
-                  </div>
-                }
-              >
-                <LazyRiffDiffView
-                  modelKey={`${targetKey}::fullscreen`}
-                  filePath={fileDiff.path}
-                  original={origContent}
-                  modified={draftContent}
-                  sideBySide={diffMode === "split"}
-                  wordWrap={softWrap}
-                  ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
-                  contextLines={diffOptions.contextLines}
+          {fullscreenDiffOpen && (
+            fileDiff && !fileDiff.isBinary ? (
+              <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden" style={{ backgroundColor: "var(--bg-canvas)" }}>
+                <Suspense
+                  fallback={
+                    <div className="flex-1 p-5 space-y-2.5">
+                      <Skeleton height={14} width="45%" />
+                      <Skeleton height={14} width="72%" />
+                    </div>
+                  }
+                >
+                  <LazyRiffDiffView
+                    modelKey={`${targetKey}::fullscreen`}
+                    filePath={fileDiff.path}
+                    original={origContent}
+                    modified={draftContent}
+                    sideBySide={diffMode === "split"}
+                    wordWrap={softWrap}
+                    ignoreTrimWhitespace={diffOptions.ignoreWhitespace}
+                    contextLines={diffOptions.contextLines}
                   readOnly={!canEdit}
                   leftTitle={selectedStaged ? tr("HEAD（上次提交）", "HEAD (Last commit)") : tr("暂存区 / HEAD（旧）", "Index / HEAD (Before)")}
                   rightTitle={selectedStaged ? tr("待提交（暂存区）", "Staged (Index)") : tr("工作区（当前修改）", "Working Tree (After)")}
@@ -1789,7 +1814,7 @@ export function WorkingChangesView({
             <div className="flex-1 flex items-center justify-center p-6 text-footnote text-[var(--text-muted)]">
               {tr("二进制文件或暂无可对比差异。", "Binary file or no text diff available.")}
             </div>
-          )}
+          ))}
         </div>
       </dialog>
 
@@ -1821,7 +1846,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             {fileCtxMenu.isStaged ? <Minus className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5 text-[var(--status-ok)]" />}
-            <span>{fileCtxMenu.isStaged ? "取消暂存此文件" : "暂存此文件"}</span>
+            <span>{fileCtxMenu.isStaged ? tr("取消暂存此文件", "Unstage file") : tr("暂存此文件", "Stage file")}</span>
           </button>
           <button
             type="button"
@@ -1833,7 +1858,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <Archive className="w-3.5 h-3.5 text-[var(--accent-cyan)]" />
-            <span>仅贮藏此文件 (Stash)</span>
+            <span>{tr("仅贮藏此文件 (Stash)", "Stash this file")}</span>
           </button>
           <button
             type="button"
@@ -1845,7 +1870,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <History className="w-3.5 h-3.5" />
-            <span>查看文件历史</span>
+            <span>{tr("查看文件历史", "File history")}</span>
           </button>
           <button
             type="button"
@@ -1857,7 +1882,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <ListTree className="w-3.5 h-3.5" />
-            <span>逐行 Git Blame</span>
+            <span>{tr("逐行 Git Blame", "Git Blame")}</span>
           </button>
           <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
           <button
@@ -1870,7 +1895,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <EyeOff className="w-3.5 h-3.5" />
-            <span>添加到 .gitignore</span>
+            <span>{tr("添加到 .gitignore", "Add to .gitignore")}</span>
           </button>
           <button
             type="button"
@@ -1882,7 +1907,7 @@ export function WorkingChangesView({
             className="w-full text-left px-2 py-1.5 rounded-[var(--radius-xs)] hover:bg-[var(--bg-hover)] flex items-center gap-2 cursor-pointer"
           >
             <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-            <span>添加到本地 .git/info/exclude</span>
+            <span>{tr("添加到本地 .git/info/exclude", "Add to .git/info/exclude")}</span>
           </button>
         </div>
       )}

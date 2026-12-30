@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { isImeComposing } from "@/lib/keyboard";
+import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import { tokenizeCodeLine } from "@/lib/syntax";
 import type {
@@ -222,6 +223,7 @@ export function FindInFilesModal({
   onFilesReplaced,
   onNotify,
 }: FindInFilesModalProps) {
+  const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
@@ -482,17 +484,23 @@ export function FindInFilesModal({
       onNotify?.(
         applied.filesChanged > 0 ? "success" : "info",
         applied.filesChanged > 0
-          ? `已替换 ${applied.filesChanged} 个文件中的 ${applied.replacements} 处匹配`
-          : "未替换任何文件",
+          ? tr(
+              `已替换 ${applied.filesChanged} 个文件中的 ${applied.replacements} 处匹配`,
+              `Replaced ${applied.replacements} matches across ${applied.filesChanged} files`
+            )
+          : tr("未替换任何文件", "No files modified"),
         applied.skippedFiles.length > 0
-          ? `已跳过 ${applied.skippedFiles.length} 个文件`
+          ? tr(
+              `已跳过 ${applied.skippedFiles.length} 个文件`,
+              `Skipped ${applied.skippedFiles.length} files`
+            )
           : undefined
       );
       void runSearch();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
-      onNotify?.("error", "批量替换失败", msg);
+      onNotify?.("error", tr("批量替换失败", "Replace in files failed"), msg);
     } finally {
       setReplaceBusy(false);
     }
@@ -548,7 +556,7 @@ export function FindInFilesModal({
     <dialog
       ref={dialogRef}
       className="rw-dialog w-[min(1040px,calc(100vw-32px))] h-[min(700px,calc(100vh-48px))]"
-      aria-label="在文件中查找与替换"
+      aria-label={tr("在文件中查找与替换", "Find and replace in files")}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -574,7 +582,7 @@ export function FindInFilesModal({
               borderColor: "var(--border-subtle)",
             }}
             role="tablist"
-            aria-label="查找与替换模式"
+            aria-label={tr("查找与替换模式", "Find and replace mode")}
           >
             <button
               type="button"
@@ -594,7 +602,7 @@ export function FindInFilesModal({
                   : { color: "var(--text-muted)" }
               }
             >
-              查找
+              {tr("查找", "Find")}
             </button>
             <button
               type="button"
@@ -611,17 +619,20 @@ export function FindInFilesModal({
                   : { color: "var(--text-muted)" }
               }
             >
-              替换
+              {tr("替换", "Replace")}
             </button>
           </div>
 
           <span className="text-body-sm font-semibold text-[var(--text-primary)] truncate">
-            {mode === "replace" ? "在文件中替换" : "在文件中查找"}
+            {mode === "replace" ? tr("在文件中替换", "Replace in Files") : tr("在文件中查找", "Find in Files")}
           </span>
 
           {result && query.trim() && (
             <span className="text-caption font-mono-code tabular-nums text-[var(--text-muted)] truncate">
-              {result.filesWithMatches} 个文件 · {result.totalMatches} 处匹配 · {result.elapsedMs} ms
+              {tr(
+                `${result.filesWithMatches} 个文件 · ${result.totalMatches} 处匹配 · ${result.elapsedMs} ms`,
+                `${result.filesWithMatches} files · ${result.totalMatches} matches · ${result.elapsedMs} ms`
+              )}
             </span>
           )}
         </div>
@@ -635,24 +646,24 @@ export function FindInFilesModal({
               borderColor: "var(--border-subtle)",
             }}
             role="group"
-            aria-label="搜索范围"
+            aria-label={tr("搜索范围", "Search scope")}
           >
             <ScopeButton
-              label="项目"
+              label={tr("项目", "Project")}
               active={scopeMode === "workspace"}
               onClick={() => setScopeMode("workspace")}
             />
             {scopePath && (
               <ScopeButton
-                label="目录"
+                label={tr("目录", "Folder")}
                 title={scopePath}
                 active={scopeMode === "folder"}
                 onClick={() => setScopeMode("folder")}
               />
             )}
             <ScopeButton
-              label="当前文件"
-              title={activeFilePath || "未打开文件"}
+              label={tr("当前文件", "Current File")}
+              title={activeFilePath || tr("未打开文件", "No active file")}
               disabled={!activeFilePath}
               active={scopeMode === "file"}
               onClick={() => setScopeMode("file")}
@@ -663,8 +674,8 @@ export function FindInFilesModal({
             type="button"
             onClick={onClose}
             className="rw-btn rw-btn-ghost p-1.5"
-            title="关闭 (Esc)"
-            aria-label="关闭窗口"
+            title={tr("关闭 (Esc)", "Close (Esc)")}
+            aria-label={tr("关闭窗口", "Close dialog")}
           >
             <X className="w-4 h-4" />
           </button>
@@ -687,16 +698,16 @@ export function FindInFilesModal({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={isRegex ? "输入正则表达式..." : "输入搜索关键词..."}
+              placeholder={isRegex ? tr("输入正则表达式...", "Enter regular expression...") : tr("输入搜索关键词...", "Search in files...")}
               className="rw-input w-full pl-8 pr-7 py-1.5 font-mono-code text-body-sm"
-              aria-label="搜索关键词"
+              aria-label={tr("搜索关键词", "Search query")}
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                aria-label="清空搜索词"
+                aria-label={tr("清空搜索词", "Clear search query")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -706,19 +717,19 @@ export function FindInFilesModal({
           <div className="flex items-center gap-1 shrink-0">
             <OptionToggle
               label="Aa"
-              title="区分大小写"
+              title={tr("区分大小写", "Match case")}
               active={caseSensitive}
               onClick={() => setCaseSensitive((v) => !v)}
             />
             <OptionToggle
               label="W"
-              title="全词匹配"
+              title={tr("全词匹配", "Match whole word")}
               active={wholeWord}
               onClick={() => setWholeWord((v) => !v)}
             />
             <OptionToggle
               label=".*"
-              title="正则表达式"
+              title={tr("正则表达式", "Use regular expression")}
               active={isRegex}
               onClick={() => setIsRegex((v) => !v)}
             />
@@ -739,11 +750,11 @@ export function FindInFilesModal({
                       color: "var(--text-muted)",
                     }
               }
-              title="文件过滤条件（Include / Exclude Glob）"
+              title={tr("文件过滤条件（Include / Exclude Glob）", "File filters (Include / Exclude globs)")}
               aria-pressed={showFilters}
             >
               <Filter className="w-3.5 h-3.5" />
-              过滤
+              {tr("过滤", "Filters")}
             </button>
           </div>
         </div>
@@ -762,9 +773,9 @@ export function FindInFilesModal({
                   setConfirmReplace(false);
                   setReplacePreview(null);
                 }}
-                placeholder="替换为..."
+                placeholder={tr("替换为...", "Replace with...")}
                 className="rw-input w-full pl-8 pr-3 py-1.5 font-mono-code text-body-sm"
-                aria-label="替换文本"
+                aria-label={tr("替换文本", "Replacement text")}
               />
             </div>
 
@@ -776,7 +787,7 @@ export function FindInFilesModal({
                 className="rw-btn h-[30px] text-footnote shrink-0"
               >
                 {replaceBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                预览替换
+                {tr("预览替换", "Preview Replace")}
               </button>
             ) : (
               <div className="flex items-center gap-1.5 shrink-0">
@@ -791,14 +802,17 @@ export function FindInFilesModal({
                   ) : (
                     <Check className="w-3.5 h-3.5" />
                   )}
-                  确认替换 {replacePreview?.filesChanged ?? 0} 个文件（{replacePreview?.replacements ?? 0} 处）
+                  {tr(
+                    `确认替换 ${replacePreview?.filesChanged ?? 0} 个文件（${replacePreview?.replacements ?? 0} 处）`,
+                    `Replace ${replacePreview?.replacements ?? 0} in ${replacePreview?.filesChanged ?? 0} files`
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmReplace(false)}
                   className="rw-btn h-[30px] text-footnote"
                 >
-                  取消
+                  {tr("取消", "Cancel")}
                 </button>
               </div>
             )}
@@ -816,8 +830,11 @@ export function FindInFilesModal({
             }}
           >
             <span className="font-mono-code tabular-nums">
-              {replacePreview.dryRun ? "演练预览" : "已执行替换"}：{replacePreview.filesChanged} 个文件 ·{" "}
-              {replacePreview.replacements} 处匹配 · {replacePreview.elapsedMs} ms
+              {replacePreview.dryRun ? tr("演练预览", "Dry run") : tr("已执行替换", "Replaced")}：
+              {tr(
+                `${replacePreview.filesChanged} 个文件 · ${replacePreview.replacements} 处匹配 · ${replacePreview.elapsedMs} ms`,
+                `${replacePreview.filesChanged} files · ${replacePreview.replacements} matches · ${replacePreview.elapsedMs} ms`
+              )}
             </span>
             {replacePreview.skippedFiles.length > 0 && (
               <span
@@ -827,7 +844,7 @@ export function FindInFilesModal({
                   .map((s) => `${s.path}: ${s.reason}`)
                   .join("\n")}
               >
-                跳过 {replacePreview.skippedFiles.length} 个文件
+                {tr(`跳过 ${replacePreview.skippedFiles.length} 个文件`, `Skipped ${replacePreview.skippedFiles.length} files`)}
               </span>
             )}
           </div>
@@ -837,7 +854,7 @@ export function FindInFilesModal({
         {showFilters && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
-              <span className="shrink-0">包含</span>
+              <span className="shrink-0">{tr("包含", "Include")}</span>
               <input
                 ref={includeGlobInputRef}
                 type="text"
@@ -848,7 +865,7 @@ export function FindInFilesModal({
               />
             </label>
             <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
-              <span className="shrink-0">排除</span>
+              <span className="shrink-0">{tr("排除", "Exclude")}</span>
               <input
                 ref={excludeGlobInputRef}
                 type="text"
@@ -867,7 +884,7 @@ export function FindInFilesModal({
                   color: "var(--accent-primary)",
                 }}
               >
-                <span className="truncate max-w-[200px]">范围：{scopePath}</span>
+                <span className="truncate max-w-[200px]">{tr(`范围：${scopePath}`, `Scope: ${scopePath}`)}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -875,7 +892,7 @@ export function FindInFilesModal({
                     setScopeMode("workspace");
                   }}
                   className="cursor-pointer hover:opacity-80"
-                  aria-label="清除目录范围"
+                  aria-label={tr("清除目录范围", "Clear folder scope")}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -898,7 +915,7 @@ export function FindInFilesModal({
           {loading ? (
             <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-primary)]" />
-              正在检索工作区...
+              {tr("正在检索工作区...", "Searching workspace...")}
             </span>
           ) : error ? (
             <span className="truncate" style={{ color: "var(--status-err)" }}>
@@ -906,7 +923,7 @@ export function FindInFilesModal({
             </span>
           ) : result ? (
             <>
-              <span>已扫描 {result.filesSearched.toLocaleString()} 个文件</span>
+              <span>{tr(`已扫描 ${result.filesSearched.toLocaleString()} 个文件`, `Scanned ${result.filesSearched.toLocaleString()} files`)}</span>
               {result.truncated && (
                 <span
                   className="inline-flex items-center gap-1 px-1.5 py-0 rounded-[var(--radius-xs)]"
@@ -916,13 +933,13 @@ export function FindInFilesModal({
                   }}
                 >
                   <AlertTriangle className="w-3 h-3" />
-                  结果已截断，请缩小范围
+                  {tr("结果已截断，请缩小范围", "Results truncated — narrow your filter")}
                 </span>
               )}
             </>
           ) : (
             <span>
-              {isTauri ? "输入关键词开始检索（↑↓ 切换，Enter 打开）" : "浏览器预览模式"}
+              {isTauri ? tr("输入关键词开始检索（↑↓ 切换，Enter 打开）", "Type to search (↑↓ navigate, Enter open)") : tr("浏览器预览模式", "Browser preview")}
             </span>
           )}
         </div>
@@ -940,10 +957,10 @@ export function FindInFilesModal({
                   }
                 : { color: "var(--text-muted)" }
             }
-            title="列表视图"
+            title={tr("列表视图", "List view")}
           >
             <List className="w-3 h-3" />
-            列表
+            {tr("列表", "List")}
           </button>
           <button
             type="button"
@@ -957,10 +974,10 @@ export function FindInFilesModal({
                   }
                 : { color: "var(--text-muted)" }
             }
-            title="树形分组视图"
+            title={tr("树形分组视图", "Grouped tree view")}
           >
             <TreePine className="w-3 h-3" />
-            分组
+            {tr("分组", "Tree")}
           </button>
         </div>
       </div>
@@ -971,26 +988,29 @@ export function FindInFilesModal({
           <div className="flex-1 flex items-center justify-center p-8 text-center">
             <div className="max-w-[420px] space-y-2">
               <div className="text-body-sm font-semibold text-[var(--text-primary)]">
-                全文查找与批量替换需桌面端运行
+                {tr("全文查找与批量替换需桌面端运行", "Desktop App Required for Search & Replace")}
               </div>
               <p className="m-0 text-footnote text-[var(--text-muted)] leading-relaxed">
-                多线程正则检索与原子批量替换由 Rust core-code 在本地执行。请运行 pnpm tauri dev 启动桌面端后使用此功能。
+                {tr(
+                  "多线程正则检索与原子批量替换由 Rust core-code 在本地执行。请运行 pnpm tauri dev 启动桌面端后使用此功能。",
+                  "Multi-threaded regex search and atomic batch replace run locally via Rust core-code. Launch the desktop app with pnpm tauri dev to use this feature."
+                )}
               </p>
             </div>
           </div>
         ) : !query.trim() ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-2 p-8 text-[var(--text-muted)]">
             <Search className="w-5 h-5 text-[var(--text-muted)]" />
-            <div className="text-body-sm">输入关键词或正则表达式开始检索</div>
+            <div className="text-body-sm">{tr("输入关键词或正则表达式开始检索", "Enter a query or regex to search")}</div>
             <div className="flex items-center gap-3 text-caption font-mono-code pt-1">
-              <span>↑↓ 选择</span>
-              <span>Enter 打开</span>
-              <span>Esc 关闭</span>
+              <span>{tr("↑↓ 选择", "↑↓ Select")}</span>
+              <span>{tr("Enter 打开", "Enter Open")}</span>
+              <span>{tr("Esc 关闭", "Esc Close")}</span>
             </div>
           </div>
         ) : !loading && orderedMatches.length === 0 && !error ? (
           <div className="flex-1 flex items-center justify-center p-8 text-body-sm text-[var(--text-muted)]">
-            未找到与「{query}」匹配的文本
+            {tr(`未找到与「${query}」匹配的文本`, `No matches found for "${query}"`)}
           </div>
         ) : (
           <>
@@ -1191,7 +1211,7 @@ export function FindInFilesModal({
                       className="rw-btn py-1 px-2 text-caption shrink-0"
                     >
                       <CornerDownLeft className="w-3 h-3" />
-                      打开第 {activeMatch.lineNumber} 行
+                      {tr(`打开第 ${activeMatch.lineNumber} 行`, `Open line ${activeMatch.lineNumber}`)}
                     </button>
                   </div>
 
@@ -1199,18 +1219,18 @@ export function FindInFilesModal({
                     {previewLoading ? (
                       <div className="py-10 flex items-center justify-center gap-2 text-footnote text-[var(--code-muted)]">
                         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-primary)]" />
-                        <span>加载代码预览...</span>
+                        <span>{tr("加载代码预览...", "Loading preview...")}</span>
                       </div>
                     ) : previewError ? (
                       <div
                         className="px-4 py-6 text-footnote"
                         style={{ color: "var(--status-err)" }}
                       >
-                        无法预览该文件：{previewError}
+                        {tr(`无法预览该文件：${previewError}`, `Unable to preview file: ${previewError}`)}
                       </div>
                     ) : previewWindow?.isBinary ? (
                       <div className="px-4 py-6 text-footnote text-[var(--code-muted)]">
-                        二进制文件暂不支持代码预览
+                        {tr("二进制文件暂不支持代码预览", "Binary file preview is not supported")}
                       </div>
                     ) : previewWindow ? (
                       <div className="font-mono-code text-footnote leading-[1.65] min-w-max">
@@ -1256,7 +1276,7 @@ export function FindInFilesModal({
                 </>
               ) : (
                 <div className="flex-1 flex items-center justify-center text-footnote text-[var(--text-muted)]">
-                  选择左侧匹配项以预览代码上下文
+                  {tr("选择左侧匹配项以预览代码上下文", "Select a match on the left to preview context")}
                 </div>
               )}
             </div>

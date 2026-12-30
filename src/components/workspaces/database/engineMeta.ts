@@ -1,3 +1,4 @@
+import { t, trLang, type AppLanguage } from "@/lib/i18n-core";
 import type { DbEngine, DbEnvironment } from "@/types/riffwave";
 
 export interface DbEngineMeta {
@@ -7,6 +8,7 @@ export interface DbEngineMeta {
   defaultPort: number;
   paradigm: "sql" | "kv" | "document";
   subtitle: string;
+  subtitleEn: string;
   placeholderHost: string;
   placeholderDb: string;
   placeholderUser: string;
@@ -21,6 +23,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 5432,
     paradigm: "sql",
     subtitle: "兼容 CockroachDB / Supabase / Neon",
+    subtitleEn: "Compatible with CockroachDB / Supabase / Neon",
     placeholderHost: "127.0.0.1",
     placeholderDb: "postgres",
     placeholderUser: "postgres",
@@ -33,6 +36,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 3306,
     paradigm: "sql",
     subtitle: "兼容 TiDB / PlanetScale / RDS",
+    subtitleEn: "Compatible with TiDB / PlanetScale / RDS",
     placeholderHost: "127.0.0.1",
     placeholderDb: "app",
     placeholderUser: "root",
@@ -45,6 +49,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 3306,
     paradigm: "sql",
     subtitle: "开源 MySQL 分支兼容",
+    subtitleEn: "Open-source MySQL drop-in fork",
     placeholderHost: "127.0.0.1",
     placeholderDb: "app",
     placeholderUser: "root",
@@ -57,6 +62,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 0,
     paradigm: "sql",
     subtitle: "内置纯 Rust 离线单文件库",
+    subtitleEn: "Built-in pure-Rust local file database",
     placeholderHost: "",
     placeholderDb: "main",
     placeholderUser: "",
@@ -69,6 +75,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 1433,
     paradigm: "sql",
     subtitle: "Microsoft SQL Server 2012–2022",
+    subtitleEn: "Microsoft SQL Server 2012–2022",
     placeholderHost: "127.0.0.1",
     placeholderDb: "master",
     placeholderUser: "sa",
@@ -81,6 +88,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 8123,
     paradigm: "sql",
     subtitle: "HTTP 列式分析数据库 (OLAP)",
+    subtitleEn: "Columnar analytical database (OLAP via HTTP)",
     placeholderHost: "127.0.0.1",
     placeholderDb: "default",
     placeholderUser: "default",
@@ -93,6 +101,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 6379,
     paradigm: "kv",
     subtitle: "内存键值缓存、Stream 与数据结构",
+    subtitleEn: "In-memory KV cache, Streams & data structures",
     placeholderHost: "127.0.0.1",
     placeholderDb: "0",
     placeholderUser: "",
@@ -105,6 +114,7 @@ export const DB_ENGINES: DbEngineMeta[] = [
     defaultPort: 27017,
     paradigm: "document",
     subtitle: "文档型 NoSQL 与聚合管道",
+    subtitleEn: "Document NoSQL & aggregation pipelines",
     placeholderHost: "127.0.0.1",
     placeholderDb: "test",
     placeholderUser: "",
@@ -124,37 +134,41 @@ export function getEngineMeta(engine: DbEngine): DbEngineMeta {
   return DB_ENGINE_MAP[engine] ?? DB_ENGINES[0];
 }
 
-export function envBadgeStyle(env: DbEnvironment): {
+export function envBadgeStyle(
+  env: DbEnvironment,
+  lang?: AppLanguage
+): {
   label: string;
   short: string;
   bg: string;
   fg: string;
 } {
+  const pick = (zh: string, en: string) => (lang ? trLang(lang, zh, en) : t(zh, en));
   switch (env) {
     case "production":
       return {
-        label: "生产",
+        label: pick("生产", "Prod"),
         short: "PROD",
         bg: "var(--status-err-soft)",
         fg: "var(--status-err)",
       };
     case "staging":
       return {
-        label: "预发",
+        label: pick("预发", "Staging"),
         short: "STG",
         bg: "var(--status-warn-soft)",
         fg: "var(--status-warn)",
       };
     case "dev":
       return {
-        label: "开发",
+        label: pick("开发", "Dev"),
         short: "DEV",
         bg: "var(--accent-cyan-soft)",
         fg: "var(--accent-cyan)",
       };
     default:
       return {
-        label: "本地",
+        label: pick("本地", "Local"),
         short: "LOCAL",
         bg: "var(--status-ok-soft)",
         fg: "var(--status-ok)",
