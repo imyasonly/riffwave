@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Cpu,
   ExternalLink,
+  FolderOpen,
   GitBranch,
   Info,
   Keyboard,
@@ -2620,40 +2621,106 @@ export function greet(name: string) {
                           )}
 
                           {phase === "ready" && (
-                            confirmInstallUpdate ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setConfirmInstallUpdate(false);
-                                    void installAndRestartUpdate();
-                                  }}
-                                  className="rw-btn rw-btn-primary text-footnote"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>{tr("确认关闭并安装", "Confirm & Restart")}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmInstallUpdate(false)}
-                                  className="rw-btn rw-btn-ghost text-footnote"
-                                >
-                                  {tr("取消", "Cancel")}
-                                </button>
-                              </>
-                            ) : (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => setConfirmInstallUpdate(true)}
+                                onClick={() => setConfirmInstallUpdate((v) => !v)}
                                 className="rw-btn rw-btn-primary text-footnote"
                               >
                                 <RefreshCw className="w-3.5 h-3.5" />
                                 <span>{tr("立即安装并重启", "Install & Restart")}</span>
                               </button>
-                            )
+                              {snap?.stagedFilePath && isTauri && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const p = snap.stagedFilePath!;
+                                    const lastSep = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+                                    const dir = lastSep > 0 ? p.slice(0, lastSep) : p;
+                                    const file = lastSep > 0 ? p.slice(lastSep + 1) : undefined;
+                                    void riffwaveApi.revealInExplorer(dir, file).catch(() => undefined);
+                                  }}
+                                  className="rw-btn text-footnote"
+                                  title={tr("在资源管理器中查看已下载的安装包", "Show downloaded installer in Explorer")}
+                                >
+                                  <FolderOpen className="w-3.5 h-3.5" />
+                                  <span>{tr("打开安装包", "Show Installer")}</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+
+                          {phase === "installing" && (
+                            <button
+                              type="button"
+                              disabled
+                              className="rw-btn rw-btn-primary text-footnote"
+                            >
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>{tr("正在安装...", "Installing...")}</span>
+                            </button>
                           )}
                         </div>
                       </div>
+
+                      {/* Inline Install Confirmation Strip (keeps buttons stable, explains auto-install flow) */}
+                      {phase === "ready" && confirmInstallUpdate && (
+                        <div
+                          className="rounded-[var(--radius-sm)] border px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap text-caption"
+                          style={{
+                            backgroundColor: "var(--accent-primary-soft)",
+                            borderColor: "var(--accent-primary)",
+                          }}
+                        >
+                          <div className="space-y-0.5 min-w-0 flex-1">
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {tr("确认关闭应用并开始安装更新？", "Close app and install update now?")}
+                            </div>
+                            <div className="text-[var(--text-secondary)]">
+                              {tr(
+                                "将自动关闭当前窗口、显示安装进度条覆盖升级，完成后自动重新启动新版 RiffWave。",
+                                "This will close the app, run the installer with a progress bar, and relaunch the new version automatically."
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmInstallUpdate(false);
+                                void installAndRestartUpdate();
+                              }}
+                              className="rw-btn rw-btn-primary py-1 px-3 text-caption"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{tr("确认安装并重启", "Confirm & Restart")}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmInstallUpdate(false)}
+                              className="rw-btn py-1 px-2.5 text-caption"
+                            >
+                              {tr("取消", "Cancel")}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Verified Staged Installer Info */}
+                      {phase === "ready" && snap?.stagedFilePath && (
+                        <div
+                          className="rounded-[var(--radius-sm)] border px-3 py-1.5 flex items-center justify-between gap-2 text-micro font-mono-code text-[var(--text-muted)]"
+                          style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0 truncate" title={snap.stagedFilePath}>
+                            <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-ok)] shrink-0" />
+                            <span className="text-[var(--status-ok)] font-sans font-medium shrink-0">
+                              {tr("SHA-256 已校验", "SHA-256 Verified")}
+                            </span>
+                            <span className="truncate">{snap.stagedFilePath}</span>
+                          </span>
+                        </div>
+                      )}
 
                       {/* Download Progress Bar */}
                       {(phase === "downloading" || phase === "verifying") && prog && (

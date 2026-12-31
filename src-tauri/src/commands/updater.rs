@@ -1181,7 +1181,7 @@ fn spawn_windows_update_helper(
     use std::process::{Command, Stdio};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
     let staging_dir = setup_path
         .parent()
@@ -1207,7 +1207,14 @@ fn spawn_windows_update_helper(
         "0"
     };
 
-    Command::new("powershell.exe")
+    let ps_exe = std::env::var_os("SystemRoot")
+        .map(|root| PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+
+    // IMPORTANT: Never combine CREATE_NO_WINDOW with DETACHED_PROCESS — Microsoft documents them as
+    // mutually exclusive and PowerShell 5.1's ConsoleHost exits immediately before running the script.
+    Command::new(&ps_exe)
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -1228,7 +1235,7 @@ fn spawn_windows_update_helper(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("启动更新辅助进程失败: {e}"))?;
 

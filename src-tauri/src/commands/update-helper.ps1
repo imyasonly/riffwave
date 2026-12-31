@@ -72,13 +72,18 @@ try {
         Wait-AppExitedAndUnlocked -parentPid $ParentId -exePath $Executable -timeoutSeconds 30
     }
 
-    # Lock the staged installer for reading without write/delete sharing and re-verify SHA-256
-    # to eliminate TOCTOU tampering between download verification and execution (for both silent & interactive).
-    $held = [IO.File]::Open($Setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    # Re-verify SHA-256 before launching installer to prevent tampering, then release file handle
+    # immediately so Windows Defender / NSIS self-extractor never hit sharing violations.
     if (-not $Expected) {
         throw 'Missing expected SHA-256 digest for in-app installer verification.'
     }
-    $actual = Get-StreamSha256 $held
+    $held = [IO.File]::Open($Setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $actual = Get-StreamSha256 $held
+    } finally {
+        $held.Dispose()
+        $held = $null
+    }
     if ($actual -ne $Expected) {
         throw "Installer SHA-256 mismatch (expected $Expected, got $actual)."
     }
@@ -103,8 +108,9 @@ try {
         }
         $proc = Start-Process @params
     } else {
+        # Tauri NSIS supports /P (passive mode: unattended install with visible progress bar, auto-close on finish).
         # NSIS requires /D= to be the final unquoted parameter; it consumes the rest of the line.
-        $args = if ($installDir) { "/S /UPDATE /D=$installDir" } else { "/S /UPDATE" }
+        $args = if ($installDir) { "/P /UPDATE /D=$installDir" } else { "/P /UPDATE" }
         $proc = Start-Process -FilePath $Setup -ArgumentList $args -Wait -PassThru
     }
 
@@ -112,9 +118,6 @@ try {
     if ($exitCode -notin @(0, 1641, 3010)) {
         throw "Installer exited with code $exitCode."
     }
-
-    $held.Dispose()
-    $held = $null
 
     if ($ErrorLog -and (Test-Path -LiteralPath $ErrorLog)) {
         Remove-Item -LiteralPath $ErrorLog -Force -ErrorAction SilentlyContinue
