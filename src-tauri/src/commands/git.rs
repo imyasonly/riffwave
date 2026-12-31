@@ -950,19 +950,27 @@ pub async fn git_show_file(
 pub async fn git_stage_files(
     workspace_path: String,
     file_paths: Vec<String>,
+    force: Option<bool>,
 ) -> Result<UiGitRepoStatus, String> {
+    let force_ignored = force.unwrap_or(false);
     read_git(workspace_path, move |repo| {
         let paths: Vec<_> = file_paths.iter().map(String::as_str).collect();
-        repo.stage_files(&paths).map_err(|e| e.to_string())?;
+        repo.stage_files_with_options(&paths, force_ignored)
+            .map_err(|e| e.to_string())?;
         build_repo_status(&repo)
     })
     .await
 }
 
 #[tauri::command]
-pub fn git_stage_file(workspace_path: String, file_path: String) -> Result<UiGitRepoStatus, String> {
+pub fn git_stage_file(
+    workspace_path: String,
+    file_path: String,
+    force: Option<bool>,
+) -> Result<UiGitRepoStatus, String> {
     let repo = GitRepo::discover(&workspace_path).map_err(|e| e.to_string())?;
-    repo.stage_file(&file_path).map_err(|e| e.to_string())?;
+    repo.stage_file_with_options(&file_path, force.unwrap_or(false))
+        .map_err(|e| e.to_string())?;
     build_repo_status(&repo)
 }
 

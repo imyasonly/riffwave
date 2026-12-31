@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Editor, { type OnMount } from "@monaco-editor/react";
+import { createPortal } from "react-dom";
 import type { editor as MonacoEditor } from "monaco-editor";
 import {
   AlertTriangle,
@@ -32,7 +32,6 @@ import { useI18n } from "@/lib/i18n";
 import { t } from "@/lib/i18n-core";
 import { isImeComposing } from "@/lib/keyboard";
 import {
-  getMonacoThemeName,
   initMonaco,
   monaco as monacoNs,
   resolveComputedMonoFont,
@@ -89,6 +88,7 @@ interface QueryConsoleViewProps {
   seedQueryNonce?: number;
   seedQueryText?: string;
   seedQueryTitle?: string;
+  seedQueryDatabase?: string;
   onStructureLoaded?: (structure: DbTableStructureDto) => void;
   onRefreshSavedAndHistory: () => void;
   onNotify: (kind: "success" | "info" | "warn" | "error", title: string, detail?: string) => void;
@@ -165,6 +165,7 @@ export function QueryConsoleView({
   seedQueryNonce = 0,
   seedQueryText = "",
   seedQueryTitle = "",
+  seedQueryDatabase = "",
   onStructureLoaded,
   onRefreshSavedAndHistory,
   onNotify,
@@ -196,6 +197,13 @@ export function QueryConsoleView({
   const [pendingConfirmAction, setPendingConfirmAction] = useState<{ kind: "single" | "all"; statements: string[] } | null>(null);
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [colOrder, setColOrder] = useState<number[]>([]);
+  const [colWidths, setColWidths] = useState<Record<number, number>>({});
+  const [draggingCol, setDraggingCol] = useState<{ origIdx: number; label: string; x: number; y: number } | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<{ idx: number; side: "left" | "right" } | null>(null);
+  const resizingRef = useRef<{ colIdx: number; startX: number; startW: number } | null>(null);
+  const suppressNextSortClickRef = useRef(false);
+  const thMapRef = useRef<Map<number, HTMLTableCellElement>>(new Map());
   const [resultSearch, setResultSearch] = useState("");
   const [historySearch, setHistorySearch] = useState("");
   const [savedSearch, setSavedSearch] = useState("");
@@ -220,8 +228,11 @@ export function QueryConsoleView({
   const [aiProposal, setAiProposal] = useState<string | null>(null);
   const aiInputRef = useRef<HTMLInputElement>(null);
 
+  const editorContainerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const suppressEditorEmitRef = useRef(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+  const snippetsMenuRef = useRef<HTMLDivElement>(null);
   const schemaRef = useRef<DbSchemaTreeDto | null>(schemaTree);
   const structCacheRef = useRef<Record<string, DbTableStructureDto>>(tableStructureCache);
   const prefetchedTablesRef = useRef<Set<string>>(new Set());
@@ -241,6 +252,127 @@ export function QueryConsoleView({
   const activeBatch = batchResults[activeBatchIdx] ?? null;
   const result = activeBatch?.result ?? null;
   const queryError = activeBatch?.error ?? null;
+
+  // Reset temporary column order & widths whenever a new result set arrives
+  useEffect(() => {
+    if (!result) {
+      setColOrder([]);
+      setColWidths({});
+      return;
+    }
+    setColOrder(result.columns.map((_, i) => i));
+    setColWidths({});
+  }, [result]);
+
+  const displayedColIndices = useMemo(() => {
+    if (!result) return [];
+    if (colOrder.length === result.columns.length) return colOrder;
+    return result.columns.map((_, i) => i);
+  }, [colOrder, result]);
+
+  const hasCustomColumns = useMemo(() => {
+    if (Object.keys(colWidths).length > 0) return true;
+    return displayedColIndices.some((origIdx, pos) => origIdx !== pos);
+  }, [colWidths, displayedColIndices]);
+
+  const resetColumns = useCallback(() => {
+    if (!result) return;
+    setColOrder(result.columns.map((_, i) => i));
+    setColWidths({});
+  }, [result]);
+
+  const startResizeColumn = useCallback((origColIdx: number, e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = e.currentTarget.closest("th");
+    const startW = th ? th.getBoundingClientRect().width : 140;
+    resizingRef.current = { colIdx: origColIdx, startX: e.clientX, startW };
+
+    const onMove = (ev: PointerEvent) => {
+      const r = resizingRef.current;
+      if (!r) return;
+      const nextW = Math.min(960, Math.max(64, Math.round(r.startW + (ev.clientX - r.startX))));
+      setColWidths((prev) => (prev[r.colIdx] === nextW ? prev : { ...prev, [r.colIdx]: nextW }));
+    };
+    const onUp = () => {
+      resizingRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const reorderColumns = useCallback((fromOrigIdx: number, toOrigIdx: number, side: "left" | "right") => {
+    if (fromOrigIdx === toOrigIdx) return;
+    setColOrder((prev) => {
+      const base = prev.length > 0 ? [...prev] : (result?.columns.map((_, i) => i) ?? []);
+      const fromPos = base.indexOf(fromOrigIdx);
+      if (fromPos < 0) return base;
+      base.splice(fromPos, 1);
+      const targetPos = base.indexOf(toOrigIdx);
+      if (targetPos < 0) return prev;
+      base.splice(side === "right" ? targetPos + 1 : targetPos, 0, fromOrigIdx);
+      return base;
+    });
+  }, [result]);
+
+  // Pointer-based column header drag-reorder (works reliably in Windows WebView2 where HTML5 draggable is intercepted)
+  const startDragColumn = useCallback(
+    (origColIdx: number, colLabel: string, e: React.PointerEvent<HTMLElement>) => {
+      if (e.button !== 0 || resizingRef.current) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let active = false;
+      let latestTarget: { idx: number; side: "left" | "right" } | null = null;
+
+      const onMove = (ev: PointerEvent) => {
+        if (!active) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+          active = true;
+          suppressNextSortClickRef.current = true;
+        }
+        setDraggingCol({ origIdx: origColIdx, label: colLabel, x: ev.clientX, y: ev.clientY });
+
+        let hit: { idx: number; side: "left" | "right" } | null = null;
+        for (const [idx, el] of thMapRef.current.entries()) {
+          if (idx === origColIdx) continue;
+          const rect = el.getBoundingClientRect();
+          if (ev.clientX >= rect.left && ev.clientX <= rect.right) {
+            hit = { idx, side: ev.clientX - rect.left > rect.width / 2 ? "right" : "left" };
+            break;
+          }
+        }
+        latestTarget = hit;
+        setDragOverCol((prev) =>
+          prev?.idx === hit?.idx && prev?.side === hit?.side ? prev : hit
+        );
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (active && latestTarget) {
+          reorderColumns(origColIdx, latestTarget.idx, latestTarget.side);
+        }
+        setDraggingCol(null);
+        setDragOverCol(null);
+        if (active) {
+          window.setTimeout(() => {
+            suppressNextSortClickRef.current = false;
+          }, 0);
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [reorderColumns]
+  );
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -296,7 +428,7 @@ export function QueryConsoleView({
   }, [initialBottomTab]);
 
   useEffect(() => {
-    if (seedQueryNonce > 0 && seedQueryText.trim()) {
+    if (seedQueryNonce > 0) {
       const id = `qtab-${Date.now()}`;
       setTabs((prev) => [
         ...prev,
@@ -304,12 +436,12 @@ export function QueryConsoleView({
           id,
           title: seedQueryTitle.trim() || tr(`查询 ${prev.length + 1}`, `Query ${prev.length + 1}`),
           sql: seedQueryText,
-          database: connection.database || "",
+          database: seedQueryDatabase || connection.database || "",
         },
       ]);
       setActiveTabId(id);
     }
-  }, [seedQueryNonce, seedQueryText, seedQueryTitle, connection.database, tr]);
+  }, [seedQueryNonce, seedQueryText, seedQueryTitle, seedQueryDatabase, connection.database, tr]);
 
   useEffect(() => {
     initMonaco();
@@ -370,17 +502,21 @@ export function QueryConsoleView({
   }, [activeTab.sql, connection.database, connection.id, meta.paradigm, onStructureLoaded, schemaTree]);
 
   useEffect(() => {
-    if (!contextMenu && !showExportMenu) return;
+    if (!contextMenu && !showExportMenu && !showSnippetsMenu) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setContextMenu(null);
         setShowExportMenu(false);
+        setShowSnippetsMenu(false);
       }
     };
     const onDown = (e: PointerEvent) => {
       if (contextMenu) setContextMenu(null);
       if (showExportMenu && exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
         setShowExportMenu(false);
+      }
+      if (showSnippetsMenu && snippetsMenuRef.current && !snippetsMenuRef.current.contains(e.target as Node)) {
+        setShowSnippetsMenu(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -389,7 +525,7 @@ export function QueryConsoleView({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onDown);
     };
-  }, [contextMenu, showExportMenu]);
+  }, [contextMenu, showExportMenu, showSnippetsMenu]);
 
   // Register alias-aware & column-aware SQL completion provider
   useEffect(() => {
@@ -598,36 +734,129 @@ export function QueryConsoleView({
     void runStatements(spans.length > 0 ? spans.map((s) => s.text) : [activeTab.sql], "all");
   };
 
-  const openAiBar = () => {
+  const openAiBar = useCallback(() => {
     setAiOpen(true);
     setAiProposal(null);
     requestAnimationFrame(() => aiInputRef.current?.focus());
-  };
+  }, []);
 
-  const handleMount: OnMount = (editor, monacoInstance) => {
+  const updateActiveTabRef = useRef(updateActiveTab);
+  updateActiveTabRef.current = updateActiveTab;
+  const activeTabTitleRef = useRef(activeTab.title);
+  activeTabTitleRef.current = activeTab.title;
+  const openAiBarRef = useRef(openAiBar);
+  openAiBarRef.current = openAiBar;
+
+  // Mount standalone Monaco Editor directly (avoids @monaco-editor/react CDN loader race / eternal "Loading...")
+  useEffect(() => {
+    if (splitMode === "result") {
+      editorRef.current?.dispose();
+      editorRef.current = null;
+      return;
+    }
+    const container = editorContainerRef.current;
+    if (!container) return;
+
+    const m = initMonaco();
+    const themeName = syncMonacoTheme(theme, themePreset);
+    const editor = m.editor.create(container, {
+      value: activeTab.sql,
+      language: monacoLang,
+      theme: themeName,
+      minimap: { enabled: false },
+      scrollbar: {
+        vertical: "visible",
+        horizontal: "auto",
+        verticalScrollbarSize: 10,
+        horizontalScrollbarSize: 10,
+        verticalSliderSize: 8,
+        horizontalSliderSize: 8,
+        useShadows: false,
+      },
+      fontSize: preferences.codeFontSize,
+      fontFamily: resolveComputedMonoFont(),
+      lineHeight: Math.round(preferences.codeFontSize * preferences.codeLineHeight),
+      fontLigatures: preferences.codeLigatures,
+      padding: { top: 10, bottom: 10 },
+      scrollBeyondLastLine: false,
+      wordWrap: "on",
+      automaticLayout: false,
+      tabSize: preferences.tabSize,
+      insertSpaces: preferences.insertSpaces,
+    });
     editorRef.current = editor;
-    syncMonacoTheme(theme, themePreset);
-    editor.onDidChangeCursorSelection(() => {
+
+    const contentSub = editor.onDidChangeModelContent(() => {
+      if (suppressEditorEmitRef.current) return;
+      updateActiveTabRef.current({ sql: editor.getValue() });
+    });
+    const selSub = editor.onDidChangeCursorSelection(() => {
       const sel = editor.getSelection();
       setHasSelection(Boolean(sel && !sel.isEmpty()));
     });
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Enter, () => {
+
+    editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.Enter, () => {
       runCurrentRef.current();
     });
     editor.addCommand(
-      monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.Enter,
+      m.KeyMod.CtrlCmd | m.KeyMod.Shift | m.KeyCode.Enter,
       () => {
         runAllRef.current();
       }
     );
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
-      setSaveName(activeTab.title);
+    editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyS, () => {
+      setSaveName(activeTabTitleRef.current);
       setShowSaveBar(true);
     });
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyI, () => {
-      openAiBar();
+    editor.addCommand(m.KeyMod.CtrlCmd | m.KeyCode.KeyI, () => {
+      openAiBarRef.current();
     });
-  };
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        editor.layout();
+      });
+      ro.observe(container);
+    }
+    requestAnimationFrame(() => editor.layout());
+
+    return () => {
+      ro?.disconnect();
+      contentSub.dispose();
+      selSub.dispose();
+      editor.dispose();
+      if (editorRef.current === editor) editorRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [splitMode]);
+
+  // Sync Monaco language when switching connection engines
+  useEffect(() => {
+    const model = editorRef.current?.getModel();
+    if (model && model.getLanguageId() !== monacoLang) {
+      monacoNs.editor.setModelLanguage(model, monacoLang);
+    }
+  }, [monacoLang]);
+
+  // Sync external SQL changes (tab switch, format, AI insert, snippet insert, load from history)
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (editor.getValue() !== activeTab.sql) {
+      suppressEditorEmitRef.current = true;
+      try {
+        editor.setValue(activeTab.sql);
+      } finally {
+        suppressEditorEmitRef.current = false;
+      }
+    }
+  }, [activeTab.id, activeTab.sql]);
+
+  // Re-layout when editor height changes
+  useEffect(() => {
+    editorRef.current?.layout();
+  }, [editorHeight]);
 
   const handleGenerateAiSql = async () => {
     const instruction = aiPrompt.trim();
@@ -973,7 +1202,7 @@ export function QueryConsoleView({
           </button>
 
           {meta.paradigm === "sql" && (
-            <div className="relative">
+            <div className="relative" ref={snippetsMenuRef}>
               <button
                 type="button"
                 onClick={() => setShowSnippetsMenu((v) => !v)}
@@ -1238,39 +1467,10 @@ export function QueryConsoleView({
       {/* Resizable Monaco Editor Pane */}
       {splitMode !== "result" && (
         <div
-          className={splitMode === "editor" ? "flex-1 min-h-[160px]" : "shrink-0"}
+          ref={editorContainerRef}
+          className={splitMode === "editor" ? "flex-1 min-h-[160px] w-full overflow-hidden" : "shrink-0 w-full overflow-hidden"}
           style={splitMode === "split" ? { height: `${editorHeight}px` } : undefined}
-        >
-          <Editor
-            language={monacoLang}
-            value={activeTab.sql}
-            onChange={(v) => updateActiveTab({ sql: v ?? "" })}
-            onMount={handleMount}
-            theme={getMonacoThemeName(themePreset)}
-            options={{
-              minimap: { enabled: false },
-              scrollbar: {
-                vertical: "visible",
-                horizontal: "auto",
-                verticalScrollbarSize: 10,
-                horizontalScrollbarSize: 10,
-                verticalSliderSize: 8,
-                horizontalSliderSize: 8,
-                useShadows: false,
-              },
-              fontSize: preferences.codeFontSize,
-              fontFamily: resolveComputedMonoFont(),
-              lineHeight: Math.round(preferences.codeFontSize * preferences.codeLineHeight),
-              fontLigatures: preferences.codeLigatures,
-              padding: { top: 10, bottom: 10 },
-              scrollBeyondLastLine: false,
-              wordWrap: "on",
-              automaticLayout: true,
-              tabSize: preferences.tabSize,
-              insertSpaces: preferences.insertSpaces,
-            }}
-          />
-        </div>
+        />
       )}
 
       {splitMode === "split" && (
@@ -1371,6 +1571,16 @@ export function QueryConsoleView({
                       `${sortedAndFilteredRows.length}/${result.rows.length} rows${result.truncated ? " (truncated)" : ""} · ${result.durationMs} ms`
                     )}
                   </span>
+                  {resultViewMode === "table" && hasCustomColumns && (
+                    <button
+                      type="button"
+                      onClick={resetColumns}
+                      className="rw-btn py-0.5 px-1.5 text-micro"
+                      title={tr("恢复原始列顺序与默认列宽", "Reset column order and widths")}
+                    >
+                      {tr("重置列", "Reset Cols")}
+                    </button>
+                  )}
                 </>
               )}
               <button
@@ -1530,28 +1740,68 @@ export function QueryConsoleView({
                             style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
                           >
                             <th scope="col" className="py-1.5 px-2.5 font-medium text-right w-10">#</th>
-                            {result.columns.map((col, idx) => {
-                              const isSorted = sortCol === idx;
+                            {displayedColIndices.map((origColIdx) => {
+                              const col = result.columns[origColIdx];
+                              if (!col) return null;
+                              const isSorted = sortCol === origColIdx;
+                              const customW = colWidths[origColIdx];
+                              const isDragOver = dragOverCol?.idx === origColIdx;
                               return (
                                 <th
-                                  key={`${col.name}-${idx}`}
+                                  key={`${col.name}-${origColIdx}`}
+                                  ref={(el) => {
+                                    if (el) thMapRef.current.set(origColIdx, el);
+                                    else thMapRef.current.delete(origColIdx);
+                                  }}
                                   scope="col"
                                   aria-sort={isSorted ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
-                                  className="p-0 font-medium border-l"
-                                  style={{ borderColor: "var(--border-subtle)" }}
+                                  className="relative p-0 font-medium border-l select-none"
+                                  style={{
+                                    borderColor: "var(--border-subtle)",
+                                    width: customW ? `${customW}px` : undefined,
+                                    minWidth: customW ? `${customW}px` : undefined,
+                                    maxWidth: customW ? `${customW}px` : undefined,
+                                    opacity: draggingCol?.origIdx === origColIdx ? 0.45 : 1,
+                                    boxShadow: isDragOver
+                                      ? dragOverCol.side === "left"
+                                        ? "inset 2px 0 0 0 var(--accent-primary)"
+                                        : "inset -2px 0 0 0 var(--accent-primary)"
+                                      : undefined,
+                                  }}
                                 >
                                   <button
                                     type="button"
                                     aria-description="Sortable"
-                                    onClick={() => handleSortHeader(idx)}
-                                    className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:bg-[var(--bg-hover)]"
+                                    onPointerDown={(e) => startDragColumn(origColIdx, col.name, e)}
+                                    onClick={() => {
+                                      if (suppressNextSortClickRef.current) return;
+                                      handleSortHeader(origColIdx);
+                                    }}
+                                    title={tr("点击排序 · 按住拖动表头可临时调换列顺序 · 拖动右边框可调整列宽", "Click to sort · Drag header to reorder · Drag right edge to resize")}
+                                    className="w-full px-2.5 pr-3.5 py-1.5 flex items-center justify-between gap-2 text-left cursor-grab active:cursor-grabbing hover:bg-[var(--bg-hover)] overflow-hidden"
                                   >
-                                    <span className="font-mono-code text-[var(--text-primary)]">{col.name}</span>
-                                    <span className="flex items-center gap-1 text-micro text-[var(--text-muted)]">
+                                    <span className="font-mono-code text-[var(--text-primary)] truncate">{col.name}</span>
+                                    <span className="flex items-center gap-1 text-micro text-[var(--text-muted)] shrink-0">
                                       <span>{col.dataType}</span>
                                       {isSorted && (sortDir === "asc" ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
                                     </span>
                                   </button>
+                                  <div
+                                    role="separator"
+                                    aria-orientation="vertical"
+                                    onPointerDown={(e) => startResizeColumn(origColIdx, e)}
+                                    onDoubleClick={(e) => {
+                                      e.stopPropagation();
+                                      setColWidths((prev) => {
+                                        if (!(origColIdx in prev)) return prev;
+                                        const next = { ...prev };
+                                        delete next[origColIdx];
+                                        return next;
+                                      });
+                                    }}
+                                    title={tr("拖动调整列宽（双击重置）", "Drag to resize column (double-click to reset)")}
+                                    className="absolute top-0 right-0 bottom-0 w-[6px] cursor-col-resize hover:bg-[var(--accent-primary)]/40 active:bg-[var(--accent-primary)] z-10"
+                                  />
                                 </th>
                               );
                             })}
@@ -1570,29 +1820,34 @@ export function QueryConsoleView({
                               <td className="py-1 px-2.5 font-mono-code tabular-nums text-[var(--text-muted)] text-right">
                                 {origIdx + 1}
                               </td>
-                              {row.map((cell, cIdx) => {
+                              {displayedColIndices.map((origColIdx) => {
+                                const cell = row[origColIdx];
                                 const isNull = cell === null || cell === undefined;
                                 const preview = formatCellPreview(cell);
-                                const isInspected = inspectedCell?.rowIdx === origIdx && inspectedCell?.column === result.columns[cIdx]?.name;
+                                const isInspected = inspectedCell?.rowIdx === origIdx && inspectedCell?.column === result.columns[origColIdx]?.name;
+                                const customW = colWidths[origColIdx];
                                 return (
                                   <td
-                                    key={cIdx}
-                                    onClick={() => openInspector(origIdx, cIdx)}
+                                    key={origColIdx}
+                                    onClick={() => openInspector(origIdx, origColIdx)}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
                                       setContextMenu({
-                                        x: Math.min(e.clientX, window.innerWidth - 200),
-                                        y: Math.min(e.clientY, window.innerHeight - 220),
+                                        x: Math.max(8, Math.min(e.clientX, window.innerWidth - 216)),
+                                        y: Math.max(8, Math.min(e.clientY, window.innerHeight - 200)),
                                         rowIdx: origIdx,
-                                        colIdx: cIdx,
+                                        colIdx: origColIdx,
                                         value: cell,
                                       });
                                     }}
-                                    className="py-1 px-2.5 font-mono-code tabular-nums border-l max-w-[280px] truncate cursor-pointer selectable"
+                                    className={`py-1 px-2.5 font-mono-code tabular-nums border-l truncate cursor-pointer selectable ${customW ? "" : "max-w-[280px]"}`}
                                     style={{
                                       borderColor: "var(--border-subtle)",
                                       backgroundColor: isInspected ? "var(--bg-selected)" : undefined,
                                       color: isNull ? "var(--text-muted)" : "var(--text-primary)",
+                                      width: customW ? `${customW}px` : undefined,
+                                      minWidth: customW ? `${customW}px` : undefined,
+                                      maxWidth: customW ? `${customW}px` : undefined,
                                     }}
                                     title={preview}
                                   >
@@ -1771,10 +2026,13 @@ export function QueryConsoleView({
         </>
       )}
 
-      {/* Cell Right-Click Context Menu */}
-      {contextMenu && result && (
+      {/* Cell Right-Click Context Menu (portaled to document.body for exact viewport coordinates) */}
+      {contextMenu &&
+        result &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
-          className="fixed w-[200px] rounded-[var(--radius-md)] border p-1.5 z-50 space-y-0.5 text-caption"
+          className="fixed w-[208px] rounded-[var(--radius-md)] border p-1.5 z-[120] space-y-0.5 text-caption"
           style={{
             left: `${contextMenu.x}px`,
             top: `${contextMenu.y}px`,
@@ -1783,6 +2041,7 @@ export function QueryConsoleView({
             boxShadow: "var(--shadow-popover)",
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <button
             type="button"
@@ -1839,8 +2098,29 @@ export function QueryConsoleView({
               {tr(`复制 INSERT (${inferredTableName})`, `Copy INSERT (${inferredTableName})`)}
             </button>
           )}
-        </div>
+        </div>,
+        document.body
       )}
+
+      {/* Floating Dragging Column Ghost Pill */}
+      {draggingCol &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed z-[130] pointer-events-none px-2.5 py-1 rounded-[var(--radius-sm)] border font-mono-code text-caption font-semibold"
+            style={{
+              left: `${draggingCol.x + 12}px`,
+              top: `${draggingCol.y + 12}px`,
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent-primary)",
+              color: "var(--text-primary)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            {draggingCol.label}
+          </div>,
+          document.body
+        )}
 
       {/* .sql Script Runner Modal */}
       <SqlFileRunnerModal

@@ -420,7 +420,7 @@ function resolveInitialPreset(): ThemePresetId {
   if (qTheme === "dark") return "obsidian";
   const saved = localStorage.getItem(KEY_THEME_PRESET) as ThemePresetId | null;
   if (saved && THEME_PRESETS.some((p) => p.id === saved)) return saved;
-  return "obsidian";
+  return "paper";
 }
 
 export interface PendingWorkspaceOpen {
@@ -1337,6 +1337,8 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   );
 
   const statusRequest = useRef(0);
+  const lastGitStatusSigRef = useRef<string>("");
+  const gitAutoRefreshInFlightRef = useRef(false);
   const discoverRequest = useRef(0);
   const checkpointRequest = useRef(0);
 
@@ -1404,6 +1406,28 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
         ) {
           return;
         }
+        const nextSig = status
+          ? [
+              status.repoRoot,
+              status.branch,
+              status.detached ? "1" : "0",
+              status.upstream ?? "",
+              status.ahead,
+              status.behind,
+              status.conflictCount,
+              status.headMessage ?? "",
+              status.files
+                .map(
+                  (f) =>
+                    `${f.path}|${f.stagedStatus ?? ""}|${f.unstagedStatus ?? ""}|${f.isUntracked ? "1" : "0"}|${f.isConflicted ? "1" : "0"}`
+                )
+                .join(";"),
+            ].join("::")
+          : "null";
+        if (nextSig === lastGitStatusSigRef.current) {
+          return;
+        }
+        lastGitStatusSigRef.current = nextSig;
         setGitStatus(status);
         if (status) {
           const targetKey = normalizeRepoKey(targetRepo);
@@ -1506,6 +1530,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
       setActiveGitRepoPath(trimmed);
       activeGitRepoPathRef.current = trimmed;
       setSavedActiveGitRepo(workspacePath, trimmed);
+      lastGitStatusSigRef.current = "";
       setGitStatus(null);
       void fetchStatusForRepo(trimmed, workspacePath);
       void fetchCheckpointsForRepo(trimmed, workspacePath);
@@ -1644,6 +1669,7 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
   }, [refreshGatewayStatus, refreshProviders, refreshClis, refreshAcpAgents]);
 
   useEffect(() => {
+    lastGitStatusSigRef.current = "";
     setGitStatus(null);
     setGitRepositories([]);
     setActiveGitRepoPath("");
@@ -1652,6 +1678,53 @@ export function WorkbenchProvider({ children }: { children: React.ReactNode }) {
     void refreshGitRepositories();
     void refreshExtensions();
   }, [workspacePath, refreshGitRepositories, refreshExtensions]);
+
+  // Auto-refresh active Git repository status on window focus, visibility restore, and gentle 4s polling while focused
+  useEffect(() => {
+    if (!isTauri || !workspacePath.trim()) return;
+    const wsSnapshot = workspacePath;
+    let focusDebounce: number | null = null;
+
+    const triggerSilentRefresh = () => {
+      if (gitAutoRefreshInFlightRef.current) return;
+      if (workspacePathRef.current !== wsSnapshot) return;
+      const target = activeGitRepoPathRef.current || wsSnapshot;
+      if (!target.trim()) return;
+      gitAutoRefreshInFlightRef.current = true;
+      void fetchStatusForRepo(target, wsSnapshot).finally(() => {
+        gitAutoRefreshInFlightRef.current = false;
+      });
+    };
+
+    const scheduleFocusRefresh = () => {
+      if (document.hidden) return;
+      if (focusDebounce !== null) window.clearTimeout(focusDebounce);
+      focusDebounce = window.setTimeout(() => {
+        focusDebounce = null;
+        triggerSilentRefresh();
+      }, 250);
+    };
+
+    const onVisibility = () => {
+      if (!document.hidden) scheduleFocusRefresh();
+    };
+
+    window.addEventListener("focus", scheduleFocusRefresh);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden && document.hasFocus()) {
+        triggerSilentRefresh();
+      }
+    }, 4000);
+
+    return () => {
+      if (focusDebounce !== null) window.clearTimeout(focusDebounce);
+      window.removeEventListener("focus", scheduleFocusRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [isTauri, workspacePath, fetchStatusForRepo]);
 
   useEffect(() => {
     try {

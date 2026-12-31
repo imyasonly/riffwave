@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Archive,
@@ -299,6 +300,53 @@ interface FileContextMenuState {
   y: number;
 }
 
+type PendingIgnoredPrompt =
+  | { kind: "commit"; andPush: boolean; ignoredPaths: string[]; selectedPaths: string[] }
+  | { kind: "stage-file"; path: string; ignoredPaths: string[] };
+
+/** Detect Git's `.gitignore` refusal error and extract the ignored path entries. */
+function parseGitIgnoredPaths(errMsg: string): string[] | null {
+  const lower = errMsg.toLowerCase();
+  if (
+    !lower.includes("ignored by one of your .gitignore files") &&
+    !lower.includes("use -f if you really want to add them")
+  ) {
+    return null;
+  }
+  const lines = errMsg.split(/\r?\n/);
+  const out: string[] = [];
+  let collecting = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!collecting) {
+      if (trimmed.toLowerCase().includes("ignored by one of your .gitignore files")) {
+        collecting = true;
+      }
+      continue;
+    }
+    if (!trimmed) continue;
+    if (
+      trimmed.startsWith("hint:") ||
+      trimmed.startsWith("fatal:") ||
+      trimmed.startsWith("error:") ||
+      trimmed.startsWith("warning:")
+    ) {
+      break;
+    }
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function isPathCoveredByIgnored(filePath: string, ignoredPaths: string[]): boolean {
+  const normFile = filePath.replace(/\\/g, "/");
+  return ignoredPaths.some((ig) => {
+    const normIg = ig.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!normIg) return false;
+    return normFile === normIg || normFile.startsWith(`${normIg}/`);
+  });
+}
+
 export function GitChangesSidebar({
   workspacePath,
   activeRepoPath,
@@ -358,6 +406,7 @@ export function GitChangesSidebar({
 
   const [collapsed, setCollapsed] = useState({ staged: false, working: false });
   const [scrollTop, setScrollTop] = useState(0);
+  const [pendingIgnoredPrompt, setPendingIgnoredPrompt] = useState<PendingIgnoredPrompt | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [busyPath, setBusyPath] = useState<string | null>(null);
@@ -477,18 +526,29 @@ export function GitChangesSidebar({
     }
   };
 
-  const handleToggleStage = async (path: string, currentlyStaged: boolean) => {
+  const handleToggleStage = async (path: string, currentlyStaged: boolean, forceIgnored = false) => {
     if (busy || (!currentlyStaged && !guardWorkingFile(path))) return;
     setBusyPath(path);
+    setPendingIgnoredPrompt(null);
     try {
       if (currentlyStaged) {
         await riffwaveApi.gitUnstageFile(repoPath, path);
       } else {
-        await riffwaveApi.gitStageFile(repoPath, path);
+        await riffwaveApi.gitStageFile(repoPath, path, forceIgnored);
       }
       await onAfterGitMutation([path]);
     } catch (err) {
-      onNotify("error", tr("暂存操作失败", "Staging failed"), err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      const ignored = !currentlyStaged && !forceIgnored ? parseGitIgnoredPaths(msg) : null;
+      if (ignored !== null) {
+        setPendingIgnoredPrompt({
+          kind: "stage-file",
+          path,
+          ignoredPaths: ignored.length > 0 ? ignored : [path],
+        });
+      } else {
+        onNotify("error", tr("暂存操作失败", "Staging failed"), msg);
+      }
     } finally {
       setBusyPath(null);
     }
@@ -588,10 +648,11 @@ export function GitChangesSidebar({
     conflicts === 0 && !hiddenStaged && !selection.hidden && !selection.blocked && (selection.count > 0 || amendMode);
   const commitLock = useRef(false);
 
-  const handleCommit = async (andPush = false) => {
+  const handleCommit = async (andPush = false, forceIgnored = false) => {
     if (!canCommit || commitLock.current) return;
     commitLock.current = true;
     setCommitting(true);
+    setPendingIgnoredPrompt(null);
     let stagedSelection = false;
     let oid = "";
     try {
@@ -610,7 +671,7 @@ export function GitChangesSidebar({
         return;
       }
       if (selection.selected.length) {
-        const updated = await riffwaveApi.gitStageFiles(repoPath, selection.selected);
+        const updated = await riffwaveApi.gitStageFiles(repoPath, selection.selected, forceIgnored);
         stagedSelection = true;
         setChecked(new Set());
         const expected = new Set([...selection.staged, ...selection.selected]);
@@ -633,21 +694,36 @@ export function GitChangesSidebar({
       }
       onNotify("success", andPush ? tr("已提交并推送到远端", "Committed and pushed") : amendMode ? tr("已修订上次提交", "Amended last commit") : tr("提交成功", "Committed"), oid.slice(0, 8));
     } catch (err) {
-      if (!oid && selection.selected.length) await onAfterGitMutation().catch(() => undefined);
-      onNotify(
-        "error",
-        oid
-          ? tr(`本地已提交 ${oid.slice(0, 8)}，后续操作失败，请勿重复提交`, `Committed locally (${oid.slice(0, 8)}), but follow-up action failed; do not re-commit`)
-          : stagedSelection
-            ? tr("提交失败，所选文件已暂存", "Commit failed; selected files remain staged")
-            : tr("提交失败", "Commit failed"),
-        err instanceof Error ? err.message : String(err)
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      const ignored = !oid && !stagedSelection && !forceIgnored ? parseGitIgnoredPaths(msg) : null;
+      if (ignored !== null) {
+        setPendingIgnoredPrompt({
+          kind: "commit",
+          andPush,
+          ignoredPaths: ignored.length > 0 ? ignored : selection.selected,
+          selectedPaths: selection.selected,
+        });
+      } else {
+        if (!oid && selection.selected.length) await onAfterGitMutation().catch(() => undefined);
+        onNotify(
+          "error",
+          oid
+            ? tr(`本地已提交 ${oid.slice(0, 8)}，后续操作失败，请勿重复提交`, `Committed locally (${oid.slice(0, 8)}), but follow-up action failed; do not re-commit`)
+            : stagedSelection
+              ? tr("提交失败，所选文件已暂存", "Commit failed; selected files remain staged")
+              : tr("提交失败", "Commit failed"),
+          msg
+        );
+      }
     } finally {
       commitLock.current = false;
       setCommitting(false);
     }
   };
+
+  useEffect(() => {
+    setPendingIgnoredPrompt(null);
+  }, [repoPath, checked]);
 
   if (!gitStatus) {
     if (gitReposScanning && gitRepositories.length === 0) {
@@ -1342,6 +1418,85 @@ export function GitChangesSidebar({
               className="ml-auto text-[var(--accent-primary)] cursor-pointer">{tr("清空勾选", "Clear")}</button>}
           </div>
         )}
+        {pendingIgnoredPrompt && (
+          <div
+            role="alert"
+            className="rounded-[var(--radius-sm)] border p-2 space-y-1.5 text-caption"
+            style={{
+              backgroundColor: "var(--status-warn-soft)",
+              borderColor: "var(--status-warn)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <div className="flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: "var(--status-warn)" }} />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-medium leading-snug">
+                  {tr("所选路径命中 .gitignore 忽略规则", "Selected path is ignored by .gitignore")}
+                </div>
+                <div className="font-mono-code text-micro text-[var(--text-secondary)] break-all">
+                  {pendingIgnoredPrompt.ignoredPaths.slice(0, 4).join(", ")}
+                  {pendingIgnoredPrompt.ignoredPaths.length > 4
+                    ? tr(` 等 ${pendingIgnoredPrompt.ignoredPaths.length} 项`, ` (+${pendingIgnoredPrompt.ignoredPaths.length - 4} more)`)
+                    : ""}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const p = pendingIgnoredPrompt;
+                  setPendingIgnoredPrompt(null);
+                  if (p.kind === "commit") {
+                    void handleCommit(p.andPush, true);
+                  } else {
+                    void handleToggleStage(p.path, false, true);
+                  }
+                }}
+                className="rw-btn rw-btn-primary py-0.5 px-2 text-micro"
+              >
+                {tr("强制继续 (git add -f)", "Force Continue (git add -f)")}
+              </button>
+              {pendingIgnoredPrompt.kind === "commit" &&
+                pendingIgnoredPrompt.selectedPaths.some((fp) =>
+                  isPathCoveredByIgnored(fp, pendingIgnoredPrompt.ignoredPaths)
+                ) &&
+                pendingIgnoredPrompt.selectedPaths.some(
+                  (fp) => !isPathCoveredByIgnored(fp, pendingIgnoredPrompt.ignoredPaths)
+                ) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const ig = pendingIgnoredPrompt.ignoredPaths;
+                      setChecked((prev) => {
+                        const next = new Set(prev);
+                        for (const fp of prev) {
+                          if (isPathCoveredByIgnored(fp, ig)) next.delete(fp);
+                        }
+                        return next;
+                      });
+                      setPendingIgnoredPrompt(null);
+                    }}
+                    className="rw-btn py-0.5 px-2 text-micro"
+                    title={tr("取消勾选被 .gitignore 忽略的文件，保留其余已选文件", "Uncheck ignored files and keep other selected files")}
+                  >
+                    {tr("取消勾选忽略项", "Uncheck Ignored")}
+                  </button>
+                )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPendingIgnoredPrompt(null)}
+                className="rw-btn rw-btn-ghost py-0.5 px-2 text-micro ml-auto"
+              >
+                {tr("取消", "Cancel")}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-1.5">
           <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] cursor-pointer select-none">
             <input
@@ -1414,13 +1569,16 @@ export function GitChangesSidebar({
       </div>
 
       {/* RICH RIGHT-CLICK CONTEXT MENU ON CHANGED FILES */}
-      {ctxMenu && (
+      {ctxMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-50 w-[224px] max-h-[min(340px,90vh)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[120] w-[224px] max-h-[min(340px,calc(100vh-16px))] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
           style={{
-            left: ctxMenu.x,
-            top: ctxMenu.y,
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 232)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 356)),
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-default)",
             boxShadow: "var(--shadow-popover)",
@@ -1598,7 +1756,8 @@ export function GitChangesSidebar({
             <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             <span>{tr("添加到本地排除 (exclude)", "Add to Local Exclude")}</span>
           </button>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

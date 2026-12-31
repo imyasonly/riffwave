@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, Loader2, X } from "lucide-react";
+import { Check, Copy, Download, Loader2, Search, X } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
 import { riffwaveApi } from "@/lib/riffwave-api";
 import type {
@@ -19,6 +19,7 @@ interface SqlDumpModalProps {
   open: boolean;
   connection: DbConnectionProfileDto;
   schemaTree: DbSchemaTreeDto | null;
+  initialDatabase?: string | null;
   initialTables?: DbObjectSummaryDto[];
   onClose: () => void;
   onNotify: (kind: "success" | "info" | "warn" | "error", title: string, detail?: string) => void;
@@ -28,6 +29,7 @@ export function SqlDumpModal({
   open,
   connection,
   schemaTree,
+  initialDatabase,
   initialTables,
   onClose,
   onNotify,
@@ -35,17 +37,26 @@ export function SqlDumpModal({
   const { tr } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
+  const databaseNames = useMemo<string[]>(() => {
+    if (!schemaTree) return [];
+    return schemaTree.databases.map((d) => d.name);
+  }, [schemaTree]);
+
   const allTables = useMemo<DbObjectSummaryDto[]>(() => {
     const out: DbObjectSummaryDto[] = [];
     if (!schemaTree) return out;
     for (const db of schemaTree.databases) {
       for (const sc of db.schemas) {
-        out.push(...sc.tables);
+        for (const tbl of sc.tables) {
+          out.push(tbl.database ? tbl : { ...tbl, database: db.name });
+        }
       }
     }
     return out;
   }, [schemaTree]);
 
+  const [dbFilter, setDbFilter] = useState<string>("");
+  const [tableSearch, setTableSearch] = useState<string>("");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
   const [includeData, setIncludeData] = useState(true);
   const [includeDrop, setIncludeDrop] = useState(true);
@@ -58,6 +69,17 @@ export function SqlDumpModal({
 
   const objKey = (t: DbObjectSummaryDto) => `${t.database ?? ""}:${t.schema ?? ""}:${t.name}`;
 
+  const visibleTables = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    return allTables.filter((t) => {
+      if (dbFilter && (t.database ?? "") !== dbFilter) return false;
+      if (q && !t.name.toLowerCase().includes(q) && !(t.comment ?? "").toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [allTables, dbFilter, tableSearch]);
+
   const prevOpenRef = useRef(false);
 
   useEffect(() => {
@@ -66,17 +88,79 @@ export function SqlDumpModal({
     if (open && !prevOpenRef.current) {
       setPreviewSql("");
       setProgressText("");
+      setTableSearch("");
+
+      // Determine target database scope
+      let targetDb = "";
       if (initialTables && initialTables.length > 0) {
+        const dbs = new Set(initialTables.map((t) => t.database ?? "").filter(Boolean));
+        targetDb = dbs.size === 1 ? Array.from(dbs)[0] : (initialDatabase ?? "");
         setSelectedKeys(new Set(initialTables.map(objKey)));
-      } else {
+      } else if (initialDatabase && databaseNames.includes(initialDatabase)) {
+        targetDb = initialDatabase;
+        const dbTables = allTables.filter((t) => (t.database ?? "") === initialDatabase);
+        setSelectedKeys(new Set(dbTables.map(objKey)));
+      } else if (connection.database && databaseNames.includes(connection.database)) {
+        targetDb = connection.database;
+        const dbTables = allTables.filter((t) => (t.database ?? "") === connection.database);
+        setSelectedKeys(new Set(dbTables.map(objKey)));
+      } else if (databaseNames.length === 1) {
+        targetDb = databaseNames[0];
         setSelectedKeys(new Set(allTables.map(objKey)));
+      } else {
+        // Multi-database connection with no specific target: default to first loaded database instead of dumping all databases
+        const firstLoaded = schemaTree?.databases.find((d) =>
+          d.schemas.some((s) => s.tables.length > 0)
+        );
+        if (firstLoaded) {
+          targetDb = firstLoaded.name;
+          const dbTables = allTables.filter((t) => (t.database ?? "") === firstLoaded.name);
+          setSelectedKeys(new Set(dbTables.map(objKey)));
+        } else {
+          targetDb = "";
+          setSelectedKeys(new Set());
+        }
       }
+      setDbFilter(targetDb);
+
       if (!dlg.open) dlg.showModal();
     } else if (!open && dlg.open) {
       dlg.close();
     }
     prevOpenRef.current = open;
-  }, [allTables, initialTables, open]);
+  }, [allTables, connection.database, databaseNames, initialDatabase, initialTables, open, schemaTree]);
+
+  // If the target database was lazily loaded AFTER modal opened, auto-select its tables once they arrive
+  const initialDbAutoSelectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      initialDbAutoSelectedRef.current = null;
+      return;
+    }
+    if (
+      initialDatabase &&
+      (!initialTables || initialTables.length === 0) &&
+      dbFilter === initialDatabase &&
+      selectedKeys.size === 0 &&
+      initialDbAutoSelectedRef.current !== initialDatabase
+    ) {
+      const dbTables = allTables.filter((t) => (t.database ?? "") === initialDatabase);
+      if (dbTables.length > 0) {
+        initialDbAutoSelectedRef.current = initialDatabase;
+        setSelectedKeys(new Set(dbTables.map(objKey)));
+      }
+    }
+  }, [allTables, dbFilter, initialDatabase, initialTables, open, selectedKeys.size]);
+
+  const dumpFileName = useMemo(() => {
+    const targets = allTables.filter((t) => selectedKeys.has(objKey(t)));
+    if (targets.length === 1) {
+      const only = targets[0];
+      return `${only.database ? `${only.database}_` : ""}${only.name}-dump.sql`;
+    }
+    if (dbFilter) return `${dbFilter}-dump.sql`;
+    return `${connection.name}-dump.sql`;
+  }, [allTables, connection.name, dbFilter, selectedKeys]);
 
   const handleGenerate = async () => {
     const targets = allTables.filter((t) => selectedKeys.has(objKey(t)));
@@ -85,9 +169,14 @@ export function SqlDumpModal({
       return;
     }
     setRunning(true);
+    const scopeLabel =
+      targets.length === 1
+        ? `${targets[0].database ? `${targets[0].database}.` : ""}${targets[0].name}`
+        : dbFilter || tr("多库", "Multi-DB");
     const chunks: string[] = [
       `-- RiffWave SQL Dump`,
       `-- Connection: ${connection.name} (${connection.engine})`,
+      `-- Scope: ${scopeLabel} (${targets.length} tables)`,
       `-- Mode: ${includeData ? "Structure + Data" : "Structure Only"}`,
       `-- Generated at: ${new Date().toISOString()}`,
       "",
@@ -101,7 +190,7 @@ export function SqlDumpModal({
           schema: tbl.schema ?? null,
         });
         chunks.push(`-- ----------------------------`);
-        chunks.push(`-- Table structure for ${tbl.name}`);
+        chunks.push(`-- Table structure for ${tbl.database ? `${tbl.database}.` : ""}${tbl.name}`);
         chunks.push(`-- ----------------------------`);
         if (includeDrop) {
           const fq = formatQualifiedTable(connection.engine, tbl.schema, tbl.name);
@@ -169,10 +258,12 @@ export function SqlDumpModal({
       style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
     >
       <div className="px-5 py-3 border-b flex items-center justify-between" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
-        <div className="flex items-center gap-2">
-          <Download className="w-4 h-4 text-[var(--accent-primary)]" />
-          <span className="text-body-sm font-semibold">{tr("转储 SQL 文件 (Dump SQL)", "Dump SQL File")}</span>
-          <span className="text-caption font-mono-code text-[var(--text-muted)]">{connection.name}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <Download className="w-4 h-4 text-[var(--accent-primary)] shrink-0" />
+          <span className="text-body-sm font-semibold shrink-0">{tr("转储 SQL 文件 (Dump SQL)", "Dump SQL File")}</span>
+          <span className="text-caption font-mono-code text-[var(--text-muted)] truncate">
+            {connection.name}{dbFilter ? ` · ${dbFilter}` : ""}
+          </span>
         </div>
         <button type="button" disabled={running} onClick={onClose} className="rw-btn rw-btn-ghost p-1" aria-label={tr("关闭", "Close")}>
           <X className="w-4 h-4" />
@@ -209,34 +300,84 @@ export function SqlDumpModal({
         </div>
 
         <section className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
-          <div className="px-3 py-1.5 border-b flex items-center justify-between text-caption" style={{ borderColor: "var(--border-subtle)" }}>
-            <span>{tr(`选择导出表 (${selectedKeys.size}/${allTables.length})`, `Select Tables (${selectedKeys.size}/${allTables.length})`)}</span>
+          <div className="px-3 py-1.5 border-b flex items-center justify-between gap-2 flex-wrap text-caption" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span>{tr(`已选 ${selectedKeys.size} 张表（当前视图 ${visibleTables.length}）`, `Selected ${selectedKeys.size} (showing ${visibleTables.length})`)}</span>
+              {databaseNames.length > 1 && (
+                <select
+                  value={dbFilter}
+                  onChange={(e) => setDbFilter(e.target.value)}
+                  className="rw-input py-0.5 px-1.5 text-caption font-mono-code"
+                  aria-label={tr("按数据库筛选", "Filter by database")}
+                >
+                  <option value="">{tr("全部数据库", "All Databases")}</option>
+                  {databaseNames.map((db) => (
+                    <option key={db} value={db}>{db}</option>
+                  ))}
+                </select>
+              )}
+              <div className="relative">
+                <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  placeholder={tr("筛选表名...", "Filter tables...")}
+                  className="rw-input py-0.5 pl-6 pr-2 text-caption w-[140px]"
+                />
+              </div>
+            </div>
             <div className="flex items-center gap-2">
-              <button type="button" onClick={() => setSelectedKeys(new Set(allTables.map(objKey)))} className="text-[var(--accent-primary)] cursor-pointer">{tr("全选", "Select All")}</button>
-              <button type="button" onClick={() => setSelectedKeys(new Set())} className="text-[var(--text-muted)] cursor-pointer">{tr("清空", "Clear")}</button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedKeys((prev) => {
+                    const next = new Set(prev);
+                    for (const t of visibleTables) next.add(objKey(t));
+                    return next;
+                  })
+                }
+                className="text-[var(--accent-primary)] cursor-pointer"
+              >
+                {tr("全选当前", "Select Visible")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKeys(new Set())}
+                className="text-[var(--text-muted)] cursor-pointer"
+              >
+                {tr("清空", "Clear")}
+              </button>
             </div>
           </div>
-          <div className="max-h-[160px] overflow-y-auto rw-scroll p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
-            {allTables.map((t) => {
-              const k = objKey(t);
-              return (
-                <label key={k} className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer truncate">
-                  <input
-                    type="checkbox"
-                    checked={selectedKeys.has(k)}
-                    onChange={(e) =>
-                      setSelectedKeys((prev) => {
-                        const next = new Set(prev);
-                        if (e.target.checked) next.add(k);
-                        else next.delete(k);
-                        return next;
-                      })
-                    }
-                  />
-                  <span className="truncate">{t.name}</span>
-                </label>
-              );
-            })}
+          <div className="max-h-[180px] overflow-y-auto rw-scroll p-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
+            {visibleTables.length === 0 ? (
+              <div className="col-span-full py-4 text-center text-caption text-[var(--text-muted)]">
+                {tr("当前筛选范围内暂无已加载的数据表", "No loaded tables in current filter")}
+              </div>
+            ) : (
+              visibleTables.map((t) => {
+                const k = objKey(t);
+                const label = !dbFilter && t.database ? `${t.database}.${t.name}` : t.name;
+                return (
+                  <label key={k} title={label} className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer truncate">
+                    <input
+                      type="checkbox"
+                      checked={selectedKeys.has(k)}
+                      onChange={(e) =>
+                        setSelectedKeys((prev) => {
+                          const next = new Set(prev);
+                          if (e.target.checked) next.add(k);
+                          else next.delete(k);
+                          return next;
+                        })
+                      }
+                    />
+                    <span className="truncate">{label}</span>
+                  </label>
+                );
+              })
+            )}
           </div>
         </section>
 
@@ -272,7 +413,7 @@ export function SqlDumpModal({
               </button>
               <button
                 type="button"
-                onClick={() => downloadTextFile(`${connection.name}-dump.sql`, previewSql, "application/sql;charset=utf-8")}
+                onClick={() => downloadTextFile(dumpFileName, previewSql, "application/sql;charset=utf-8")}
                 className="rw-btn py-1.5 px-2.5 text-caption"
               >
                 <Download className="w-3.5 h-3.5" />

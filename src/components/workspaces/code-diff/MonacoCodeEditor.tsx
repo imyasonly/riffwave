@@ -12,16 +12,21 @@ import type * as Monaco from "monaco-editor";
 import {
   ArrowLeft,
   ArrowRight,
+  BoxSelect,
   Check,
+  Clipboard,
   Code2,
   Columns2,
+  Copy,
   Eye,
+  FileCode2,
   GitCompareArrows,
   History,
   Loader2,
   MoreHorizontal,
   RotateCcw,
   Save,
+  Scissors,
   Search,
   Sparkles,
   Wand2,
@@ -314,6 +319,15 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
     const [formatting, setFormatting] = useState(false);
     const [moreMenuOpen, setMoreMenuOpen] = useState(false);
     const moreMenuRef = useRef<HTMLDivElement>(null);
+    const [editorContextMenu, setEditorContextMenu] = useState<{
+      x: number;
+      y: number;
+      hasSelection: boolean;
+      word: string | null;
+      qualifier: string | null;
+      position: Monaco.IPosition | null;
+    } | null>(null);
+    const editorContextMenuRef = useRef<HTMLDivElement>(null);
     const [symbolResults, setSymbolResults] = useState<{ title: string; items: SymbolLocation[] } | null>(null);
     const [activeSymbolIdx, setActiveSymbolIdx] = useState(0);
     const [inspection, setInspection] = useState<DocumentInspection | null>(null);
@@ -506,6 +520,85 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       );
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [filePath, previewSpec?.kind]);
+
+      // Close custom editor context menu on outside click / Escape / window blur
+    useEffect(() => {
+      if (!editorContextMenu) return;
+      const close = () => setEditorContextMenu(null);
+      const onPointerDown = (e: PointerEvent) => {
+        if (editorContextMenuRef.current && !editorContextMenuRef.current.contains(e.target as Node)) {
+          setEditorContextMenu(null);
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") setEditorContextMenu(null);
+      };
+      window.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("blur", close);
+      return () => {
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("blur", close);
+      };
+    }, [editorContextMenu]);
+
+    const handleContextCopy = useCallback(async (cut: boolean) => {
+      const editor = editorRef.current;
+      const model = editor?.getModel();
+      if (!editor || !model) return;
+      const sel = editor.getSelection();
+      let text = "";
+      let targetRange: Monaco.IRange | null = null;
+      if (sel && !sel.isEmpty()) {
+        text = model.getValueInRange(sel);
+        targetRange = sel;
+      } else {
+        const line = editor.getPosition()?.lineNumber ?? 1;
+        text = model.getLineContent(line);
+        targetRange = {
+          startLineNumber: line,
+          startColumn: 1,
+          endLineNumber: line < model.getLineCount() ? line + 1 : line,
+          endColumn: line < model.getLineCount() ? 1 : model.getLineMaxColumn(line),
+        };
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        if (cut && !isReadOnly && targetRange) {
+          editor.pushUndoStop();
+          editor.executeEdits("rw-ctx-cut", [{ range: targetRange, text: "", forceMoveMarkers: true }]);
+          editor.pushUndoStop();
+        }
+      } catch {
+        editor.trigger("rw-ctx", cut ? "editor.action.clipboardCutAction" : "editor.action.clipboardCopyAction", null);
+      }
+      editor.focus();
+    }, [isReadOnly]);
+
+    const handleContextPaste = useCallback(async () => {
+      const editor = editorRef.current;
+      const model = editor?.getModel();
+      if (!editor || !model || isReadOnly) return;
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) return;
+        const sel = editor.getSelection();
+        const pos = editor.getPosition() ?? { lineNumber: 1, column: 1 };
+        const range = sel ?? {
+          startLineNumber: pos.lineNumber,
+          startColumn: pos.column,
+          endLineNumber: pos.lineNumber,
+          endColumn: pos.column,
+        };
+        editor.pushUndoStop();
+        editor.executeEdits("rw-ctx-paste", [{ range, text, forceMoveMarkers: true }]);
+        editor.pushUndoStop();
+      } catch {
+        onNotify("warn", tr("无法读取剪贴板，请使用 Ctrl+V 粘贴", "Clipboard unavailable; press Ctrl+V to paste"));
+      }
+      editor.focus();
+    }, [isReadOnly, onNotify, tr]);
 
     // Ctrl+Shift+V shortcut works even when Monaco is hidden in pure preview mode
     useEffect(() => {
@@ -1089,6 +1182,53 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
       disposables.push(
         editor.onDidBlurEditorText(() => {
           latestRef.current.onBlurEditor?.();
+        })
+      );
+
+      // Custom RiffWave context menu (keeps Monaco's built-in contextmenu disabled)
+      disposables.push(
+        editor.onContextMenu((e) => {
+          e.event.preventDefault();
+          e.event.stopPropagation();
+          if (!latestRef.current.isBufferLoaded) return;
+          const docModel = editor.getModel();
+          const pos = e.target.position ?? editor.getPosition();
+          const sel = editor.getSelection();
+          const clickInsideSelection = Boolean(
+            sel && !sel.isEmpty() && pos && sel.containsPosition(pos)
+          );
+          if (pos && !clickInsideSelection) {
+            editor.setPosition(pos);
+          }
+          const activeSel = editor.getSelection();
+          const hasSelection = Boolean(activeSel && !activeSel.isEmpty());
+          let word: string | null = null;
+          let qualifier: string | null = null;
+          if (docModel && pos) {
+            const w = docModel.getWordAtPosition(pos);
+            if (w && isNavigableWord(w.word)) {
+              word = w.word;
+              qualifier = extractQualifierBeforeWord(docModel.getLineContent(pos.lineNumber), w.startColumn);
+            }
+          }
+          const menuW = 224;
+          const menuH = 380;
+          const x = Math.min(e.event.posx, Math.max(8, window.innerWidth - menuW - 8));
+          const y = Math.min(e.event.posy, Math.max(8, window.innerHeight - menuH - 8));
+          setEditorContextMenu({
+            x,
+            y,
+            hasSelection,
+            word,
+            qualifier,
+            position: pos ?? null,
+          });
+        })
+      );
+
+      disposables.push(
+        editor.onDidScrollChange(() => {
+          setEditorContextMenu(null);
         })
       );
 
@@ -2115,7 +2255,11 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
                 })}
               </div>
             )}
-            <div ref={containerRef} className="w-full h-full" />
+            <div
+              ref={containerRef}
+              className="w-full h-full"
+              onContextMenu={(e) => e.preventDefault()}
+            />
             {minimapLoupe && isBufferLoaded && previewLayout !== "preview" && (
               <MinimapLoupe
                 targetLine={minimapLoupe.targetLine}
@@ -2291,6 +2435,269 @@ export const MonacoCodeEditor = forwardRef<UnifiedCodeEditorHandle, MonacoCodeEd
             </div>
           )}
         </div>
+
+        {/* Custom RiffWave Editor Context Menu */}
+        {editorContextMenu &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              ref={editorContextMenuRef}
+              role="menu"
+              aria-label={tr("编辑器右键菜单", "Editor context menu")}
+              onContextMenu={(e) => e.preventDefault()}
+              className="fixed z-[120] w-[224px] rounded-[var(--radius-md)] border p-1.5 text-caption select-none"
+              style={{
+                left: `${editorContextMenu.x}px`,
+                top: `${editorContextMenu.y}px`,
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-default)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              {/* Navigation */}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!editorContextMenu.word}
+                onClick={() => {
+                  const ctx = editorContextMenu;
+                  setEditorContextMenu(null);
+                  if (ctx.word && ctx.position) {
+                    void lookupSymbol("definition", {
+                      position: ctx.position,
+                      word: ctx.word,
+                      qualifier: ctx.qualifier,
+                    });
+                  }
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Code2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("转到定义", "Go to Definition")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">F12</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!editorContextMenu.word}
+                onClick={() => {
+                  const ctx = editorContextMenu;
+                  setEditorContextMenu(null);
+                  if (ctx.word && ctx.position) {
+                    void lookupSymbol("usages", {
+                      position: ctx.position,
+                      word: ctx.word,
+                      qualifier: ctx.qualifier,
+                    });
+                  }
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("查找所有引用", "Find References")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">Shift+F12</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+
+              {/* AI Actions */}
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditorContextMenu(null);
+                    openInlineEdit();
+                  }}
+                  className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-[var(--accent-primary)] font-medium">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{tr("内联 AI 编辑", "Inline AI Edit")}</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+I</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  triggerAskAi();
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("发送到 AI 提问", "Ask AI about Selection")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+L</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+
+              {/* Clipboard & Selection */}
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditorContextMenu(null);
+                    void handleContextCopy(true);
+                  }}
+                  className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    <Scissors className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{editorContextMenu.hasSelection ? tr("剪切", "Cut") : tr("剪切当前行", "Cut Line")}</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+X</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  void handleContextCopy(false);
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{editorContextMenu.hasSelection ? tr("复制", "Copy") : tr("复制当前行", "Copy Line")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+C</span>
+              </button>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditorContextMenu(null);
+                    void handleContextPaste();
+                  }}
+                  className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    <Clipboard className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{tr("粘贴", "Paste")}</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+V</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  const ed = editorRef.current;
+                  const mdl = ed?.getModel();
+                  if (ed && mdl) {
+                    ed.setSelection(mdl.getFullModelRange());
+                    ed.focus();
+                  }
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <BoxSelect className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("全选", "Select All")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+A</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+
+              {/* Editor Tools */}
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditorContextMenu(null);
+                    void runFormat();
+                  }}
+                  className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                    <Wand2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{tr("格式化文档", "Format Document")}</span>
+                  </span>
+                  <span className="text-micro font-mono-code text-[var(--text-muted)]">Alt+Shift+F</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  editorRef.current?.focus();
+                  void editorRef.current?.getAction("actions.find")?.run();
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("查找 / 替换", "Find / Replace")}</span>
+                </span>
+                <span className="text-micro font-mono-code text-[var(--text-muted)]">Ctrl+F</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  setWordWrap((v) => !v);
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <WrapText className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{wordWrap ? tr("关闭自动换行", "Disable Word Wrap") : tr("开启自动换行", "Enable Word Wrap")}</span>
+                </span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+
+              {/* File & Git */}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  void navigator.clipboard.writeText(filePath).then(() => {
+                    onNotify("info", tr("已复制文件路径", "Copied file path"), filePath);
+                  });
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <FileCode2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("复制相对路径", "Copy Relative Path")}</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setEditorContextMenu(null);
+                  onCompareWithGitHead();
+                }}
+                className="w-full px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-[var(--text-primary)]">
+                  <GitCompareArrows className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  <span>{tr("与 Git HEAD 对比", "Compare with Git HEAD")}</span>
+                </span>
+              </button>
+            </div>,
+            document.body
+          )}
       </div>
     );
   }

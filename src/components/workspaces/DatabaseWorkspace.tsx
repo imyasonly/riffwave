@@ -106,6 +106,8 @@ export function DatabaseWorkspace() {
 
   const [activeView, setActiveView] = useState<ActiveViewKind>({ kind: "overview" });
   const [objectsDbFilter, setObjectsDbFilter] = useState<string | null>(null);
+  const [activeDatabase, setActiveDatabase] = useState<string | null>(null);
+  const [erDatabaseNonce, setErDatabaseNonce] = useState(0);
   const [sidebarWidth, setSidebarWidth] = useState<number>(loadSidebarWidth);
   const [browserSubMode, setBrowserSubMode] = useState<"data" | "structure">("data");
   const [importNonce, setImportNonce] = useState(0);
@@ -118,8 +120,10 @@ export function DatabaseWorkspace() {
   const [editingConn, setEditingConn] = useState<DbConnectionProfileDto | null>(null);
   const [initialEngine, setInitialEngine] = useState<DbEngine>("postgres");
   const [createTableOpen, setCreateTableOpen] = useState(false);
+  const [createTableDb, setCreateTableDb] = useState<string | null>(null);
   const [createDbOpen, setCreateDbOpen] = useState(false);
   const [dumpModalOpen, setDumpModalOpen] = useState(false);
+  const [dumpInitialDatabase, setDumpInitialDatabase] = useState<string | null>(null);
   const [dumpInitialTables, setDumpInitialTables] = useState<DbObjectSummaryDto[] | undefined>(undefined);
   const [sqlRunnerOpen, setSqlRunnerOpen] = useState(false);
   const [sqlRunnerDb, setSqlRunnerDb] = useState("");
@@ -156,7 +160,7 @@ export function DatabaseWorkspace() {
   const [savedQueries, setSavedQueries] = useState<SavedQueryDto[]>([]);
   const [history, setHistory] = useState<QueryHistoryEntryDto[]>([]);
   const [queryBottomTab, setQueryBottomTab] = useState<"result" | "explain" | "history" | "saved">("result");
-  const [seedQuery, setSeedQuery] = useState<{ nonce: number; text: string; title: string }>({ nonce: 0, text: "", title: "" });
+  const [seedQuery, setSeedQuery] = useState<{ nonce: number; text: string; title: string; database?: string }>({ nonce: 0, text: "", title: "" });
   const [mcpEvents, setMcpEvents] = useState<DbMcpCallEventDto[]>([]);
 
   const cacheRef = useRef<Map<string, DbConnSnapshot>>(new Map());
@@ -358,6 +362,7 @@ export function DatabaseWorkspace() {
     setMetrics(snap?.metrics ?? null);
     setMetricsError(snap?.metricsError ?? null);
     setObjectsDbFilter(null);
+    setActiveDatabase(selectedConn?.database || null);
     // Reset connection-scoped table/design view when switching connections to prevent blank canvas
     setActiveView((cur) =>
       cur.kind === "table" || cur.kind === "design" ? { kind: "overview" } : cur
@@ -439,6 +444,7 @@ export function DatabaseWorkspace() {
     ) => {
       const cid = activeConnIdRef.current;
       if (!cid) return;
+      if (obj.database) setActiveDatabase(obj.database);
       const key = objectKeyOf(obj);
       const nextNonce = opts?.initialFilter !== undefined ? ++filterNonceRef.current : undefined;
       setOpenObjectsByConn((prev) => {
@@ -470,6 +476,7 @@ export function DatabaseWorkspace() {
   const handleOpenDesignTable = useCallback((obj: DbObjectSummaryDto) => {
     const cid = activeConnIdRef.current;
     if (!cid) return;
+    if (obj.database) setActiveDatabase(obj.database);
     const key = objectKeyOf(obj);
     setOpenDesignsByConn((prev) => {
       const list = prev[cid] ?? [];
@@ -549,11 +556,61 @@ export function DatabaseWorkspace() {
     });
   }, []);
 
-  const handleOpenQueryWithSql = (sql: string, title = "") => {
-    setSeedQuery((prev) => ({ nonce: prev.nonce + 1, text: sql, title }));
+  const handleOpenQueryWithSql = (sql: string, title = "", database?: string) => {
+    const targetDb = database ?? activeDatabase ?? selectedConn?.database ?? undefined;
+    if (database) setActiveDatabase(database);
+    setSeedQuery((prev) => ({ nonce: prev.nonce + 1, text: sql, title, database: targetDb }));
     setQueryBottomTab("result");
     setActiveView({ kind: "query" });
   };
+
+  const handleOpenDumpModal = useCallback(
+    (scope?: { database?: string; tables?: DbObjectSummaryDto[] }) => {
+      const targetDb =
+        scope?.database ??
+        scope?.tables?.[0]?.database ??
+        activeDatabase ??
+        selectedConn?.database ??
+        null;
+      if (targetDb) {
+        setActiveDatabase(targetDb);
+        const node = schemaTree?.databases.find((d) => d.name === targetDb);
+        if (node && node.schemas.length === 0) {
+          void handleExpandDatabase(targetDb);
+        }
+      }
+      setDumpInitialDatabase(targetDb);
+      setDumpInitialTables(scope?.tables);
+      setDumpModalOpen(true);
+    },
+    [activeDatabase, handleExpandDatabase, schemaTree, selectedConn?.database]
+  );
+
+  const handleOpenErView = useCallback(
+    (dbName?: string) => {
+      const targetDb = dbName ?? activeDatabase ?? selectedConn?.database ?? null;
+      if (targetDb) {
+        setActiveDatabase(targetDb);
+        setErDatabaseNonce((n) => n + 1);
+        const node = schemaTree?.databases.find((d) => d.name === targetDb);
+        if (node && node.schemas.length === 0) {
+          void handleExpandDatabase(targetDb);
+        }
+      }
+      setActiveView({ kind: "er" });
+    },
+    [activeDatabase, handleExpandDatabase, schemaTree, selectedConn?.database]
+  );
+
+  const handleOpenCreateTableModal = useCallback(
+    (dbName?: string) => {
+      const targetDb = dbName ?? activeDatabase ?? selectedConn?.database ?? null;
+      if (targetDb) setActiveDatabase(targetDb);
+      setCreateTableDb(targetDb);
+      setCreateTableOpen(true);
+    },
+    [activeDatabase, selectedConn?.database]
+  );
 
   const handleOpenImportTable = (obj: DbObjectSummaryDto) => {
     handleSelectObject(obj, "data");
@@ -687,26 +744,29 @@ export function DatabaseWorkspace() {
             onRefreshSchema={() => {
               if (selectedConn) void loadSchemaAndMetrics(selectedConn.id, true);
             }}
-            onExpandDatabase={(dbName) => void handleExpandDatabase(dbName)}
-            onOpenCreateTable={() => setCreateTableOpen(true)}
+            onExpandDatabase={(dbName) => {
+              setActiveDatabase(dbName);
+              void handleExpandDatabase(dbName);
+            }}
+            onOpenCreateTable={(dbName) => handleOpenCreateTableModal(dbName)}
             onSelectObject={(obj, mode) => handleSelectObject(obj, mode)}
             onOpenObjectInNewTab={(obj, mode) => handleSelectObject(obj, mode)}
             onOpenDesignTable={handleOpenDesignTable}
             onDuplicateTable={handleOpenDuplicate}
-            onDumpSql={(tables) => {
-              setDumpInitialTables(tables);
-              setDumpModalOpen(true);
-            }}
+            onDumpSql={handleOpenDumpModal}
             onOpenObjectsGrid={(dbName) => {
               setObjectsDbFilter(dbName ?? null);
+              if (dbName) setActiveDatabase(dbName);
               setActiveView({ kind: "objects" });
             }}
             onOpenCreateDatabase={() => setCreateDbOpen(true)}
             onOpenSqlFileRunner={(dbName) => {
-              setSqlRunnerDb(dbName ?? selectedConn?.database ?? "");
+              const target = dbName ?? activeDatabase ?? selectedConn?.database ?? "";
+              if (target) setActiveDatabase(target);
+              setSqlRunnerDb(target);
               setSqlRunnerOpen(true);
             }}
-            onOpenEr={() => setActiveView({ kind: "er" })}
+            onOpenEr={(dbName) => handleOpenErView(dbName)}
             onOpenQueryWithSql={handleOpenQueryWithSql}
             onOpenImportTable={handleOpenImportTable}
             onRunTableAction={handleRequestTableAction}
@@ -785,7 +845,7 @@ export function DatabaseWorkspace() {
                 <span>{tr("查询", "Query")}</span>
               </button>
               {isSqlEngine && !selectedConn.readOnly && (
-                <button type="button" onClick={() => setCreateTableOpen(true)} className="rw-btn py-1 px-2 text-caption shrink-0">
+                <button type="button" onClick={() => handleOpenCreateTableModal()} className="rw-btn py-1 px-2 text-caption shrink-0">
                   <Plus className="w-3.5 h-3.5 text-[var(--status-ok)]" />
                   <span>{tr("新建表", "New Table")}</span>
                 </button>
@@ -794,7 +854,7 @@ export function DatabaseWorkspace() {
                 <>
                   <button
                     type="button"
-                    onClick={() => setActiveView({ kind: "er" })}
+                    onClick={() => handleOpenErView()}
                     className="rw-btn py-1 px-2 text-caption shrink-0"
                     style={activeView.kind === "er" ? { backgroundColor: "var(--bg-selected)", borderColor: "var(--border-default)", color: "var(--accent-primary)" } : undefined}
                   >
@@ -803,7 +863,7 @@ export function DatabaseWorkspace() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setDumpInitialTables(undefined); setDumpModalOpen(true); }}
+                    onClick={() => handleOpenDumpModal()}
                     className="rw-btn py-1 px-2 text-caption shrink-0 hidden md:inline-flex"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -811,7 +871,7 @@ export function DatabaseWorkspace() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setSqlRunnerDb(selectedConn.database ?? ""); setSqlRunnerOpen(true); }}
+                    onClick={() => { setSqlRunnerDb(activeDatabase ?? selectedConn.database ?? ""); setSqlRunnerOpen(true); }}
                     className="rw-btn py-1 px-2 text-caption shrink-0 hidden lg:inline-flex"
                   >
                     <FileCode2 className="w-3.5 h-3.5" />
@@ -1067,10 +1127,10 @@ export function DatabaseWorkspace() {
               onOpenTable={(obj) => handleSelectObject(obj, "data")}
               onDesignTable={handleOpenDesignTable}
               onDuplicateTable={handleOpenDuplicate}
-              onDumpSql={(tables) => { setDumpInitialTables(tables); setDumpModalOpen(true); }}
+              onDumpSql={handleOpenDumpModal}
               onTableAction={handleRequestTableAction}
-              onCreateTable={() => setCreateTableOpen(true)}
-              onOpenEr={() => setActiveView({ kind: "er" })}
+              onCreateTable={(dbName) => handleOpenCreateTableModal(dbName)}
+              onOpenEr={(dbName) => handleOpenErView(dbName)}
             />
           )}
 
@@ -1149,6 +1209,7 @@ export function DatabaseWorkspace() {
                   seedQueryNonce={seedQuery.nonce}
                   seedQueryText={seedQuery.text}
                   seedQueryTitle={seedQuery.title}
+                  seedQueryDatabase={seedQuery.database}
                   onStructureLoaded={handleStructureLoaded}
                   onRefreshSavedAndHistory={() => void refreshSavedAndHistory(selectedConn.id)}
                   onNotify={notify}
@@ -1162,6 +1223,9 @@ export function DatabaseWorkspace() {
               <ErDiagramView
                 connection={selectedConn}
                 schemaTree={schemaTree}
+                activeDatabase={activeDatabase}
+                databaseNonce={erDatabaseNonce}
+                onExpandDatabase={(dbName) => void handleExpandDatabase(dbName)}
                 onStructureLoaded={handleStructureLoaded}
                 onOpenTable={(obj, mode) => handleSelectObject(obj, mode)}
                 onOpenDesignTable={handleOpenDesignTable}
@@ -1190,7 +1254,7 @@ export function DatabaseWorkspace() {
             open={createTableOpen}
             connection={selectedConn}
             schemas={availableSchemas}
-            defaultDatabase={selectedConn.database}
+            defaultDatabase={createTableDb ?? activeDatabase ?? selectedConn.database}
             onClose={() => setCreateTableOpen(false)}
             onCreated={(obj) => {
               void loadSchemaAndMetrics(selectedConn.id, false);
@@ -1209,6 +1273,7 @@ export function DatabaseWorkspace() {
             open={dumpModalOpen}
             connection={selectedConn}
             schemaTree={schemaTree}
+            initialDatabase={dumpInitialDatabase}
             initialTables={dumpInitialTables}
             onClose={() => setDumpModalOpen(false)}
             onNotify={notify}

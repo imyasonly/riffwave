@@ -58,6 +58,109 @@ type ResultsViewMode = "list" | "tree";
 const PREVIEW_RADIUS = 8;
 const PREVIEW_LIMIT = 22;
 
+const FILE_MASK_HISTORY_KEY = "rw.findInFiles.fileMaskHistory.v1";
+const FILE_MASK_LAST_KEY = "rw.findInFiles.fileMaskLast.v1";
+const FILE_MASK_ENABLED_KEY = "rw.findInFiles.fileMaskEnabled.v1";
+const EXCLUDE_GLOB_LAST_KEY = "rw.findInFiles.excludeGlobLast.v1";
+
+const FILE_MASK_PRESETS: string[] = [
+  "*.ts, *.tsx",
+  "*.js, *.jsx",
+  "*.rs",
+  "*.py",
+  "*.java",
+  "*.go",
+  "*.sql",
+  "*.vue",
+  "*.json, *.yaml, *.yml",
+  "*.css, *.scss",
+  "*.md",
+];
+
+function loadFileMaskHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(FILE_MASK_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 8)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFileMaskHistory(list: string[]) {
+  try {
+    localStorage.setItem(FILE_MASK_HISTORY_KEY, JSON.stringify(list.slice(0, 8)));
+  } catch {
+    // ignore
+  }
+}
+
+function loadLastFileMask(): string {
+  try {
+    return localStorage.getItem(FILE_MASK_LAST_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveLastFileMask(mask: string) {
+  try {
+    localStorage.setItem(FILE_MASK_LAST_KEY, mask);
+  } catch {
+    // ignore
+  }
+}
+
+function loadFileMaskEnabled(): boolean {
+  try {
+    return localStorage.getItem(FILE_MASK_ENABLED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveFileMaskEnabled(enabled: boolean) {
+  try {
+    localStorage.setItem(FILE_MASK_ENABLED_KEY, enabled ? "1" : "0");
+  } catch {
+    // ignore
+  }
+}
+
+function loadLastExcludeGlob(): string {
+  try {
+    return localStorage.getItem(EXCLUDE_GLOB_LAST_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveLastExcludeGlob(raw: string) {
+  try {
+    localStorage.setItem(EXCLUDE_GLOB_LAST_KEY, raw);
+  } catch {
+    // ignore
+  }
+}
+
+/** Split IDEA-style file mask into includeGlobs and excludeGlobs (supports `!pattern` negation) */
+function splitFileMask(raw: string): { include: string[]; exclude: string[] } {
+  const tokens = parseGlobList(raw);
+  const include: string[] = [];
+  const exclude: string[] = [];
+  for (const tok of tokens) {
+    if (tok.startsWith("!") && tok.length > 1) {
+      exclude.push(tok.slice(1).trim());
+    } else {
+      include.push(tok);
+    }
+  }
+  return { include, exclude };
+}
+
 function renderHighlightedSnippet(
   lineText: string,
   ranges: Array<[number, number]>,
@@ -227,7 +330,8 @@ export function FindInFilesModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
-  const includeGlobInputRef = useRef<HTMLInputElement>(null);
+  const fileMaskInputRef = useRef<HTMLInputElement>(null);
+  const fileMaskMenuRef = useRef<HTMLDivElement>(null);
   const excludeGlobInputRef = useRef<HTMLInputElement>(null);
   const activeRowRef = useRef<HTMLButtonElement>(null);
   const searchSeqRef = useRef(0);
@@ -241,8 +345,11 @@ export function FindInFilesModal({
   const [wholeWord, setWholeWord] = useState(false);
   const [isRegex, setIsRegex] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
-  const [includeGlobRaw, setIncludeGlobRaw] = useState("");
-  const [excludeGlobRaw, setExcludeGlobRaw] = useState("");
+  const [fileMaskEnabled, setFileMaskEnabled] = useState<boolean>(() => loadFileMaskEnabled());
+  const [fileMaskRaw, setFileMaskRaw] = useState<string>(() => loadLastFileMask());
+  const [fileMaskMenuOpen, setFileMaskMenuOpen] = useState(false);
+  const [fileMaskHistory, setFileMaskHistory] = useState<string[]>(() => loadFileMaskHistory());
+  const [excludeGlobRaw, setExcludeGlobRaw] = useState<string>(() => loadLastExcludeGlob());
   const [scopeMode, setScopeMode] = useState<SearchScopeMode>(
     initialScopePath ? "folder" : "workspace"
   );
@@ -274,6 +381,7 @@ export function FindInFilesModal({
       setScopePath(initialScopePath);
       setScopeMode(initialScopePath ? "folder" : "workspace");
       setShowFilters(Boolean(initialScopePath));
+      setFileMaskMenuOpen(false);
       setConfirmReplace(false);
       setReplacePreview(null);
       previewCacheRef.current.clear();
@@ -296,27 +404,75 @@ export function FindInFilesModal({
     setConfirmReplace(false);
   }, [workspacePath]);
 
+  // Persist file mask toggle, mask text, and exclude glob across sessions
+  useEffect(() => {
+    saveFileMaskEnabled(fileMaskEnabled);
+  }, [fileMaskEnabled]);
+
+  useEffect(() => {
+    saveLastFileMask(fileMaskRaw);
+  }, [fileMaskRaw]);
+
+  useEffect(() => {
+    saveLastExcludeGlob(excludeGlobRaw);
+  }, [excludeGlobRaw]);
+
+  // Close file mask dropdown when clicking outside
+  useEffect(() => {
+    if (!fileMaskMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (fileMaskMenuRef.current && !fileMaskMenuRef.current.contains(e.target as Node)) {
+        setFileMaskMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [fileMaskMenuOpen]);
+
+  const recordFileMaskHistory = useCallback((raw: string) => {
+    const cleaned = raw.trim();
+    if (!cleaned) return;
+    saveLastFileMask(cleaned);
+    setFileMaskHistory((prev) => {
+      const next = [cleaned, ...prev.filter((x) => x !== cleaned)].slice(0, 8);
+      saveFileMaskHistory(next);
+      return next;
+    });
+  }, []);
+
+  const applyFileMaskSelection = useCallback(
+    (mask: string) => {
+      setFileMaskRaw(mask);
+      setFileMaskEnabled(true);
+      setFileMaskMenuOpen(false);
+      recordFileMaskHistory(mask);
+      requestAnimationFrame(() => queryInputRef.current?.focus());
+    },
+    [recordFileMaskHistory]
+  );
+
   const effectiveScopePath = useMemo<string | null>(() => {
     if (scopeMode === "folder" && scopePath?.trim()) return scopePath.trim();
     if (scopeMode === "file" && activeFilePath?.trim()) return activeFilePath.trim();
     return null;
   }, [scopeMode, scopePath, activeFilePath]);
 
-  const buildSearchOptions = useCallback(
-    () => ({
+  const buildSearchOptions = useCallback(() => {
+    const maskParts = fileMaskEnabled ? splitFileMask(fileMaskRaw) : { include: [], exclude: [] };
+    const extraExcludes = parseGlobList(excludeGlobRaw);
+    return {
       query,
       isRegex,
       caseSensitive,
       wholeWord,
-      includeGlobs: parseGlobList(includeGlobRaw),
-      excludeGlobs: parseGlobList(excludeGlobRaw),
+      includeGlobs: maskParts.include,
+      excludeGlobs: Array.from(new Set([...maskParts.exclude, ...extraExcludes])),
       scopePath: effectiveScopePath,
       respectGitignore,
       includeHidden: false,
       maxResults: 2000,
-    }),
-    [query, isRegex, caseSensitive, wholeWord, includeGlobRaw, excludeGlobRaw, effectiveScopePath, respectGitignore]
-  );
+    };
+  }, [query, isRegex, caseSensitive, wholeWord, fileMaskEnabled, fileMaskRaw, excludeGlobRaw, effectiveScopePath, respectGitignore]);
 
   const runSearch = useCallback(async () => {
     if (!open) return;
@@ -341,6 +497,9 @@ export function FindInFilesModal({
 
     setLoading(true);
     setError(null);
+    if (fileMaskEnabled && fileMaskRaw.trim()) {
+      recordFileMaskHistory(fileMaskRaw);
+    }
     try {
       const res = await riffwaveApi.searchWorkspaceV2(workspacePath, buildSearchOptions());
       if (seq === searchSeqRef.current) {
@@ -525,8 +684,13 @@ export function FindInFilesModal({
         if (!replaceBusy && query.trim() && isTauri) {
           void handleDryRunReplace();
         }
-      } else if (target === includeGlobInputRef.current || target === excludeGlobInputRef.current) {
+      } else if (target === fileMaskInputRef.current || target === excludeGlobInputRef.current) {
         e.preventDefault();
+        setFileMaskMenuOpen(false);
+        if (target === fileMaskInputRef.current && fileMaskRaw.trim()) {
+          setFileMaskEnabled(true);
+          recordFileMaskHistory(fileMaskRaw);
+        }
         void runSearch();
       } else if (target === queryInputRef.current) {
         if (orderedMatches.length === 0) {
@@ -548,7 +712,6 @@ export function FindInFilesModal({
     : "text";
 
   const hasActiveFilter =
-    includeGlobRaw.trim().length > 0 ||
     excludeGlobRaw.trim().length > 0 ||
     Boolean(scopeMode === "folder" && scopePath);
 
@@ -638,6 +801,140 @@ export function FindInFilesModal({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* IDEA-style File Mask Checkbox + Editable Combobox */}
+          <div className="relative flex items-center gap-1.5 shrink-0" ref={fileMaskMenuRef}>
+            <label
+              className="inline-flex items-center gap-1.5 text-caption cursor-pointer select-none"
+              style={{ color: fileMaskEnabled ? "var(--text-primary)" : "var(--text-muted)" }}
+              title={tr("启用或停用文件掩码过滤（支持 *.ts, *.sql 及 !*.min.js 排除）", "Toggle file mask filter (supports *.ts, *.sql and !*.min.js)")}
+            >
+              <input
+                type="checkbox"
+                checked={fileMaskEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setFileMaskEnabled(checked);
+                  if (checked && !fileMaskRaw.trim()) {
+                    setFileMaskMenuOpen(true);
+                    requestAnimationFrame(() => fileMaskInputRef.current?.focus());
+                  }
+                }}
+                className="cursor-pointer accent-[var(--accent-primary)]"
+              />
+              <span className="whitespace-nowrap font-medium">{tr("文件掩码:", "File mask:")}</span>
+            </label>
+
+            <div
+              className="flex items-center h-[26px] rounded-[var(--radius-sm)] border overflow-hidden transition-colors"
+              style={{
+                backgroundColor: fileMaskEnabled ? "var(--bg-elevated)" : "var(--bg-inset)",
+                borderColor: fileMaskEnabled ? "var(--accent-primary)" : "var(--border-default)",
+                opacity: fileMaskEnabled ? 1 : 0.78,
+              }}
+            >
+              <input
+                ref={fileMaskInputRef}
+                type="text"
+                value={fileMaskRaw}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setFileMaskRaw(v);
+                  saveLastFileMask(v);
+                  if (v.trim() && !fileMaskEnabled) setFileMaskEnabled(true);
+                }}
+                onFocus={() => {
+                  if (!fileMaskRaw.trim()) setFileMaskMenuOpen(true);
+                }}
+                placeholder="*.ts, *.sql"
+                className="w-[108px] px-2 py-0.5 bg-transparent outline-none font-mono-code text-caption text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                aria-label={tr("文件掩码", "File mask")}
+              />
+              <button
+                type="button"
+                onClick={() => setFileMaskMenuOpen((v) => !v)}
+                className="h-full px-1.5 border-l flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ borderColor: "var(--border-subtle)" }}
+                title={tr("选择常用文件掩码或历史记录", "Pick preset or recent file mask")}
+                aria-expanded={fileMaskMenuOpen}
+                aria-label={tr("展开文件掩码列表", "Open file mask presets")}
+              >
+                <ChevronDown className="w-3 h-3" />
+              </button>
+            </div>
+
+            {fileMaskMenuOpen && (
+              <div
+                className="absolute right-0 top-[30px] w-[220px] max-h-[300px] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 z-50 space-y-1 text-caption"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-default)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                {fileMaskHistory.length > 0 && (
+                  <div className="space-y-0.5">
+                    <div className="px-2 py-0.5 text-micro font-medium text-[var(--text-muted)] flex items-center justify-between">
+                      <span>{tr("最近使用", "Recent")}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFileMaskHistory([]);
+                          saveFileMaskHistory([]);
+                        }}
+                        className="text-micro hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {tr("清空", "Clear")}
+                      </button>
+                    </div>
+                    {fileMaskHistory.map((mask) => {
+                      const active = fileMaskEnabled && fileMaskRaw.trim() === mask;
+                      return (
+                        <button
+                          key={`hist-${mask}`}
+                          type="button"
+                          onClick={() => applyFileMaskSelection(mask)}
+                          className="w-full px-2 py-1 rounded-[var(--radius-xs)] text-left font-mono-code flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{
+                            backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                            color: active ? "var(--accent-primary)" : "var(--text-primary)",
+                          }}
+                        >
+                          <span className="truncate">{mask}</span>
+                          {active && <Check className="w-3 h-3 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                    <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
+                  </div>
+                )}
+
+                <div className="space-y-0.5">
+                  <div className="px-2 py-0.5 text-micro font-medium text-[var(--text-muted)]">
+                    {tr("常用掩码", "Presets")}
+                  </div>
+                  {FILE_MASK_PRESETS.map((mask) => {
+                    const active = fileMaskEnabled && fileMaskRaw.trim() === mask;
+                    return (
+                      <button
+                        key={`preset-${mask}`}
+                        type="button"
+                        onClick={() => applyFileMaskSelection(mask)}
+                        className="w-full px-2 py-1 rounded-[var(--radius-xs)] text-left font-mono-code flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor: active ? "var(--bg-selected)" : "transparent",
+                          color: active ? "var(--accent-primary)" : "var(--text-secondary)",
+                        }}
+                      >
+                        <span className="truncate">{mask}</span>
+                        {active && <Check className="w-3 h-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Scope Segmented Switcher */}
           <div
             className="flex items-center p-0.5 rounded-[var(--radius-sm)] border"
@@ -850,28 +1147,17 @@ export function FindInFilesModal({
           </div>
         )}
 
-        {/* Expandable Include / Exclude Glob & Scope Pill Row */}
+        {/* Expandable Exclude Glob & Scope Pill Row */}
         {showFilters && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
-              <span className="shrink-0">{tr("包含", "Include")}</span>
-              <input
-                ref={includeGlobInputRef}
-                type="text"
-                value={includeGlobRaw}
-                onChange={(e) => setIncludeGlobRaw(e.target.value)}
-                placeholder="*.rs, *.ts, src/**"
-                className="rw-input flex-1 min-w-0 py-1 font-mono-code text-footnote"
-              />
-            </label>
-            <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[200px]">
+            <label className="flex items-center gap-1.5 text-caption text-[var(--text-muted)] flex-1 min-w-[220px]">
               <span className="shrink-0">{tr("排除", "Exclude")}</span>
               <input
                 ref={excludeGlobInputRef}
                 type="text"
                 value={excludeGlobRaw}
                 onChange={(e) => setExcludeGlobRaw(e.target.value)}
-                placeholder="*.min.js, dist/**"
+                placeholder="*.min.js, dist/**, node_modules/**"
                 className="rw-input flex-1 min-w-0 py-1 font-mono-code text-footnote"
               />
             </label>

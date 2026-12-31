@@ -12,18 +12,18 @@ export interface ThemePresetMeta {
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
   {
-    id: "obsidian",
-    name: "玄曜石墨",
-    subtitle: "Linear × Zed · 深灰克制",
-    mode: "dark",
-    swatches: ["#0b0c0e", "#17191e", "#e56b24"],
-  },
-  {
     id: "paper",
     name: "暖纸编辑",
     subtitle: "Claude × Cursor · 温润纸感",
     mode: "light",
     swatches: ["#f5f4ee", "#faf9f5", "#c85a32"],
+  },
+  {
+    id: "obsidian",
+    name: "玄曜石墨",
+    subtitle: "Linear × Zed · 深灰克制",
+    mode: "dark",
+    swatches: ["#0b0c0e", "#17191e", "#e56b24"],
   },
   {
     id: "porcelain",

@@ -72,6 +72,34 @@ interface UnifiedCliEntry {
   installHint?: string;
 }
 
+function classifyModelFamily(modelId: string): string {
+  const s = modelId.toLowerCase();
+  if (s.includes("claude")) return "Claude";
+  if (
+    s.includes("gpt") ||
+    s.includes("chatgpt") ||
+    /(^|[/:\-_])o[1-9]($|[/:\-_]|-mini|-pro|-preview)/.test(s) ||
+    s.includes("dall-e") ||
+    s.includes("whisper") ||
+    s.includes("text-embedding")
+  ) {
+    return "OpenAI";
+  }
+  if (s.includes("gemini") || s.includes("imagen") || s.includes("veo") || s.includes("gemma")) {
+    return "Gemini";
+  }
+  if (s.includes("deepseek")) return "DeepSeek";
+  if (s.includes("qwen") || s.includes("qwq")) return "Qwen";
+  if (s.includes("glm") || s.includes("chatglm") || s.includes("cogview")) return "GLM";
+  if (s.includes("kimi") || s.includes("moonshot")) return "Kimi";
+  if (s.includes("doubao") || s.includes("seed")) return "Doubao";
+  if (s.includes("grok")) return "Grok";
+  if (s.includes("llama") || s.includes("meta-llama")) return "Llama";
+  if (s.includes("mistral") || s.includes("mixtral") || s.includes("codestral")) return "Mistral";
+  if (s.includes("minimax") || s.includes("abab")) return "MiniMax";
+  return "Other";
+}
+
 function healthBadgeMeta(
   h: ProviderHealthDto | undefined,
   tr: (zh: string, en: string) => string
@@ -232,7 +260,10 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
   const [defaultModel, setDefaultModel] = useState("");
   const [modelList, setModelList] = useState<string[]>([]);
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [upstreamPickerOpen, setUpstreamPickerOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
+  const [modelFamilyFilter, setModelFamilyFilter] = useState<string>("all");
+  const [modelSelectionView, setModelSelectionView] = useState<"all" | "unselected" | "selected">("all");
   const [newModelInput, setNewModelInput] = useState("");
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchModelsError, setFetchModelsError] = useState<string | null>(null);
@@ -267,8 +298,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     );
     setModelList(merged);
     setFetchedModels([]);
+    setUpstreamPickerOpen(false);
     setFetchModelsError(null);
     setModelFilter("");
+    setModelFamilyFilter("all");
+    setModelSelectionView("all");
     setNewModelInput("");
     setPriority(p.priority);
     setTimeoutSecs(p.timeoutSecs || 120);
@@ -311,8 +345,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     setDefaultModel(preset.defaultModel);
     setModelList(Array.from(new Set([preset.defaultModel, ...preset.models])));
     setFetchedModels([]);
+    setUpstreamPickerOpen(false);
     setFetchModelsError(null);
     setModelFilter("");
+    setModelFamilyFilter("all");
+    setModelSelectionView("all");
     setNewModelInput("");
     setPriority(providers.length + 1);
     setTimeoutSecs(120);
@@ -334,8 +371,11 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     setDefaultModel("");
     setModelList([]);
     setFetchedModels([]);
+    setUpstreamPickerOpen(false);
     setFetchModelsError(null);
     setModelFilter("");
+    setModelFamilyFilter("all");
+    setModelSelectionView("all");
     setNewModelInput("");
     setPriority(providers.length + 1);
     setTimeoutSecs(120);
@@ -431,17 +471,21 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
         baseUrl: baseUrl.trim(),
         apiKey: apiKey.trim() || undefined,
       });
-      setFetchedModels(list);
-      // Merge newly fetched models softly while keeping user's checked models selected.
-      if (modelList.length === 0 && list.length > 0) {
-        const seed = list.slice(0, 6);
+      const uniqueFetched = Array.from(new Set(list.map((m) => m.trim()).filter(Boolean)));
+      setFetchedModels(uniqueFetched);
+      setUpstreamPickerOpen(true);
+      setModelFamilyFilter("all");
+      setModelSelectionView("all");
+      // Merge newly fetched models softly only when user has no models selected yet.
+      if (modelList.length === 0 && uniqueFetched.length > 0) {
+        const seed = uniqueFetched.slice(0, 6);
         setModelList(seed);
         if (!defaultModel.trim()) setDefaultModel(seed[0]);
       }
       notify(
         "success",
-        tr(`成功拉取 ${list.length} 个可用模型`, `Fetched ${list.length} available models`),
-        tr("点击下方模型标签即可启用或设为默认", "Click model chips below to enable or set default")
+        tr(`成功拉取 ${uniqueFetched.length} 个上游模型`, `Fetched ${uniqueFetched.length} upstream models`),
+        tr("可在下方按系列筛选或搜索并勾选需要启用的模型", "Filter by family or search below to select models")
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -465,12 +509,44 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     });
   };
 
-  const addCustomModel = () => {
-    const id = newModelInput.trim();
-    if (!id) return;
-    if (!modelList.includes(id)) setModelList((prev) => [...prev, id]);
-    if (!defaultModel.trim()) setDefaultModel(id);
-    setNewModelInput("");
+  const addCustomModel = (overrideText?: string) => {
+    const raw = (overrideText ?? newModelInput).trim();
+    if (!raw) return;
+    const ids = raw
+      .split(/[\n,，\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (ids.length === 0) return;
+    setModelList((prev) => {
+      const next = [...prev];
+      for (const id of ids) {
+        if (!next.includes(id)) next.push(id);
+      }
+      return next;
+    });
+    if (!defaultModel.trim()) setDefaultModel(ids[0]);
+    if (!overrideText) setNewModelInput("");
+  };
+
+  const selectAllFilteredUpstream = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setModelList((prev) => {
+      const set = new Set(prev);
+      for (const id of ids) set.add(id);
+      const next = Array.from(set);
+      if (!defaultModel.trim() && next.length > 0) setDefaultModel(next[0]);
+      return next;
+    });
+  };
+
+  const unselectAllFilteredUpstream = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const removeSet = new Set(ids);
+    setModelList((prev) => {
+      const next = prev.filter((m) => !removeSet.has(m));
+      if (removeSet.has(defaultModel)) setDefaultModel(next[0] ?? "");
+      return next;
+    });
   };
 
   const handleSaveProvider = async (e: React.FormEvent) => {
@@ -623,11 +699,33 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
     []
   );
 
-  const allChipModels = useMemo(() => {
+  const modelListSet = useMemo(() => new Set(modelList), [modelList]);
+
+  const upstreamFamilies = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of fetchedModels) {
+      const fam = classifyModelFamily(m);
+      counts.set(fam, (counts.get(fam) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (a[0] === "Other") return 1;
+      if (b[0] === "Other") return -1;
+      return b[1] - a[1];
+    });
+  }, [fetchedModels]);
+
+  const filteredUpstreamModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
-    const merged = Array.from(new Set([...modelList, ...fetchedModels]));
-    return q ? merged.filter((m) => m.toLowerCase().includes(q)) : merged;
-  }, [modelList, fetchedModels, modelFilter]);
+    return fetchedModels.filter((m) => {
+      if (modelFamilyFilter !== "all" && classifyModelFamily(m) !== modelFamilyFilter) {
+        return false;
+      }
+      if (modelSelectionView === "selected" && !modelListSet.has(m)) return false;
+      if (modelSelectionView === "unselected" && modelListSet.has(m)) return false;
+      if (q && !m.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [fetchedModels, modelFamilyFilter, modelFilter, modelListSet, modelSelectionView]);
 
   const activeImportSource =
     importSources.find((s) => s.id === importTab) ?? importSources[0] ?? null;
@@ -1545,33 +1643,62 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
               />
             </label>
 
-            {/* Interactive Model Chips Section (Magpie-inspired) */}
+            {/* Interactive Model Selection Section */}
             <div
-              className="rounded-[var(--radius-md)] border p-3.5 space-y-2.5"
+              className="rounded-[var(--radius-md)] border p-3.5 space-y-3"
               style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="space-y-0.5">
                   <div className="text-footnote font-semibold text-[var(--text-primary)]">
-                    {tr(`可用模型（已选 ${modelList.length} 个）`, `Available Models (${modelList.length} selected)`)}
+                    {tr(`已启用模型（${modelList.length} 个）`, `Enabled Models (${modelList.length})`)}
                   </div>
                   <div className="text-micro text-[var(--text-muted)]">
-                    {tr("点击标签启用/停用，点击星标设为该供应商默认模型", "Click chip to toggle, star to set as default model")}
+                    {tr("点击星标设为默认模型，点击 × 移除；可拉取上游目录批量勾选", "Star to set default, × to remove, or fetch upstream catalog to batch-select")}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={fetchingModels || !baseUrl.trim()}
-                  onClick={() => void handleFetchModels()}
-                  className="rw-btn text-caption py-1 px-2.5"
-                >
-                  {fetchingModels ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3 h-3 text-[var(--accent-primary)]" />
+                <div className="flex items-center gap-1.5">
+                  {modelList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModelList([]);
+                        setDefaultModel("");
+                      }}
+                      className="rw-btn rw-btn-ghost text-caption py-1 px-2 text-[var(--text-muted)]"
+                      title={tr("清空所有已启用模型", "Clear all enabled models")}
+                    >
+                      {tr("清空", "Clear")}
+                    </button>
                   )}
-                  <span>{fetchingModels ? tr("拉取中…", "Fetching…") : tr("拉取上游模型", "Fetch Models")}</span>
-                </button>
+                  {fetchedModels.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setUpstreamPickerOpen((v) => !v)}
+                      className="rw-btn text-caption py-1 px-2"
+                    >
+                      {upstreamPickerOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                      <span>
+                        {upstreamPickerOpen
+                          ? tr(`收起目录 (${fetchedModels.length})`, `Hide Catalog (${fetchedModels.length})`)
+                          : tr(`展开上游目录 (${fetchedModels.length})`, `Browse Catalog (${fetchedModels.length})`)}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={fetchingModels || !baseUrl.trim()}
+                    onClick={() => void handleFetchModels()}
+                    className="rw-btn text-caption py-1 px-2.5"
+                  >
+                    {fetchingModels ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3 text-[var(--accent-primary)]" />
+                    )}
+                    <span>{fetchingModels ? tr("拉取中…", "Fetching…") : tr("拉取上游模型", "Fetch Models")}</span>
+                  </button>
+                </div>
               </div>
 
               {fetchModelsError && (
@@ -1598,71 +1725,54 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                 </div>
               )}
 
-              {allChipModels.length > 10 && (
-                <div className="relative">
-                  <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={modelFilter}
-                    onChange={(e) => setModelFilter(e.target.value)}
-                    placeholder={tr("过滤模型 ID…", "Filter model IDs…")}
-                    className="rw-input w-full pl-7 py-1 text-caption font-mono-code"
-                  />
-                </div>
-              )}
-
-              {allChipModels.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 max-h-[160px] overflow-y-auto rw-scroll pr-0.5">
-                  {allChipModels.map((mid) => {
-                    const active = modelList.includes(mid);
+              {/* Layer 1: Currently Enabled Models */}
+              {modelList.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 max-h-[124px] overflow-y-auto rw-scroll pr-0.5">
+                  {modelList.map((mid) => {
                     const isDef = defaultModel === mid;
                     return (
                       <div
                         key={mid}
                         className="inline-flex items-center rounded-[var(--radius-xs)] border text-caption font-mono-code overflow-hidden"
                         style={
-                          active
+                          isDef
                             ? {
-                                backgroundColor: isDef
-                                  ? "var(--accent-primary-soft)"
-                                  : "var(--bg-selected)",
-                                borderColor: isDef
-                                  ? "var(--accent-primary)"
-                                  : "var(--border-strong)",
+                                backgroundColor: "var(--accent-primary-soft)",
+                                borderColor: "var(--accent-primary)",
                                 color: "var(--text-primary)",
                               }
                             : {
                                 backgroundColor: "var(--bg-elevated)",
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-muted)",
+                                borderColor: "var(--border-default)",
+                                color: "var(--text-primary)",
                               }
                         }
                       >
                         <button
                           type="button"
-                          onClick={() => toggleModelChip(mid)}
-                          className="px-2 py-0.5 cursor-pointer hover:bg-[var(--bg-hover)]"
-                          title={active ? tr("点击移出启用列表", "Click to disable") : tr("点击加入启用列表", "Click to enable")}
+                          onClick={() => setDefaultModel(mid)}
+                          className="pl-1.5 pr-1 py-0.5 cursor-pointer hover:bg-[var(--bg-hover)] flex items-center"
+                          title={isDef ? tr("当前默认模型", "Current default model") : tr("设为默认模型", "Set as default model")}
                         >
-                          {mid}
+                          <Star
+                            className={`w-2.5 h-2.5 ${
+                              isDef
+                                ? "fill-current text-[var(--accent-primary)]"
+                                : "text-[var(--text-muted)]"
+                            }`}
+                          />
                         </button>
-                        {active && (
-                          <button
-                            type="button"
-                            onClick={() => setDefaultModel(mid)}
-                            className="px-1 py-0.5 border-l cursor-pointer hover:bg-[var(--bg-hover)]"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                            title={isDef ? tr("当前默认模型", "Current default model") : tr("设为默认模型", "Set as default model")}
-                          >
-                            <Star
-                              className={`w-2.5 h-2.5 ${
-                                isDef
-                                  ? "fill-current text-[var(--accent-primary)]"
-                                  : "text-[var(--text-muted)]"
-                              }`}
-                            />
-                          </button>
-                        )}
+                        <span className="pr-1.5 py-0.5 select-all">{mid}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleModelChip(mid)}
+                          className="px-1 py-0.5 border-l text-[var(--text-muted)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-soft)] cursor-pointer flex items-center"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                          title={tr("移出已启用列表", "Remove from enabled models")}
+                          aria-label={tr(`移除 ${mid}`, `Remove ${mid}`)}
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
                       </div>
                     );
                   })}
@@ -1670,13 +1780,260 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
               ) : (
                 <div className="text-caption text-[var(--text-muted)] py-1">
                   {tr(
-                    "可点击「拉取上游模型」自动获取，或在下方手动添加模型 ID。",
-                    "Click \"Fetch Models\" to load models automatically, or add a model ID below."
+                    "尚未选择模型。点击右上角「拉取上游模型」勾选，或在下方手动添加模型 ID。",
+                    "No models enabled yet. Click \"Fetch Models\" to browse upstream catalog, or add IDs below."
                   )}
                 </div>
               )}
 
-              <div className="flex items-center gap-1.5 pt-1">
+              {/* Layer 2: Structured Upstream Model Picker (checkbox list + family filter + batch select) */}
+              {fetchedModels.length > 0 && upstreamPickerOpen && (
+                <div
+                  className="rounded-[var(--radius-sm)] border overflow-hidden"
+                  style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)" }}
+                >
+                  {/* Search + Status Filter + Batch Actions */}
+                  <div
+                    className="p-2 border-b space-y-2"
+                    style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
+                  >
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="relative flex-1 min-w-[160px]">
+                        <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={modelFilter}
+                          onChange={(e) => setModelFilter(e.target.value)}
+                          placeholder={tr(`搜索上游模型（共 ${fetchedModels.length} 个）…`, `Search ${fetchedModels.length} upstream models…`)}
+                          className="rw-input w-full pl-7 pr-7 py-1 text-caption font-mono-code"
+                        />
+                        {modelFilter && (
+                          <button
+                            type="button"
+                            onClick={() => setModelFilter("")}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            aria-label={tr("清空搜索", "Clear search")}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div
+                        className="inline-flex items-center p-0.5 rounded-[var(--radius-xs)] border text-micro"
+                        style={{ backgroundColor: "var(--bg-inset)", borderColor: "var(--border-subtle)" }}
+                      >
+                        {(
+                          [
+                            ["all", tr("全部", "All")],
+                            ["unselected", tr("未选", "Unselected")],
+                            ["selected", tr("已选", "Selected")],
+                          ] as const
+                        ).map(([k, label]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setModelSelectionView(k)}
+                            className="px-1.5 py-0.5 rounded-[var(--radius-xs)] cursor-pointer"
+                            style={{
+                              backgroundColor: modelSelectionView === k ? "var(--bg-selected)" : "transparent",
+                              color: modelSelectionView === k ? "var(--text-primary)" : "var(--text-muted)",
+                              fontWeight: modelSelectionView === k ? 600 : 400,
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Family Quick Filter Pills */}
+                    {upstreamFamilies.length > 1 && (
+                      <div className="flex items-center gap-1 overflow-x-auto rw-scroll-x pb-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setModelFamilyFilter("all")}
+                          className="px-2 py-0.5 rounded-[var(--radius-xs)] text-micro border shrink-0 cursor-pointer"
+                          style={
+                            modelFamilyFilter === "all"
+                              ? {
+                                  backgroundColor: "var(--bg-selected)",
+                                  borderColor: "var(--border-default)",
+                                  color: "var(--text-primary)",
+                                  fontWeight: 600,
+                                }
+                              : {
+                                  backgroundColor: "transparent",
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--text-muted)",
+                                }
+                          }
+                        >
+                          {tr("全部系列", "All")} ({fetchedModels.length})
+                        </button>
+                        {upstreamFamilies.map(([fam, count]) => {
+                          const active = modelFamilyFilter === fam;
+                          return (
+                            <button
+                              key={fam}
+                              type="button"
+                              onClick={() => setModelFamilyFilter(active ? "all" : fam)}
+                              className="px-2 py-0.5 rounded-[var(--radius-xs)] text-micro border shrink-0 cursor-pointer font-mono-code"
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: "var(--accent-primary-soft)",
+                                      borderColor: "var(--accent-primary)",
+                                      color: "var(--accent-primary)",
+                                      fontWeight: 600,
+                                    }
+                                  : {
+                                      backgroundColor: "transparent",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-secondary)",
+                                    }
+                              }
+                            >
+                              {fam === "Other" ? tr("其他", "Other") : fam} {count}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Batch Selection Bar */}
+                    <div className="flex items-center justify-between gap-2 text-micro text-[var(--text-muted)]">
+                      <span className="font-mono-code tabular-nums">
+                        {tr(
+                          `当前匹配 ${filteredUpstreamModels.length} 个 · 其中已选 ${filteredUpstreamModels.filter((m) => modelListSet.has(m)).length} 个`,
+                          `Showing ${filteredUpstreamModels.length} · ${filteredUpstreamModels.filter((m) => modelListSet.has(m)).length} selected`
+                        )}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={filteredUpstreamModels.length === 0}
+                          onClick={() => selectAllFilteredUpstream(filteredUpstreamModels)}
+                          className="text-[var(--accent-primary)] hover:underline cursor-pointer disabled:opacity-40"
+                        >
+                          {tr("全选当前", "Select Shown")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={filteredUpstreamModels.length === 0}
+                          onClick={() => unselectAllFilteredUpstream(filteredUpstreamModels)}
+                          className="text-[var(--text-secondary)] hover:underline cursor-pointer disabled:opacity-40"
+                        >
+                          {tr("取消当前", "Unselect Shown")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Checkbox Model List */}
+                  <div className="max-h-[240px] overflow-y-auto rw-scroll p-1.5 grid grid-cols-1 sm:grid-cols-2 gap-1">
+                    {filteredUpstreamModels.length === 0 ? (
+                      <div className="col-span-full py-5 text-center space-y-1.5">
+                        <div className="text-caption text-[var(--text-muted)]">
+                          {tr("没有匹配的上游模型", "No matching upstream models")}
+                        </div>
+                        {modelFilter.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              addCustomModel(modelFilter.trim());
+                              setModelFilter("");
+                            }}
+                            className="rw-btn text-micro py-0.5 px-2"
+                          >
+                            <Plus className="w-3 h-3" />
+                            {tr(`手动添加 "${modelFilter.trim()}"`, `Add "${modelFilter.trim()}" manually`)}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      filteredUpstreamModels.map((mid) => {
+                        const checked = modelListSet.has(mid);
+                        const isDef = defaultModel === mid;
+                        return (
+                          <div
+                            key={mid}
+                            onClick={() => toggleModelChip(mid)}
+                            className="group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[var(--radius-xs)] border cursor-pointer transition-colors"
+                            style={
+                              checked
+                                ? {
+                                    backgroundColor: isDef
+                                      ? "var(--accent-primary-soft)"
+                                      : "var(--bg-selected)",
+                                    borderColor: isDef
+                                      ? "var(--accent-primary)"
+                                      : "var(--border-default)",
+                                  }
+                                : {
+                                    backgroundColor: "transparent",
+                                    borderColor: "transparent",
+                                  }
+                            }
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <span
+                                className="w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors"
+                                style={
+                                  checked
+                                    ? {
+                                        backgroundColor: "var(--accent-primary)",
+                                        borderColor: "var(--accent-primary)",
+                                        color: "#ffffff",
+                                      }
+                                    : {
+                                        backgroundColor: "var(--bg-panel)",
+                                        borderColor: "var(--border-strong)",
+                                      }
+                                }
+                              >
+                                {checked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                              </span>
+                              <span
+                                className="text-caption font-mono-code truncate"
+                                style={{
+                                  color: checked ? "var(--text-primary)" : "var(--text-secondary)",
+                                  fontWeight: checked ? 500 : 400,
+                                }}
+                                title={mid}
+                              >
+                                {mid}
+                              </span>
+                            </div>
+                            {checked && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDefaultModel(mid);
+                                }}
+                                className="p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                                title={isDef ? tr("当前默认模型", "Current default model") : tr("设为默认模型", "Set as default model")}
+                              >
+                                <Star
+                                  className={`w-3 h-3 ${
+                                    isDef
+                                      ? "fill-current text-[var(--accent-primary)]"
+                                      : "text-[var(--text-muted)] opacity-60 group-hover:opacity-100"
+                                  }`}
+                                />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Layer 3: Manual Add Input (supports comma/space batch add) */}
+              <div className="flex items-center gap-1.5 pt-0.5">
                 <input
                   type="text"
                   value={newModelInput}
@@ -1687,12 +2044,12 @@ export function ProviderGalleryAndEditor({ initialView }: ProviderGalleryAndEdit
                       addCustomModel();
                     }
                   }}
-                  placeholder={tr("手动添加模型 ID（如：claude-sonnet-4-20250514）", "Add model ID manually (e.g., claude-sonnet-4-20250514)")}
+                  placeholder={tr("手动添加模型 ID（支持逗号分隔批量添加，如：claude-sonnet-4, gpt-5）", "Add model IDs manually (comma-separated supported)")}
                   className="rw-input flex-1 text-caption font-mono-code py-1"
                 />
                 <button
                   type="button"
-                  onClick={addCustomModel}
+                  onClick={() => addCustomModel()}
                   className="rw-btn text-caption py-1 px-2.5 shrink-0"
                 >
                   <Plus className="w-3 h-3" />

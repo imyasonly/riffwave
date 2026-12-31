@@ -410,26 +410,66 @@ fn spawn_workspace_window(
             .hidden_title(true);
     }
 
-    // Cascade slightly from the currently focused window when possible
-    let cascade_origin = app
+    // Inspect source window (focused window, falling back to any active window)
+    let source_win = app
         .webview_windows()
         .values()
         .find(|w| w.is_focused().unwrap_or(false))
-        .and_then(|w| {
+        .cloned()
+        .or_else(|| pick_fallback_window(app, &state));
+
+    let source_fullscreen = source_win
+        .as_ref()
+        .and_then(|w| w.is_fullscreen().ok())
+        .unwrap_or(false);
+    let source_maximized = !source_fullscreen
+        && source_win
+            .as_ref()
+            .and_then(|w| w.is_maximized().ok())
+            .unwrap_or(false);
+
+    if source_fullscreen || source_maximized {
+        // Place the new window on the same monitor as the source window before maximizing/fullscreening
+        if let Some((mx, my)) = source_win.as_ref().and_then(|w| {
+            let mon = w.current_monitor().ok().flatten()?;
+            let scale = mon.scale_factor();
+            let pos = mon.position();
+            Some((pos.x as f64 / scale + 24.0, pos.y as f64 / scale + 24.0))
+        }) {
+            builder = builder.position(mx, my);
+        } else {
+            builder = builder.center();
+        }
+        if source_fullscreen {
+            builder = builder.fullscreen(true);
+        } else {
+            builder = builder.maximized(true);
+        }
+    } else {
+        // Cascade slightly from the source window when it is in normal (non-maximized) state
+        let cascade_origin = source_win.as_ref().and_then(|w| {
             let scale = w.scale_factor().ok().unwrap_or(1.0);
             let pos = w.outer_position().ok()?;
             Some((pos.x as f64 / scale + 32.0, pos.y as f64 / scale + 32.0))
         });
 
-    if let Some((x, y)) = cascade_origin {
-        builder = builder.position(x, y);
-    } else {
-        builder = builder.center();
+        if let Some((x, y)) = cascade_origin {
+            builder = builder.position(x, y);
+        } else {
+            builder = builder.center();
+        }
     }
 
     let win = builder
         .build()
         .map_err(|e| format!("创建新窗口失败: {e}"))?;
+
+    // Explicitly enforce fullscreen/maximized after build for Windows WebView2 borderless reliability
+    if source_fullscreen {
+        let _ = win.set_fullscreen(true);
+    } else if source_maximized {
+        let _ = win.maximize();
+    }
 
     #[cfg(target_os = "windows")]
     if window_vibrancy::apply_mica(&win, None).is_ok() {

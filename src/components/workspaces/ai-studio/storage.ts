@@ -223,7 +223,7 @@ export function createEmptyThread(
     routeViaGateway: defaults?.routeViaGateway ?? false,
     autoCheckpoint: true,
     todos: [],
-    useWorktree: defaults?.useWorktree ?? Boolean(workspacePath?.trim()),
+    useWorktree: defaults?.useWorktree ?? false,
     systemPrompt: "",
     temperature: 0.2,
     maxTokens: 8192,

@@ -194,13 +194,27 @@ impl GitRepo {
 
     /// Stages a single file (modified, added, untracked, or deleted).
     pub fn stage_file(&self, path: &str) -> Result<()> {
+        self.stage_file_with_options(path, false)
+    }
+
+    /// Stages a single file, optionally forcing ignored files (`git add -f`).
+    pub fn stage_file_with_options(&self, path: &str, force: bool) -> Result<()> {
         let norm = normalize_git_path(path)?;
-        self.run_git(&["--literal-pathspecs", "add", "-A", "--", &norm])?;
+        if force {
+            self.run_git(&["--literal-pathspecs", "add", "-A", "-f", "--", &norm])?;
+        } else {
+            self.run_git(&["--literal-pathspecs", "add", "-A", "--", &norm])?;
+        }
         Ok(())
     }
 
     /// Stages multiple files in a single Git invocation.
     pub fn stage_files(&self, paths: &[&str]) -> Result<()> {
+        self.stage_files_with_options(paths, false)
+    }
+
+    /// Stages multiple files in a single Git invocation, optionally forcing ignored files (`git add -f`).
+    pub fn stage_files_with_options(&self, paths: &[&str], force: bool) -> Result<()> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -210,10 +224,30 @@ impl GitRepo {
             input.extend_from_slice(normalize_git_path(path)?.as_bytes());
             input.push(0);
         }
-        self.run_git_with_stdin(
-            &["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
-            &input,
-        )?;
+        if force {
+            self.run_git_with_stdin(
+                &[
+                    "--literal-pathspecs",
+                    "add",
+                    "-A",
+                    "-f",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                &input,
+            )?;
+        } else {
+            self.run_git_with_stdin(
+                &[
+                    "--literal-pathspecs",
+                    "add",
+                    "-A",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                &input,
+            )?;
+        }
         Ok(())
     }
 

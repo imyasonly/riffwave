@@ -148,13 +148,19 @@ export function CreateTableModal({
     if (!dlg) return;
     if (open) {
       setTableName("");
+      const isDbAsSchema =
+        connection.engine === "mysql" ||
+        connection.engine === "mariadb" ||
+        connection.engine === "clickhouse";
       setSchema(
-        schemas[0] ??
-          (connection.engine === "postgres"
-            ? "public"
-            : connection.engine === "sqlite"
-              ? "main"
-              : defaultDatabase ?? connection.database ?? "")
+        (isDbAsSchema && defaultDatabase)
+          ? defaultDatabase
+          : schemas[0] ??
+              (connection.engine === "postgres"
+                ? "public"
+                : connection.engine === "sqlite"
+                  ? "main"
+                  : defaultDatabase ?? connection.database ?? "")
       );
       setColumns(makeDefaultColumns(connection.engine));
       setErrorMsg("");

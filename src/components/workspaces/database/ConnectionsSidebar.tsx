@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import {
   Activity,
@@ -55,17 +56,17 @@ interface ConnectionsSidebarProps {
   onDeleteConnection: (id: string) => Promise<void>;
   onRefreshSchema: () => void;
   onExpandDatabase?: (dbName: string) => void;
-  onOpenCreateTable?: () => void;
+  onOpenCreateTable?: (databaseName?: string) => void;
   onSelectObject: (obj: DbObjectSummaryDto, mode?: "data" | "structure") => void;
   onOpenObjectInNewTab?: (obj: DbObjectSummaryDto, mode?: "data" | "structure") => void;
   onOpenDesignTable?: (obj: DbObjectSummaryDto) => void;
   onDuplicateTable?: (obj: DbObjectSummaryDto) => void;
-  onDumpSql?: (tables?: DbObjectSummaryDto[]) => void;
+  onDumpSql?: (scope?: { database?: string; tables?: DbObjectSummaryDto[] }) => void;
   onOpenObjectsGrid?: (databaseName?: string) => void;
   onOpenCreateDatabase?: () => void;
   onOpenSqlFileRunner?: (databaseName?: string) => void;
-  onOpenEr?: () => void;
-  onOpenQueryWithSql?: (sql: string, title?: string) => void;
+  onOpenEr?: (databaseName?: string) => void;
+  onOpenQueryWithSql?: (sql: string, title?: string, database?: string) => void;
   onOpenImportTable?: (obj: DbObjectSummaryDto) => void;
   onRunTableAction?: (obj: DbObjectSummaryDto, action: "truncate" | "drop") => void;
   onOpenSavedQueries: () => void;
@@ -172,6 +173,40 @@ export function ConnectionsSidebar({
   const [pinnedMap, setPinnedMap] = useState<Record<string, string[]>>(loadPinnedMap);
   const [objMenu, setObjMenu] = useState<{ x: number; y: number; obj: DbObjectSummaryDto; key: string } | null>(null);
   const [dbMenu, setDbMenu] = useState<{ x: number; y: number; dbName: string } | null>(null);
+  const objMenuRef = useRef<HTMLDivElement>(null);
+  const dbMenuRef = useRef<HTMLDivElement>(null);
+  const [objMenuPos, setObjMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [dbMenuPos, setDbMenuPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!objMenu) {
+      setObjMenuPos(null);
+      return;
+    }
+    const rect = objMenuRef.current?.getBoundingClientRect();
+    const w = rect?.width || 216;
+    const h = rect?.height || 460;
+    const pad = 8;
+    setObjMenuPos({
+      left: Math.max(pad, Math.min(objMenu.x, window.innerWidth - w - pad)),
+      top: Math.max(pad, Math.min(objMenu.y, window.innerHeight - h - pad)),
+    });
+  }, [objMenu]);
+
+  useLayoutEffect(() => {
+    if (!dbMenu) {
+      setDbMenuPos(null);
+      return;
+    }
+    const rect = dbMenuRef.current?.getBoundingClientRect();
+    const w = rect?.width || 208;
+    const h = rect?.height || 300;
+    const pad = 8;
+    setDbMenuPos({
+      left: Math.max(pad, Math.min(dbMenu.x, window.innerWidth - w - pad)),
+      top: Math.max(pad, Math.min(dbMenu.y, window.innerHeight - h - pad)),
+    });
+  }, [dbMenu]);
 
   useEffect(() => {
     if (!objMenu && !dbMenu) return;
@@ -610,7 +645,7 @@ export function ConnectionsSidebar({
               {isSqlConn && !activeConn.readOnly && onOpenCreateTable && (
                 <button
                   type="button"
-                  onClick={onOpenCreateTable}
+                  onClick={() => onOpenCreateTable()}
                   className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
                   aria-label={tr("新建数据表", "Create table")}
                   title={tr("可视化新建数据表", "Visual Create Table")}
@@ -679,12 +714,8 @@ export function ConnectionsSidebar({
                     onClick={() => onSelectObject(obj, "data")}
                     onContextMenu={(e) => {
                       e.preventDefault();
-                      setObjMenu({
-                        x: Math.min(e.clientX, window.innerWidth - 216),
-                        y: Math.min(e.clientY, window.innerHeight - 340),
-                        obj,
-                        key,
-                      });
+                      setDbMenu(null);
+                      setObjMenu({ x: e.clientX, y: e.clientY, obj, key });
                     }}
                     className="w-full px-2 py-1 rounded-[var(--radius-xs)] flex items-center justify-between gap-1.5 text-left text-caption hover:bg-[var(--bg-hover)] cursor-pointer border"
                     style={{
@@ -731,15 +762,23 @@ export function ConnectionsSidebar({
               // Default ALL databases to collapsed so entering a connection never explodes open the tree.
               const isDbExpanded = isSearching || Boolean(activeExpandedDbs[db.name]);
               const collapsed = !isDbExpanded;
-              const objectCount = db.schemas.reduce(
-                (acc, s) => acc + s.tables.length + s.views.length,
-                0
-              );
+              const tableCount = db.schemas.reduce((acc, s) => acc + s.tables.length, 0);
+              const viewCount = db.schemas.reduce((acc, s) => acc + s.views.length, 0);
+              const objectCount = tableCount + viewCount;
+              const countTooltip = hasLoadedSchemas
+                ? viewCount > 0
+                  ? tr(
+                      `共 ${objectCount} 个对象（${tableCount} 张表，${viewCount} 个视图）`,
+                      `${objectCount} objects (${tableCount} tables, ${viewCount} views)`
+                    )
+                  : tr(`共 ${tableCount} 张表`, `${tableCount} tables`)
+                : tr("点击展开并加载该库的对象列表", "Click to expand and load objects");
               return (
                 <div key={db.name} className="space-y-0.5">
                   <button
                     type="button"
                     aria-expanded={isDbExpanded}
+                    title={`${db.name} · ${countTooltip}`}
                     onClick={() => {
                       const nextExpanded = !isDbExpanded;
                       setDbExpanded(activeConn.id, db.name, nextExpanded);
@@ -751,11 +790,7 @@ export function ConnectionsSidebar({
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setObjMenu(null);
-                      setDbMenu({
-                        x: Math.min(e.clientX, window.innerWidth - 216),
-                        y: Math.min(e.clientY, window.innerHeight - 280),
-                        dbName: db.name,
-                      });
+                      setDbMenu({ x: e.clientX, y: e.clientY, dbName: db.name });
                     }}
                     className="w-full px-1.5 py-1 rounded-[var(--radius-xs)] flex items-center justify-between gap-1 text-caption hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{
@@ -774,7 +809,10 @@ export function ConnectionsSidebar({
                       <Database className="w-3 h-3 shrink-0 text-[var(--accent-primary)]" />
                       <span className="truncate font-mono-code">{db.name}</span>
                     </span>
-                    <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
+                    <span
+                      title={countTooltip}
+                      className="text-micro font-mono-code tabular-nums text-[var(--text-muted)] shrink-0"
+                    >
                       {hasLoadedSchemas ? objectCount : tr("点击加载", "Load")}
                     </span>
                   </button>
@@ -843,12 +881,8 @@ export function ConnectionsSidebar({
                                       onClick={() => onSelectObject(obj, "data")}
                                       onContextMenu={(e) => {
                                         e.preventDefault();
-                                        setObjMenu({
-                                          x: Math.min(e.clientX, window.innerWidth - 216),
-                                          y: Math.min(e.clientY, window.innerHeight - 340),
-                                          obj,
-                                          key,
-                                        });
+                                        setDbMenu(null);
+                                        setObjMenu({ x: e.clientX, y: e.clientY, obj, key });
                                       }}
                                       className={`group/obj w-full ${isMultiSchema ? "pl-4 pr-2" : "px-2"} py-1 rounded-[var(--radius-xs)] flex items-center justify-between gap-1.5 text-left text-caption hover:bg-[var(--bg-hover)] cursor-pointer border`}
                                       style={{
@@ -881,7 +915,10 @@ export function ConnectionsSidebar({
                                         )}
                                         {pinned && <Pin className="w-2.5 h-2.5 text-[var(--accent-primary)]" />}
                                         {typeof obj.rowEstimate === "number" && (
-                                          <span className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]">
+                                          <span
+                                            title={tr(`估算行数：约 ${obj.rowEstimate.toLocaleString()} 行`, `Estimated rows: ~${obj.rowEstimate.toLocaleString()}`)}
+                                            className="text-micro font-mono-code tabular-nums text-[var(--text-muted)]"
+                                          >
                                             {formatCompactCount(obj.rowEstimate)}
                                           </span>
                                         )}
@@ -938,18 +975,24 @@ export function ConnectionsSidebar({
         </button>
       </div>
 
-      {/* Table / View Right-Click Context Menu */}
-      {objMenu && activeConn && (
+      {/* Table / View Right-Click Context Menu (portaled to document.body with dynamic viewport clamping) */}
+      {objMenu &&
+        activeConn &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
-          className="fixed w-[212px] rounded-[var(--radius-md)] border p-1.5 z-50 space-y-0.5 text-caption"
+          ref={objMenuRef}
+          className="fixed w-[212px] max-h-[calc(100vh-16px)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 z-[120] space-y-0.5 text-caption"
           style={{
-            left: `${objMenu.x}px`,
-            top: `${objMenu.y}px`,
+            left: `${objMenuPos?.left ?? objMenu.x}px`,
+            top: `${objMenuPos?.top ?? objMenu.y}px`,
+            visibility: objMenuPos ? "visible" : "hidden",
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-default)",
             boxShadow: "var(--shadow-popover)",
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <button
             type="button"
@@ -1016,7 +1059,10 @@ export function ConnectionsSidebar({
                 <button
                   type="button"
                   onClick={() => {
-                    onDumpSql([objMenu.obj]);
+                    onDumpSql({
+                      database: objMenu.obj.database ?? undefined,
+                      tables: [objMenu.obj],
+                    });
                     setObjMenu(null);
                   }}
                   className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -1030,7 +1076,11 @@ export function ConnectionsSidebar({
                     type="button"
                     onClick={() => {
                       const fq = formatQualifiedTable(activeConn.engine, objMenu.obj.schema, objMenu.obj.name);
-                      onOpenQueryWithSql(`SELECT *\nFROM ${fq}\nLIMIT 100;\n`, objMenu.obj.name);
+                      onOpenQueryWithSql(
+                        `SELECT *\nFROM ${fq}\nLIMIT 100;\n`,
+                        objMenu.obj.name,
+                        objMenu.obj.database ?? undefined
+                      );
                       setObjMenu(null);
                     }}
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer flex items-center gap-2"
@@ -1042,7 +1092,11 @@ export function ConnectionsSidebar({
                     type="button"
                     onClick={() => {
                       const fq = formatQualifiedTable(activeConn.engine, objMenu.obj.schema, objMenu.obj.name);
-                      onOpenQueryWithSql(`SELECT COUNT(*) AS total\nFROM ${fq};\n`, `COUNT ${objMenu.obj.name}`);
+                      onOpenQueryWithSql(
+                        `SELECT COUNT(*) AS total\nFROM ${fq};\n`,
+                        `COUNT ${objMenu.obj.name}`,
+                        objMenu.obj.database ?? undefined
+                      );
                       setObjMenu(null);
                     }}
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -1053,7 +1107,11 @@ export function ConnectionsSidebar({
                     type="button"
                     onClick={() => {
                       const fq = formatQualifiedTable(activeConn.engine, objMenu.obj.schema, objMenu.obj.name);
-                      onOpenQueryWithSql(`INSERT INTO ${fq} () VALUES ();\n`, `INSERT ${objMenu.obj.name}`);
+                      onOpenQueryWithSql(
+                        `INSERT INTO ${fq} () VALUES ();\n`,
+                        `INSERT ${objMenu.obj.name}`,
+                        objMenu.obj.database ?? undefined
+                      );
                       setObjMenu(null);
                     }}
                     className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer"
@@ -1137,21 +1195,28 @@ export function ConnectionsSidebar({
               </button>
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Database Right-Click Context Menu */}
-      {dbMenu && activeConn && (
+      {/* Database Right-Click Context Menu (portaled to document.body with dynamic viewport clamping) */}
+      {dbMenu &&
+        activeConn &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
-          className="fixed w-[204px] rounded-[var(--radius-md)] border p-1.5 z-50 space-y-0.5 text-caption"
+          ref={dbMenuRef}
+          className="fixed w-[204px] max-h-[calc(100vh-16px)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 z-[120] space-y-0.5 text-caption"
           style={{
-            left: `${dbMenu.x}px`,
-            top: `${dbMenu.y}px`,
+            left: `${dbMenuPos?.left ?? dbMenu.x}px`,
+            top: `${dbMenuPos?.top ?? dbMenu.y}px`,
+            visibility: dbMenuPos ? "visible" : "hidden",
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-default)",
             boxShadow: "var(--shadow-popover)",
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <div className="px-2 py-1 text-micro font-mono-code font-semibold text-[var(--text-muted)] border-b mb-1 truncate" style={{ borderColor: "var(--border-subtle)" }}>
             {dbMenu.dbName}
@@ -1162,12 +1227,12 @@ export function ConnectionsSidebar({
             </button>
           )}
           {onOpenQueryWithSql && (
-            <button type="button" onClick={() => { onOpenQueryWithSql("", tr(`查询 · ${dbMenu.dbName}`, `Query · ${dbMenu.dbName}`)); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+            <button type="button" onClick={() => { onOpenQueryWithSql("", tr(`查询 · ${dbMenu.dbName}`, `Query · ${dbMenu.dbName}`), dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
               {tr("新建查询", "New Query")}
             </button>
           )}
           {isSqlConn && !activeConn.readOnly && onOpenCreateTable && (
-            <button type="button" onClick={() => { onOpenCreateTable(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+            <button type="button" onClick={() => { onOpenCreateTable(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
               {tr("新建表...", "New Table...")}
             </button>
           )}
@@ -1177,12 +1242,12 @@ export function ConnectionsSidebar({
             </button>
           )}
           {isSqlConn && onOpenEr && (
-            <button type="button" onClick={() => { onOpenEr(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+            <button type="button" onClick={() => { onOpenEr(dbMenu.dbName); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
               {tr("逆向 ER 模型", "Reverse ER Diagram")}
             </button>
           )}
           {isSqlConn && onDumpSql && (
-            <button type="button" onClick={() => { onDumpSql(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
+            <button type="button" onClick={() => { onDumpSql({ database: dbMenu.dbName }); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
               {tr("转储 SQL 文件...", "Dump SQL File...")}
             </button>
           )}
@@ -1195,7 +1260,8 @@ export function ConnectionsSidebar({
           <button type="button" onClick={() => { onRefreshSchema(); setDbMenu(null); }} className="w-full px-2 py-1 rounded text-left hover:bg-[var(--bg-hover)] cursor-pointer">
             {tr("刷新对象树", "Refresh Object Tree")}
           </button>
-        </div>
+        </div>,
+        document.body
       )}
     </aside>
   );

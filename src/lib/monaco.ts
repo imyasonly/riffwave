@@ -17,6 +17,10 @@ import {
 
 export { resolveComputedMonoFont, resolveCssColorToHex, toHexColor };
 
+// Configure @monaco-editor/react loader synchronously at module load so no caller
+// can ever accidentally fall back to the remote jsdelivr CDN before initMonaco() runs.
+loader.config({ monaco });
+
 let initialized = false;
 let themeListenerBound = false;
 

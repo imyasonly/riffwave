@@ -29,10 +29,10 @@ interface DbObjectsGridViewProps {
   onOpenTable: (obj: DbObjectSummaryDto) => void;
   onDesignTable: (obj: DbObjectSummaryDto) => void;
   onDuplicateTable: (obj: DbObjectSummaryDto) => void;
-  onDumpSql: (tables?: DbObjectSummaryDto[]) => void;
+  onDumpSql: (scope?: { database?: string; tables?: DbObjectSummaryDto[] }) => void;
   onTableAction: (obj: DbObjectSummaryDto, action: "truncate" | "drop") => void;
-  onCreateTable: () => void;
-  onOpenEr: () => void;
+  onCreateTable: (databaseName?: string) => void;
+  onOpenEr: (databaseName?: string) => void;
 }
 
 export function DbObjectsGridView({
@@ -114,7 +114,7 @@ export function DbObjectsGridView({
             {tr("设计表", "Design Table")}
           </button>
           {!connection.readOnly && (
-            <button type="button" onClick={onCreateTable} className="rw-btn py-1 px-2.5 text-caption">
+            <button type="button" onClick={() => onCreateTable(databaseFilter ?? undefined)} className="rw-btn py-1 px-2.5 text-caption">
               <Plus className="w-3.5 h-3.5" />
               {tr("新建表", "New Table")}
             </button>
@@ -130,13 +130,18 @@ export function DbObjectsGridView({
           </button>
           <button
             type="button"
-            onClick={() => onDumpSql(selectedObj ? [selectedObj] : undefined)}
+            onClick={() =>
+              onDumpSql({
+                database: selectedObj?.database ?? databaseFilter ?? undefined,
+                tables: selectedObj ? [selectedObj] : undefined,
+              })
+            }
             className="rw-btn py-1 px-2 text-caption"
           >
             <Download className="w-3 h-3" />
             {tr("转储 SQL", "Dump SQL")}
           </button>
-          <button type="button" onClick={onOpenEr} className="rw-btn py-1 px-2 text-caption">
+          <button type="button" onClick={() => onOpenEr(databaseFilter ?? undefined)} className="rw-btn py-1 px-2 text-caption">
             <GitFork className="w-3 h-3" />
             {tr("ER 模型", "ER Diagram")}
           </button>
@@ -323,9 +328,11 @@ export function DbObjectsGridView({
                       <button type="button" onClick={(e) => { e.stopPropagation(); onOpenTable(o); }} className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--accent-primary)] cursor-pointer">
                         {tr("打开", "Open")}
                       </button>
-                      <button type="button" onClick={(e) => { e.stopPropagation(); onDesignTable(o); }} className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] cursor-pointer">
-                        {tr("设计", "Design")}
-                      </button>
+                      {!connection.readOnly && o.objectType === "table" && (
+                        <button type="button" onClick={(e) => { e.stopPropagation(); onDesignTable(o); }} className="px-1.5 py-0.5 rounded hover:bg-[var(--bg-active)] text-[var(--text-secondary)] cursor-pointer">
+                          {tr("设计", "Design")}
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );

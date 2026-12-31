@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   ChevronDown,
@@ -1208,11 +1209,13 @@ export function ExplorerSidebar({
         )}
       </div>
 
-      {/* Tree Context Menu */}
-      {contextMenu && (
+      {/* Tree Context Menu (portaled to document.body so bottom terminal/panels never clip it) */}
+      {contextMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
           ref={menuRef}
-          className="fixed z-50 w-[208px] max-h-[calc(100vh-16px)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border py-1 rw-popover"
+          className="fixed z-[120] w-[208px] max-h-[calc(100vh-16px)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border py-1 rw-popover"
           style={{
             left: menuPos?.left ?? contextMenu.x,
             top: menuPos?.top ?? contextMenu.y,
@@ -1499,16 +1502,21 @@ export function ExplorerSidebar({
               )}
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Fixed Git Submenu Popover (outside overflow-y-auto menu so it never clips) */}
-      {contextMenu && menuNode && gitSubmenuPos && (
+      {/* Fixed Git Submenu Popover (portaled to document.body so it never clips) */}
+      {contextMenu &&
+        menuNode &&
+        gitSubmenuPos &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
           ref={gitSubmenuRef}
           onMouseEnter={cancelCloseGitSubmenu}
           onMouseLeave={scheduleCloseGitSubmenu}
-          className="fixed z-[60] w-[212px] rounded-[var(--radius-md)] border py-1 rw-popover"
+          className="fixed z-[130] w-[212px] rounded-[var(--radius-md)] border py-1 rw-popover"
           style={{
             left: gitSubmenuPos.left,
             top: gitSubmenuPos.top,
@@ -1619,7 +1627,8 @@ export function ExplorerSidebar({
                 ))}
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

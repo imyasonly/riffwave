@@ -2045,14 +2045,14 @@ export const riffwaveApi = {
     return callBackend("terminal_kill", { id }, () => undefined);
   },
 
-  async gitStageFiles(workspacePath: string, filePaths: string[]): Promise<GitRepoStatus> {
-    return callBackend("git_stage_files", { workspacePath, filePaths }, () => {
+  async gitStageFiles(workspacePath: string, filePaths: string[], force = false): Promise<GitRepoStatus> {
+    return callBackend("git_stage_files", { workspacePath, filePaths, force }, () => {
       throw new Error(t("批量暂存需要桌面端 Git 支持", "Batch staging requires desktop Git support"));
     });
   },
 
-  async gitStageFile(workspacePath: string, filePath: string): Promise<GitRepoStatus> {
-    return callBackend("git_stage_file", { workspacePath, filePath }, () => {
+  async gitStageFile(workspacePath: string, filePath: string, force = false): Promise<GitRepoStatus> {
+    return callBackend("git_stage_file", { workspacePath, filePath, force }, () => {
       throw new Error(t("浏览器预览模式无法暂存本地文件，请运行 pnpm tauri dev 启动 Tauri 桌面端 Rust Git 核心。", "Browser preview mode cannot stage local files. Run `pnpm tauri dev` to use the desktop Git engine."));
     });
   },

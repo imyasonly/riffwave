@@ -45,10 +45,13 @@ import {
 interface ErDiagramViewProps {
   connection: DbConnectionProfileDto;
   schemaTree: DbSchemaTreeDto | null;
+  activeDatabase?: string | null;
+  databaseNonce?: number;
+  onExpandDatabase?: (dbName: string) => void;
   onStructureLoaded?: (structure: DbTableStructureDto) => void;
   onOpenTable: (obj: DbObjectSummaryDto, mode: "data" | "structure") => void;
   onOpenDesignTable?: (obj: DbObjectSummaryDto) => void;
-  onOpenQueryWithSql: (sql: string, title?: string) => void;
+  onOpenQueryWithSql: (sql: string, title?: string, database?: string) => void;
   onNotify: (kind: "success" | "info" | "warn" | "error", title: string, detail?: string) => void;
 }
 
@@ -114,8 +117,12 @@ const LOAD_BATCH_SIZE = 6;
 const MINIMAP_W = 168;
 const MINIMAP_H = 112;
 
-function nodeKeyOf(st: Pick<DbTableStructureDto, "schema" | "table">): string {
-  return `${st.schema?.trim() || ""}.${st.table}`;
+function nodeKeyOf(st: Pick<DbTableStructureDto, "database" | "schema" | "table">): string {
+  return `${st.database?.trim() || ""}.${st.schema?.trim() || ""}.${st.table}`;
+}
+
+function tableObjKey(obj: Pick<DbObjectSummaryDto, "database" | "schema" | "name">): string {
+  return `${obj.database?.trim() || ""}.${obj.schema?.trim() || ""}.${obj.name}`;
 }
 
 function posStorageKey(connId: string): string {
@@ -430,6 +437,9 @@ function escapeXml(s: string): string {
 export function ErDiagramView({
   connection,
   schemaTree,
+  activeDatabase,
+  databaseNonce = 0,
+  onExpandDatabase,
   onStructureLoaded,
   onOpenTable,
   onOpenDesignTable,
@@ -464,29 +474,86 @@ export function ErDiagramView({
     };
   }, []);
 
-  const allTableObjects = useMemo<DbObjectSummaryDto[]>(() => {
+  const databaseNames = useMemo<string[]>(() => {
+    if (!schemaTree) return [];
+    return schemaTree.databases.map((d) => d.name);
+  }, [schemaTree]);
+
+  const resolveDefaultDatabase = useCallback((): string => {
+    if (activeDatabase && databaseNames.includes(activeDatabase)) return activeDatabase;
+    if (connection.database && databaseNames.includes(connection.database)) return connection.database;
+    const currentDb = schemaTree?.databases.find((d) => d.isCurrent);
+    if (currentDb) return currentDb.name;
+    const firstWithTables = schemaTree?.databases.find((d) =>
+      d.schemas.some((s) => s.tables.length > 0)
+    );
+    if (firstWithTables) return firstWithTables.name;
+    return databaseNames[0] ?? connection.database ?? "";
+  }, [activeDatabase, connection.database, databaseNames, schemaTree]);
+
+  const [selectedDatabase, setSelectedDatabase] = useState<string>(() => resolveDefaultDatabase());
+  const [schemaFilter, setSchemaFilter] = useState<string>("");
+  const [tableSearch, setTableSearch] = useState("");
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [showTablePicker, setShowTablePicker] = useState(false);
+  const [selectedTableKeysFilter, setSelectedTableKeysFilter] = useState<Set<string> | null>(null);
+
+  // Sync database when switching connection or explicitly opening ER for a specific database
+  useEffect(() => {
+    setSelectedDatabase(resolveDefaultDatabase());
+    setSchemaFilter("");
+    setSelectedTableKeysFilter(null);
+    setPickerSearch("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connection.id]);
+
+  useEffect(() => {
+    if (databaseNonce > 0 && activeDatabase && databaseNames.includes(activeDatabase)) {
+      setSelectedDatabase(activeDatabase);
+      setSchemaFilter("");
+      setSelectedTableKeysFilter(null);
+      setPickerSearch("");
+    }
+  }, [activeDatabase, databaseNames, databaseNonce]);
+
+  // If schemaTree arrives asynchronously after mount, ensure selectedDatabase is valid
+  useEffect(() => {
+    if (databaseNames.length === 0) return;
+    if (!selectedDatabase || !databaseNames.includes(selectedDatabase)) {
+      setSelectedDatabase(resolveDefaultDatabase());
+    }
+  }, [databaseNames, resolveDefaultDatabase, selectedDatabase]);
+
+  // Lazily load schemas if the user selects an unloaded database in ER diagram
+  useEffect(() => {
+    if (!selectedDatabase || !schemaTree || !onExpandDatabase) return;
+    const node = schemaTree.databases.find((d) => d.name === selectedDatabase);
+    if (node && node.schemas.length === 0) {
+      onExpandDatabase(selectedDatabase);
+    }
+  }, [onExpandDatabase, schemaTree, selectedDatabase]);
+
+  const dbTableObjects = useMemo<DbObjectSummaryDto[]>(() => {
     if (!schemaTree) return [];
     const list: DbObjectSummaryDto[] = [];
     for (const db of schemaTree.databases) {
+      if (selectedDatabase && db.name !== selectedDatabase) continue;
       for (const sc of db.schemas) {
-        list.push(...sc.tables);
+        for (const tbl of sc.tables) {
+          list.push(tbl.database ? tbl : { ...tbl, database: db.name });
+        }
       }
     }
     return list;
-  }, [schemaTree]);
+  }, [schemaTree, selectedDatabase]);
 
   const schemaNames = useMemo(() => {
     const set = new Set<string>();
-    for (const t of allTableObjects) {
+    for (const t of dbTableObjects) {
       if (t.schema) set.add(t.schema);
     }
     return Array.from(set);
-  }, [allTableObjects]);
-
-  const [schemaFilter, setSchemaFilter] = useState<string>("");
-  const [tableSearch, setTableSearch] = useState("");
-  const [showTablePicker, setShowTablePicker] = useState(false);
-  const [selectedTableKeysFilter, setSelectedTableKeysFilter] = useState<Set<string> | null>(null);
+  }, [dbTableObjects]);
   const [copiedDdl, setCopiedDdl] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showCreateFk, setShowCreateFk] = useState(false);
@@ -535,14 +602,30 @@ export function ErDiagramView({
     return () => ro.disconnect();
   }, []);
 
-  const filteredTableObjects = useMemo(() => {
-    return allTableObjects.filter((obj) => {
+  const scopeTableObjects = useMemo(() => {
+    return dbTableObjects.filter((obj) => {
       if (schemaFilter && obj.schema !== schemaFilter) return false;
-      const key = `${obj.schema?.trim() || ""}.${obj.name}`;
+      return true;
+    });
+  }, [dbTableObjects, schemaFilter]);
+
+  const pickerFilteredTables = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return scopeTableObjects;
+    return scopeTableObjects.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        (t.comment ?? "").toLowerCase().includes(q)
+    );
+  }, [pickerSearch, scopeTableObjects]);
+
+  const filteredTableObjects = useMemo(() => {
+    return scopeTableObjects.filter((obj) => {
+      const key = tableObjKey(obj);
       if (selectedTableKeysFilter && !selectedTableKeysFilter.has(key)) return false;
       return true;
     });
-  }, [allTableObjects, schemaFilter, selectedTableKeysFilter]);
+  }, [scopeTableObjects, selectedTableKeysFilter]);
 
   const loadAll = useCallback(async () => {
     const seq = ++loadSeqRef.current;
@@ -931,7 +1014,11 @@ export function ErDiagramView({
     if (!st) return;
     const fqMain = formatQualifiedTable(connection.engine, st.schema, st.table);
     if (rels.length === 0) {
-      onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\nLIMIT 100;`, tr(`查询 ${st.table}`, `Query ${st.table}`));
+      onOpenQueryWithSql(
+        `SELECT *\nFROM ${fqMain}\nLIMIT 100;`,
+        tr(`查询 ${st.table}`, `Query ${st.table}`),
+        st.database ?? selectedDatabase ?? undefined
+      );
       return;
     }
     const joins = rels.map((r) => {
@@ -940,7 +1027,11 @@ export function ErDiagramView({
       const fqOther = formatQualifiedTable(connection.engine, otherSt?.schema, otherSt?.table ?? r.targetTable);
       return `LEFT JOIN ${fqOther}\n  ON ${quoteSqlIdent(connection.engine, r.sourceTable)}.${quoteSqlIdent(connection.engine, r.sourceColumn)} = ${quoteSqlIdent(connection.engine, r.targetTable)}.${quoteSqlIdent(connection.engine, r.targetColumn)}`;
     });
-    onOpenQueryWithSql(`SELECT *\nFROM ${fqMain}\n${joins.join("\n")}\nLIMIT 100;`, `JOIN ${st.table}`);
+    onOpenQueryWithSql(
+      `SELECT *\nFROM ${fqMain}\n${joins.join("\n")}\nLIMIT 100;`,
+      `JOIN ${st.table}`,
+      st.database ?? selectedDatabase ?? undefined
+    );
   };
 
   const buildSvgDocument = useCallback(() => {
@@ -1000,7 +1091,7 @@ export function ErDiagramView({
   }, [canvasBounds.h, canvasBounds.w, compactMode, edges, expandedCards, fkColMap, showTypes, structByKey, structures]);
 
   const exportSvg = () => {
-    downloadTextFile(`${connection.name}-er.svg`, buildSvgDocument(), "image/svg+xml;charset=utf-8");
+    downloadTextFile(`${selectedDatabase || connection.name}-er.svg`, buildSvgDocument(), "image/svg+xml;charset=utf-8");
     setShowExportMenu(false);
     onNotify("success", tr("已下载 ER 关系图 SVG", "ER diagram SVG downloaded"));
   };
@@ -1024,7 +1115,7 @@ export function ErDiagramView({
             const pngUrl = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = pngUrl;
-            a.download = `${connection.name}-er.png`;
+            a.download = `${selectedDatabase || connection.name}-er.png`;
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
             onNotify("success", tr("已导出 2x 高清 PNG", "Exported 2x PNG"));
@@ -1211,10 +1302,34 @@ export function ErDiagramView({
             <Grid className="w-3.5 h-3.5" />
           </button>
 
+          {databaseNames.length > 1 && (
+            <select
+              value={selectedDatabase}
+              onChange={(e) => {
+                setSelectedDatabase(e.target.value);
+                setSchemaFilter("");
+                setSelectedTableKeysFilter(null);
+                setPickerSearch("");
+                setSelectedKeys(new Set());
+                setSelectedEdgeId(null);
+              }}
+              className="rw-input py-1 px-1.5 text-caption font-mono-code"
+              aria-label={tr("选择数据库", "Select database")}
+              title={tr("选择要绘制 ER 模型的数据库", "Select database for ER diagram")}
+            >
+              {databaseNames.map((db) => (
+                <option key={db} value={db}>{db}</option>
+              ))}
+            </select>
+          )}
+
           {schemaNames.length > 1 && (
             <select
               value={schemaFilter}
-              onChange={(e) => setSchemaFilter(e.target.value)}
+              onChange={(e) => {
+                setSchemaFilter(e.target.value);
+                setSelectedTableKeysFilter(null);
+              }}
               className="rw-input py-1 px-1.5 text-caption font-mono-code"
               aria-label={tr("按 Schema 筛选", "Filter by schema")}
             >
@@ -1248,56 +1363,102 @@ export function ErDiagramView({
           <div className="relative">
             <button type="button" onClick={() => setShowTablePicker((v) => !v)} className="rw-btn py-1 px-2 text-caption">
               <ListFilter className="w-3 h-3" />
-              {tr(`${structures.length}/${allTableObjects.length} 表`, `${structures.length}/${allTableObjects.length} tables`)}
+              {tr(`${structures.length}/${scopeTableObjects.length} 表`, `${structures.length}/${scopeTableObjects.length} tables`)}
             </button>
             {showTablePicker && (
               <div
-                className="absolute right-0 top-8 w-[248px] max-h-[300px] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-2 z-40 space-y-1"
+                className="absolute right-0 top-8 w-[276px] max-h-[340px] flex flex-col rounded-[var(--radius-md)] border p-2 z-40 space-y-1.5"
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-default)", boxShadow: "var(--shadow-popover)" }}
               >
-                <div className="flex items-center justify-between pb-1 border-b text-micro" style={{ borderColor: "var(--border-subtle)" }}>
-                  <button type="button" onClick={() => setSelectedTableKeysFilter(null)} className="text-[var(--accent-primary)] cursor-pointer">
-                    {tr(`默认前 ${MAX_INITIAL_TABLES}`, `Top ${MAX_INITIAL_TABLES}`)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowTypes((v) => !v)}
-                    className="text-[var(--text-secondary)] cursor-pointer"
-                  >
-                    {tr(`类型:${showTypes ? "显" : "隐"}`, `Types:${showTypes ? "On" : "Off"}`)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowNullability((v) => !v)}
-                    className="text-[var(--text-secondary)] cursor-pointer"
-                  >
-                    {tr(`可空:${showNullability ? "显" : "隐"}`, `Null:${showNullability ? "On" : "Off"}`)}
-                  </button>
-                  <button type="button" onClick={() => setShowTablePicker(false)} className="text-[var(--text-muted)] cursor-pointer">
-                    {tr("关", "Close")}
-                  </button>
+                <div className="flex items-center justify-between gap-1 pb-1 border-b text-micro shrink-0" style={{ borderColor: "var(--border-subtle)" }}>
+                  <span className="font-mono-code font-semibold text-[var(--text-primary)] truncate">
+                    {selectedDatabase || connection.name}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowTypes((v) => !v)}
+                      className="text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      {tr(`类型:${showTypes ? "显" : "隐"}`, `Types:${showTypes ? "On" : "Off"}`)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowNullability((v) => !v)}
+                      className="text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      {tr(`可空:${showNullability ? "显" : "隐"}`, `Null:${showNullability ? "On" : "Off"}`)}
+                    </button>
+                    <button type="button" onClick={() => setShowTablePicker(false)} className="text-[var(--text-muted)] cursor-pointer">
+                      {tr("关", "Close")}
+                    </button>
+                  </div>
                 </div>
-                {allTableObjects.map((t) => {
-                  const key = `${t.schema?.trim() || ""}.${t.name}`;
-                  const checked = selectedTableKeysFilter ? selectedTableKeysFilter.has(key) : structByKey.has(key);
-                  return (
-                    <label key={key} className="flex items-center gap-2 px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          setSelectedTableKeysFilter((prev) => {
-                            const base = prev ? new Set(prev) : new Set(structures.map(nodeKeyOf));
-                            if (e.target.checked) base.add(key);
-                            else base.delete(key);
-                            return base;
-                          });
-                        }}
-                      />
-                      <span className="truncate">{t.schema ? `${t.schema}.${t.name}` : t.name}</span>
-                    </label>
-                  );
-                })}
+                <div className="flex items-center justify-between gap-1 text-micro shrink-0">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTableKeysFilter(new Set(scopeTableObjects.map(tableObjKey)))}
+                      className="text-[var(--accent-primary)] cursor-pointer"
+                    >
+                      {tr("全选本库", "Select All")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTableKeysFilter(null)}
+                      className="text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      {tr(`前 ${MAX_INITIAL_TABLES}`, `Top ${MAX_INITIAL_TABLES}`)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTableKeysFilter(new Set())}
+                      className="text-[var(--text-muted)] cursor-pointer"
+                    >
+                      {tr("清空", "Clear")}
+                    </button>
+                  </div>
+                </div>
+                <div className="relative shrink-0">
+                  <Search className="w-3 h-3 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={pickerSearch}
+                    onChange={(e) => setPickerSearch(e.target.value)}
+                    placeholder={tr("筛选本库表名...", "Filter tables in database...")}
+                    className="rw-input w-full py-1 pl-6 pr-2 text-caption"
+                  />
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto rw-scroll space-y-0.5">
+                  {pickerFilteredTables.length === 0 ? (
+                    <div className="py-3 text-center text-micro text-[var(--text-muted)]">
+                      {tr("无匹配数据表", "No matching tables")}
+                    </div>
+                  ) : (
+                    pickerFilteredTables.map((t) => {
+                      const key = tableObjKey(t);
+                      const checked = selectedTableKeysFilter ? selectedTableKeysFilter.has(key) : structByKey.has(key);
+                      const showSchemaPrefix = schemaNames.length > 1 && t.schema;
+                      return (
+                        <label key={key} title={t.comment ? `${t.name} — ${t.comment}` : t.name} className="flex items-center gap-2 px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-caption font-mono-code cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedTableKeysFilter((prev) => {
+                                const base = prev ? new Set(prev) : new Set(structures.map(nodeKeyOf));
+                                if (e.target.checked) base.add(key);
+                                else base.delete(key);
+                                return base;
+                              });
+                            }}
+                          />
+                          <span className="truncate">{showSchemaPrefix ? `${t.schema}.${t.name}` : t.name}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
           </div>

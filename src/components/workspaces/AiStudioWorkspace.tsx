@@ -508,7 +508,7 @@ export function AiStudioWorkspace() {
       cliId: activeEngineId,
       permissionMode: activeThread?.permissionMode ?? "workspace_write",
       routeViaGateway: activeThread?.routeViaGateway ?? false,
-      useWorktree: hasWorkspace,
+      useWorktree: false,
     });
     setThreads((prev) => [fresh, ...prev]);
     setActiveThreadId(fresh.id);
@@ -518,7 +518,6 @@ export function AiStudioWorkspace() {
     activeThread?.routeViaGateway,
     effectiveModel,
     effectiveProvider?.id,
-    hasWorkspace,
     workspacePath,
   ]);
 

@@ -369,11 +369,11 @@ export function MetricsView({
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-4 space-y-4">
-      <div className="max-w-[1200px] mx-auto space-y-4">
+    <div className="flex-1 min-h-0 overflow-y-auto rw-scroll p-4 flex flex-col">
+      <div className="w-full flex-1 flex flex-col min-h-0 gap-3.5">
         {/* Unified Server Hero Header */}
         <div
-          className="rounded-[var(--radius-md)] border p-3.5 flex items-center justify-between gap-3 flex-wrap"
+          className="rounded-[var(--radius-md)] border p-3.5 flex items-center justify-between gap-3 flex-wrap shrink-0"
           style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}
         >
           <div className="space-y-1 min-w-0">
@@ -583,8 +583,8 @@ export function MetricsView({
         )}
 
         {/* Tabbed Detail Section: Processes & Ports / Docker Containers (conditional) / Disk Mounts */}
-        <div className="rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}>
-          <div className="px-3.5 py-2 border-b flex items-center justify-between gap-2 flex-wrap" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
+        <div className="flex-1 min-h-[320px] flex flex-col rounded-[var(--radius-md)] border overflow-hidden" style={{ backgroundColor: "var(--bg-panel)", borderColor: "var(--border-subtle)" }}>
+          <div className="px-3.5 py-2 border-b flex items-center justify-between gap-2 flex-wrap shrink-0" style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
             <SegmentedTabs
               items={detailTabItems}
               activeId={activeDetailTab}
@@ -637,11 +637,11 @@ export function MetricsView({
           </div>
 
           {activeDetailTab === "containers" && metrics.containers.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="flex-1 min-h-0 overflow-auto rw-scroll">
               <table className="w-full border-collapse text-left">
                 <caption className="sr-only">{tr("Docker 容器列表", "Docker containers")}</caption>
                 <thead>
-                  <tr className="border-b text-caption font-medium text-[var(--text-muted)]" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
+                  <tr className="border-b text-caption font-medium text-[var(--text-muted)] sticky top-0 z-10" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
                     <th scope="col" className="py-2 px-4 font-medium">{tr("容器与镜像", "Container & Image")}</th>
                     <th scope="col" className="py-2 px-3 font-medium">{tr("状态", "Status")}</th>
                     <th scope="col" className="py-2 px-3 font-medium">{tr("CPU / 内存", "CPU / Mem")}</th>
@@ -710,11 +710,11 @@ export function MetricsView({
           )}
 
           {activeDetailTab === "disks" && (
-            <div className="overflow-x-auto">
+            <div className="flex-1 min-h-0 overflow-auto rw-scroll">
               <table className="w-full border-collapse text-left">
                 <caption className="sr-only">{tr("磁盘挂载点列表", "Disk mounts")}</caption>
                 <thead>
-                  <tr className="border-b text-caption font-medium text-[var(--text-muted)]" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
+                  <tr className="border-b text-caption font-medium text-[var(--text-muted)] sticky top-0 z-10" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-inset)" }}>
                     <th scope="col" className="py-2 px-4 font-medium">{tr("挂载点", "Mount Point")}</th>
                     <th scope="col" className="py-2 px-3 font-medium">{tr("文件系统", "Filesystem")}</th>
                     <th scope="col" className="py-2 px-3 font-medium text-right">{tr("已用 / 总容量", "Used / Total")}</th>
@@ -762,7 +762,7 @@ export function MetricsView({
                   : tr("点击右上角「采集进程」加载实时进程与端口占用表。", "Click \"Refresh\" to load live processes and listening ports.")}
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-[420px] overflow-y-auto rw-scroll">
+              <div className="flex-1 min-h-0 overflow-auto rw-scroll">
               <table className="w-full border-collapse text-left">
                 <caption className="sr-only">{tr("远端进程列表", "Remote processes")}</caption>
                 <thead>

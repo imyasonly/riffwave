@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -2683,18 +2684,22 @@ function SqlTableBrowserView({
         </div>
       )}
 
-      {/* Cell Right-Click Context Menu */}
-      {contextMenu && data && (
+      {/* Cell Right-Click Context Menu (portaled to document.body for exact viewport coordinates) */}
+      {contextMenu &&
+        data &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
-          className="fixed w-[216px] rounded-[var(--radius-md)] border p-1.5 z-50 space-y-0.5 text-caption"
+          className="fixed w-[216px] rounded-[var(--radius-md)] border p-1.5 z-[120] space-y-0.5 text-caption"
           style={{
-            left: `${contextMenu.x}px`,
-            top: `${contextMenu.y}px`,
+            left: `${Math.max(8, Math.min(contextMenu.x, window.innerWidth - 224))}px`,
+            top: `${Math.max(8, Math.min(contextMenu.y, window.innerHeight - 300))}px`,
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-default)",
             boxShadow: "var(--shadow-popover)",
           }}
           onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
         >
           <button
             type="button"
@@ -2832,7 +2837,8 @@ function SqlTableBrowserView({
               </button>
             </>
           )}
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* SQL Update Preview Modal */}

@@ -1,6 +1,6 @@
 import { GitFileList, GitTreeToggle } from "../git-pro/GitFileList";
 import { GitRepoPicker } from "../git-pro/GitRepoPicker";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStatusBarGitSlot } from "@/lib/editor-status-store";
 import {
@@ -154,6 +154,23 @@ export function GitBottomDock({
 
   // Commit Context Menu & Native Action Dialog
   const [commitMenu, setCommitMenu] = useState<CommitContextMenu | null>(null);
+  const commitMenuRef = useRef<HTMLDivElement>(null);
+  const [commitMenuPos, setCommitMenuPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!commitMenu) {
+      setCommitMenuPos(null);
+      return;
+    }
+    const el = commitMenuRef.current;
+    const rect = el?.getBoundingClientRect();
+    const w = rect?.width || 244;
+    const h = rect?.height || 480;
+    const pad = 8;
+    const left = Math.max(pad, Math.min(commitMenu.x, window.innerWidth - w - pad));
+    const top = Math.max(pad, Math.min(commitMenu.y, window.innerHeight - h - pad));
+    setCommitMenuPos({ left, top });
+  }, [commitMenu]);
   const [dialogState, setDialogState] = useState<DockDialogState | null>(null);
   const [dialogInput1, setDialogInput1] = useState("");
   const [dialogInput2, setDialogInput2] = useState("");
@@ -418,12 +435,8 @@ export function GitBottomDock({
   };
 
   const openCommitContextMenu = (commit: GraphCommitNode, rawX: number, rawY: number) => {
-    const menuW = 240;
-    const menuH = 380;
-    const x = Math.min(rawX, Math.max(8, window.innerWidth - menuW - 10));
-    const y = Math.min(rawY, Math.max(8, window.innerHeight - menuH - 10));
     setSelectedCommit(commit);
-    setCommitMenu({ commit, x, y });
+    setCommitMenu({ commit, x: rawX, y: rawY });
   };
 
   const refreshAll = useCallback(async () => {
@@ -2067,13 +2080,18 @@ export function GitBottomDock({
       })()}
 
       {/* ==================== COMMIT RIGHT-CLICK CONTEXT MENU ==================== */}
-      {commitMenu && (
+      {commitMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
         <div
+          ref={commitMenuRef}
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-50 w-[238px] rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[120] w-[244px] max-h-[calc(100vh-16px)] overflow-y-auto rw-scroll rounded-[var(--radius-md)] border p-1.5 space-y-0.5 rw-popover text-footnote"
           style={{
-            left: commitMenu.x,
-            top: commitMenu.y,
+            left: commitMenuPos?.left ?? commitMenu.x,
+            top: commitMenuPos?.top ?? commitMenu.y,
+            visibility: commitMenuPos ? "visible" : "hidden",
             backgroundColor: "var(--bg-elevated)",
             borderColor: "var(--border-default)",
             boxShadow: "var(--shadow-popover)",
@@ -2221,7 +2239,8 @@ export function GitBottomDock({
             <Copy className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span>{tr("复制完整 SHA", "Copy Full SHA")}</span>
           </button>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ==================== NATIVE <dialog> FOR BRANCH & COMMIT OPERATIONS ==================== */}
